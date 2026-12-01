@@ -60,6 +60,24 @@ describe("withAuth", () => {
     expect(verifyToken).toHaveBeenCalledWith("valid", { secretKey: "sk_test_dummy" });
   });
 
+  it("accepts the scheme in any case ('bearer', 'BEARER')", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    for (const scheme of ["bearer", "BEARER"]) {
+      const res = await withAuth(ok)(req({ authorization: `${scheme} valid` }), routeCtx);
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it("401 for an empty Bearer or a non-Bearer scheme, without calling Clerk", async () => {
+    signInAs("user_x");
+    for (const authorization of ["Bearer ", "Bearer    ", "Basic dXNlcjpwYXNz", "Bearervalid"]) {
+      expect((await withAuth(ok)(req({ authorization }), routeCtx)).status).toBe(401);
+    }
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
   it("403 for a banned user", async () => {
     const user = await createTestUser({ isBanned: true });
     signInAs(user.clerkId);

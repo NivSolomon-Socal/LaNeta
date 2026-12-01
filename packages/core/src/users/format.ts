@@ -31,4 +31,3 @@ export function formatUserResponse(user: AuthUser) {
   };
 }
 
-export type UserResponse = ReturnType<typeof formatUserResponse>;

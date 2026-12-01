@@ -28,12 +28,15 @@ interface AuthOptions {
   allowMissingUser?: boolean;
 }
 
-/** Returns the Clerk user id from a valid `Authorization: Bearer <token>`, else null. */
-export async function verifyBearer(req: Request): Promise<string | null> {
-  const header = req.headers.get("authorization");
-  if (!header?.startsWith("Bearer ")) return null;
+/**
+ * Returns the Clerk user id from a valid `Authorization: Bearer <token>`, else null.
+ * The scheme name is case-insensitive (RFC 9110 §11.1), so "bearer" works too.
+ */
+async function verifyBearer(req: Request): Promise<string | null> {
+  const token = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)\s*$/i)?.[1];
+  if (!token) return null;
   try {
-    const payload = await verifyToken(header.slice("Bearer ".length), {
+    const payload = await verifyToken(token, {
       secretKey: requireEnv("CLERK_SECRET_KEY"),
     });
     return payload.sub ?? null;
@@ -44,7 +47,7 @@ export async function verifyBearer(req: Request): Promise<string | null> {
 }
 
 /** Timing-safe check of the X-API-Key header against INTERNAL_API_KEY. */
-export function hasValidApiKey(req: Request): boolean {
+function hasValidApiKey(req: Request): boolean {
   const given = req.headers.get("x-api-key");
   const expected = process.env.INTERNAL_API_KEY;
   if (!given || !expected) return false;

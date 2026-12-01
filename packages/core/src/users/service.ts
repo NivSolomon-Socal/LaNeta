@@ -11,14 +11,14 @@ const DEFAULT_PREFERENCES = {
   promotions: true,
 } as const;
 
-export class FreeSubscriptionMissingError extends Error {
+class FreeSubscriptionMissingError extends Error {
   constructor() {
     super("Free subscription not found; run the db seed (pnpm --filter @laneta/db db:seed)");
     this.name = "FreeSubscriptionMissingError";
   }
 }
 
-export function normalizeEmail(email: string): string {
+function normalizeEmail(email: string): string {
   return email.toLowerCase().trim();
 }
 

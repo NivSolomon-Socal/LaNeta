@@ -33,7 +33,7 @@ function stringOrUndefined(value: unknown): string | undefined {
 
 // ---- Webhook payloads (snake_case JSON) ----
 
-export function primaryEmailFromJSON(data: UserJSON): string | undefined {
+function primaryEmailFromJSON(data: UserJSON): string | undefined {
   const primary = data.email_addresses.find((e) => e.id === data.primary_email_address_id);
   return (primary ?? data.email_addresses[0])?.email_address;
 }
