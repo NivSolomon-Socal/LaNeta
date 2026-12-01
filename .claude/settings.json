@@ -1,0 +1,10 @@
+{
+  "fileCheckpointingEnabled": true,
+  "permissions": {
+    "ask": [
+      "Bash(gh pr create *)",
+      "Bash(gh api *pulls*)",
+      "mcp__github__create_pull_request"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+
+# builds
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# turbo
+.turbo/
+
+# env files (keep examples)
+.env
+.env.*
+!.env.example
+
+# claude code personal overrides
+.claude/settings.local.json
+
+# os / editor
+.DS_Store
+*.log
+coverage/
