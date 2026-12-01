@@ -64,5 +64,5 @@ For each functionality (e.g. auth, onboarding, rewards):
 
 ### Scope
 
-- Make changes only inside this repo (`/Users/niv/Desktop/Code/LaNeta`).
+- Make changes only inside this repo.
 - The old repos in `../La Neta- Old/` are read-only: read them, never change them.
