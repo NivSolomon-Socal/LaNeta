@@ -144,6 +144,16 @@ describe("linkOrCreateUserFromClerk", () => {
     expect(user.clerkId).toBe(fresh.clerkId);
     expect(user.firstName).toBe("Nuevo");
   });
+
+  it("returns the existing row unchanged when the Clerk id is already known", async () => {
+    const first = input();
+    const { user: existing } = await createUserFromClerk(first, db);
+
+    const { user, created } = await linkOrCreateUserFromClerk({ ...first, firstName: "Otro" }, db);
+    expect(created).toBe(false);
+    expect(user.id).toBe(existing.id);
+    expect(user.firstName).toBe("Ana");
+  });
 });
 
 describe("formatUserResponse", () => {

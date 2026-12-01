@@ -96,14 +96,20 @@ export async function deleteUserByClerkId(
 }
 
 /**
- * /me fallback when the user.created webhook hasn't arrived yet.
- * Links an existing row with the same email (e.g. from an earlier Clerk account)
- * to this Clerk id, or creates the user.
+ * Used by Clerk user.created and by the /me fallback when that webhook hasn't arrived.
+ * In order:
+ * 1. A row with this Clerk id already exists → returned unchanged (safe to repeat).
+ * 2. A row with the same email exists (e.g. an earlier Clerk account whose
+ *    user.deleted webhook never reached us) → linked to this Clerk id.
+ * 3. Otherwise the user is created.
  */
 export async function linkOrCreateUserFromClerk(
   input: ClerkUserInput,
   db: PrismaClient = prisma,
 ): Promise<{ user: AuthUser; created: boolean }> {
+  const sameClerkId = await findAuthUserByClerkId(input.clerkId, db);
+  if (sameClerkId) return { user: sameClerkId, created: false };
+
   const email = normalizeEmail(input.email);
   const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
 

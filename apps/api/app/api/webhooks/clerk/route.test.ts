@@ -101,6 +101,22 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Ana");
   });
 
+  it("user.created links a leftover row with the same email (missed user.deleted)", async () => {
+    const old = await createTestUser();
+    const clerkId = newClerkId();
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: old.email }] }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: old.id } });
+    expect(row).toMatchObject({ clerkId, firstName: "Ana" });
+    expect(await testDb.user.count({ where: { email: old.email } })).toBe(1);
+  });
+
   it("user.created without any email returns 400 and creates nothing", async () => {
     const clerkId = newClerkId();
     const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId, { email_addresses: [] }) }));

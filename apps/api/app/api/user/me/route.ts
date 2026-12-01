@@ -11,6 +11,10 @@ export const dynamic = "force-dynamic";
  * GET /api/user/me — the signed-in user's profile.
  * If the user.created webhook hasn't reached us yet, creates the user from
  * Clerk's data (or links an existing row with the same email).
+ *
+ * Clients must call this first after sign-in: other routes answer 401/404
+ * until the user row exists, and this is the only place that creates it
+ * without the webhook.
  */
 export const GET = withAuth(
   async (_req, auth) => {
@@ -24,7 +28,12 @@ export const GET = withAuth(
       if (!input) return jsonError(400, "No email found for user");
 
       const { user, created } = await linkOrCreateUserFromClerk(input);
-      console.info(`[user/me] fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`);
+      // Every hit here means Clerk's user.created webhook hadn't reached us yet.
+      // A steady stream of these means the webhook is broken (wrong URL or secret):
+      // alert on the [clerk-webhook-missed] tag. Moves to Sentry once Sentry is set up.
+      console.warn(
+        `[clerk-webhook-missed] /me fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`,
+      );
       // Welcome/testimonial emails for newly created users move with the email feature.
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {

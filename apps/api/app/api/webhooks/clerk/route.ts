@@ -1,7 +1,7 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
 import {
-  createUserFromClerk,
   deleteUserByClerkId,
+  linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
 import { clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
@@ -40,8 +40,10 @@ export async function POST(req: Request): Promise<Response> {
           console.error(`[clerk-webhook] no email for Clerk user ${event.data.id}`);
           return jsonError(400, "No email found for user");
         }
-        const { created } = await createUserFromClerk(input);
-        console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed"})`);
+        // Links by email when a row already has it, so a missed user.deleted for an
+        // earlier Clerk account doesn't make this fail on the unique email forever.
+        const { created } = await linkOrCreateUserFromClerk(input);
+        console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         break;
       }
       case "user.updated": {
