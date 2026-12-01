@@ -1,0 +1,34 @@
+import { formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
+import { withAuth } from "@/lib/auth";
+import { clerkClient, clerkUserInputFromUser } from "@/lib/clerk";
+import { jsonError } from "@/lib/http";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * GET /api/user/me — the signed-in user's profile.
+ * If the user.created webhook hasn't reached us yet, creates the user from
+ * Clerk's data (or links an existing row with the same email).
+ */
+export const GET = withAuth(
+  async (_req, auth) => {
+    if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
+    // Response shape { success, user } matches laneta-server, which the frontends read.
+    // Not ported yet: PostHog "user_logged_in" (once per session, Redis-deduped) moves with analytics.
+    if (auth.kind === "user") return Response.json({ success: true, user: formatUserResponse(auth.user) });
+
+    try {
+      const input = clerkUserInputFromUser(await clerkClient().users.getUser(auth.clerkId));
+      if (!input) return jsonError(400, "No email found for user");
+
+      const { user, created } = await linkOrCreateUserFromClerk(input);
+      console.info(`[user/me] fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`);
+      // Welcome/testimonial emails for newly created users move with the email feature.
+      return Response.json({ success: true, user: formatUserResponse(user) });
+    } catch (error) {
+      console.error(`[user/me] fallback failed for ${auth.clerkId}:`, error);
+      return jsonError(500, "Failed to create user");
+    }
+  },
+  { allowMissingUser: true },
+);

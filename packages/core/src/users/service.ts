@@ -1,0 +1,125 @@
+import { prisma, type PrismaClient } from "@laneta/db";
+import { AUTH_USER_SELECT, type AuthUser } from "./select";
+import type { ClerkUserInput, ClerkUserUpdate } from "./types";
+
+// Defaults for a new user's preferences (same as laneta-server).
+const DEFAULT_PREFERENCES = {
+  language: "spanish",
+  alerts: true,
+  sportsAlerts: true,
+  weeklyDigest: false,
+  promotions: true,
+} as const;
+
+export class FreeSubscriptionMissingError extends Error {
+  constructor() {
+    super("Free subscription not found; run the db seed (pnpm --filter @laneta/db db:seed)");
+    this.name = "FreeSubscriptionMissingError";
+  }
+}
+
+export function normalizeEmail(email: string): string {
+  return email.toLowerCase().trim();
+}
+
+async function freeSubscriptionId(db: PrismaClient): Promise<string> {
+  const free = await db.subscription.findUnique({ where: { type: "free" }, select: { id: true } });
+  if (!free) throw new FreeSubscriptionMissingError();
+  return free.id;
+}
+
+export function findAuthUserByClerkId(
+  clerkId: string,
+  db: PrismaClient = prisma,
+): Promise<AuthUser | null> {
+  return db.user.findUnique({ where: { clerkId }, select: AUTH_USER_SELECT });
+}
+
+/**
+ * Clerk user.created. Idempotent: if the user already exists (e.g. /me created it
+ * first), nothing changes and `created` is false.
+ */
+export async function createUserFromClerk(
+  input: ClerkUserInput,
+  db: PrismaClient = prisma,
+): Promise<{ user: AuthUser; created: boolean }> {
+  const existing = await findAuthUserByClerkId(input.clerkId, db);
+  if (existing) return { user: existing, created: false };
+
+  const user = await db.user.create({
+    data: {
+      clerkId: input.clerkId,
+      email: normalizeEmail(input.email),
+      firstName: input.firstName,
+      lastName: input.lastName,
+      imageUrl: input.imageUrl,
+      signupMethod: input.signupMethod,
+      subscriptionId: await freeSubscriptionId(db),
+      lastSignedInAt: input.lastSignedInAt ?? new Date(),
+      onboardingCompleted: false,
+      ...(input.referralCode && { referredBy: input.referralCode }),
+      preferences: { create: DEFAULT_PREFERENCES },
+    },
+    select: AUTH_USER_SELECT,
+  });
+  return { user, created: true };
+}
+
+/** Clerk user.updated. Returns null when the user isn't in our database. */
+export async function updateUserFromClerk(
+  input: ClerkUserUpdate,
+  db: PrismaClient = prisma,
+): Promise<AuthUser | null> {
+  const { count } = await db.user.updateMany({
+    where: { clerkId: input.clerkId },
+    data: {
+      firstName: input.firstName,
+      lastName: input.lastName,
+      imageUrl: input.imageUrl,
+      ...(input.email && { email: normalizeEmail(input.email) }),
+      ...(input.lastSignedInAt && { lastSignedInAt: input.lastSignedInAt }),
+    },
+  });
+  return count === 0 ? null : findAuthUserByClerkId(input.clerkId, db);
+}
+
+/** Clerk user.deleted. Returns the deleted user's id and email, or null if absent. */
+export async function deleteUserByClerkId(
+  clerkId: string,
+  db: PrismaClient = prisma,
+): Promise<{ id: string; email: string } | null> {
+  const user = await db.user.findUnique({ where: { clerkId }, select: { id: true, email: true } });
+  if (!user) return null;
+  // Preferences cascade; other relations keep laneta-server's delete behaviour.
+  await db.user.delete({ where: { id: user.id } });
+  return user;
+}
+
+/**
+ * /me fallback when the user.created webhook hasn't arrived yet.
+ * Links an existing row with the same email (e.g. from an earlier Clerk account)
+ * to this Clerk id, or creates the user.
+ */
+export async function linkOrCreateUserFromClerk(
+  input: ClerkUserInput,
+  db: PrismaClient = prisma,
+): Promise<{ user: AuthUser; created: boolean }> {
+  const email = normalizeEmail(input.email);
+  const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
+
+  if (existing) {
+    const user = await db.user.update({
+      where: { id: existing.id },
+      data: {
+        clerkId: input.clerkId,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        imageUrl: input.imageUrl,
+      },
+      select: AUTH_USER_SELECT,
+    });
+    return { user, created: false };
+  }
+
+  return createUserFromClerk({ ...input, email }, db);
+}

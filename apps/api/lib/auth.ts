@@ -1,0 +1,93 @@
+import { timingSafeEqual } from "node:crypto";
+import { verifyToken } from "@clerk/backend";
+import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
+import type { Role } from "@laneta/db";
+import { requireEnv } from "./clerk";
+import { jsonError } from "./http";
+
+/**
+ * Per-route auth wrappers (Node runtime, not edge middleware), replacing
+ * laneta-server's requireAuthentication + attachUser + requireRole + allowInternalApiKey.
+ */
+
+export type AuthContext =
+  | { kind: "user"; clerkId: string; user: AuthUser }
+  // Signed in with Clerk, but no row in our database yet (only with allowMissingUser).
+  | { kind: "pending"; clerkId: string; user: null }
+  // X-API-Key matched INTERNAL_API_KEY; acts as superadmin.
+  | { kind: "internal" };
+
+type HandlerContext = { params: Promise<Record<string, string | string[]>> };
+type AuthedHandler<C extends AuthContext> = (req: Request, auth: C, ctx: HandlerContext) => Promise<Response>;
+type RouteHandler = (req: Request, ctx: HandlerContext) => Promise<Response>;
+
+interface AuthOptions {
+  /** Accept X-API-Key as an alternative to a Clerk session (internal jobs). */
+  allowApiKey?: boolean;
+  /** Let Clerk-signed-in users through even if they have no database row yet. */
+  allowMissingUser?: boolean;
+}
+
+/** Returns the Clerk user id from a valid `Authorization: Bearer <token>`, else null. */
+export async function verifyBearer(req: Request): Promise<string | null> {
+  const header = req.headers.get("authorization");
+  if (!header?.startsWith("Bearer ")) return null;
+  try {
+    const payload = await verifyToken(header.slice("Bearer ".length), {
+      secretKey: requireEnv("CLERK_SECRET_KEY"),
+    });
+    return payload.sub ?? null;
+  } catch (error) {
+    console.warn("[auth] token verification failed:", (error as Error).message);
+    return null;
+  }
+}
+
+/** Timing-safe check of the X-API-Key header against INTERNAL_API_KEY. */
+export function hasValidApiKey(req: Request): boolean {
+  const given = req.headers.get("x-api-key");
+  const expected = process.env.INTERNAL_API_KEY;
+  if (!given || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** `auth.kind` is "pending" only when `allowMissingUser` is set. */
+export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
+  return async (req, ctx) => {
+    if (options.allowApiKey && hasValidApiKey(req)) {
+      return handler(req, { kind: "internal" }, ctx);
+    }
+
+    const clerkId = await verifyBearer(req);
+    if (!clerkId) return jsonError(401, "Unauthorized - authentication required");
+
+    const user = await findAuthUserByClerkId(clerkId);
+    if (user?.isBanned) return jsonError(403, "Your account has been suspended");
+    if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
+
+    if (options.allowMissingUser) return handler(req, { kind: "pending", clerkId, user: null }, ctx);
+    return jsonError(401, "Unauthorized - user not found");
+  };
+}
+
+/** Requires one of `roles`. Internal API key requests (when allowed) pass as superadmin. */
+export function withRole(
+  roles: readonly Role[],
+  handler: AuthedHandler<Extract<AuthContext, { kind: "user" | "internal" }>>,
+  options: Pick<AuthOptions, "allowApiKey"> = {},
+): RouteHandler {
+  return withAuth(async (req, auth, ctx) => {
+    if (auth.kind === "pending") return jsonError(401, "Unauthorized - user not found");
+    if (auth.kind === "user" && !roles.includes(auth.user.role)) {
+      return jsonError(403, "Forbidden - insufficient role");
+    }
+    return handler(req, auth, ctx);
+  }, { allowApiKey: options.allowApiKey });
+}
+
+/** Internal-only endpoints: X-API-Key required, no Clerk session accepted. */
+export function withApiKey(handler: RouteHandler): RouteHandler {
+  return async (req, ctx) => (hasValidApiKey(req) ? handler(req, ctx) : jsonError(401, "Unauthorized"));
+}

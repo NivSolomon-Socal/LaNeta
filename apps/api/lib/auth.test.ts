@@ -1,0 +1,135 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
+
+const verifyToken = vi.fn();
+vi.mock("@clerk/backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@clerk/backend")>()),
+  verifyToken: (...args: unknown[]) => verifyToken(...args),
+}));
+
+const { withApiKey, withAuth, withRole } = await import("./auth");
+
+const API_KEY = "test-internal-key-0123456789";
+const ok = vi.fn(async (_req: Request, auth: unknown) => Response.json({ auth }));
+
+function req(headers: Record<string, string> = {}): Request {
+  return new Request("http://localhost/api/x", { headers });
+}
+function bearer(token = "valid") {
+  return { authorization: `Bearer ${token}` };
+}
+// Token "valid" resolves to whatever clerkId the test signs in as.
+function signInAs(clerkId: string) {
+  verifyToken.mockImplementation(async (token: string) => {
+    if (token !== "valid") throw new Error("bad token");
+    return { sub: clerkId };
+  });
+}
+
+beforeEach(() => {
+  process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  process.env.INTERNAL_API_KEY = API_KEY;
+  verifyToken.mockReset();
+  ok.mockClear();
+});
+afterEach(cleanupTestUsers);
+afterAll(() => testDb.$disconnect());
+
+describe("withAuth", () => {
+  it("401 without an Authorization header", async () => {
+    const res = await withAuth(ok)(req(), routeCtx);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ success: false, error: "Unauthorized - authentication required" });
+    expect(ok).not.toHaveBeenCalled();
+  });
+
+  it("401 with an invalid token", async () => {
+    signInAs("user_x");
+    const res = await withAuth(ok)(req(bearer("forged")), routeCtx);
+    expect(res.status).toBe(401);
+  });
+
+  it("passes the database user to the handler", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(200);
+    const { auth } = await res.json();
+    expect(auth).toMatchObject({ kind: "user", clerkId: user.clerkId, user: { id: user.id, role: "user" } });
+    expect(verifyToken).toHaveBeenCalledWith("valid", { secretKey: "sk_test_dummy" });
+  });
+
+  it("403 for a banned user", async () => {
+    const user = await createTestUser({ isBanned: true });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: "Your account has been suspended" });
+  });
+
+  it("401 for a valid token with no database user", async () => {
+    signInAs(newClerkId());
+    expect((await withAuth(ok)(req(bearer()), routeCtx)).status).toBe(401);
+  });
+
+  it("passes kind 'pending' with allowMissingUser", async () => {
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+
+    const res = await withAuth(ok, { allowMissingUser: true })(req(bearer()), routeCtx);
+    expect((await res.json()).auth).toEqual({ kind: "pending", clerkId, user: null });
+  });
+
+  it("ignores X-API-Key unless allowApiKey is set", async () => {
+    expect((await withAuth(ok)(req({ "x-api-key": API_KEY }), routeCtx)).status).toBe(401);
+
+    const res = await withAuth(ok, { allowApiKey: true })(req({ "x-api-key": API_KEY }), routeCtx);
+    expect((await res.json()).auth).toEqual({ kind: "internal" });
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
+  it("rejects a wrong API key (falls through to Clerk auth)", async () => {
+    const res = await withAuth(ok, { allowApiKey: true })(req({ "x-api-key": "wrong" }), routeCtx);
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("withRole", () => {
+  it("403 when the role is not allowed", async () => {
+    const user = await createTestUser({ role: "user" });
+    signInAs(user.clerkId);
+
+    const res = await withRole(["admin", "superadmin"], ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: "Forbidden - insufficient role" });
+  });
+
+  it("passes an allowed role", async () => {
+    const user = await createTestUser({ role: "admin" });
+    signInAs(user.clerkId);
+
+    expect((await withRole(["admin", "superadmin"], ok)(req(bearer()), routeCtx)).status).toBe(200);
+  });
+
+  it("passes internal API key requests when allowed", async () => {
+    const res = await withRole(["superadmin"], ok, { allowApiKey: true })(req({ "x-api-key": API_KEY }), routeCtx);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("withApiKey", () => {
+  const handler = vi.fn(async () => Response.json({ ok: true }));
+
+  it("200 with the right key, 401 otherwise", async () => {
+    expect((await withApiKey(handler)(req({ "x-api-key": API_KEY }), routeCtx)).status).toBe(200);
+    expect((await withApiKey(handler)(req({ "x-api-key": "nope" }), routeCtx)).status).toBe(401);
+    expect((await withApiKey(handler)(req(), routeCtx)).status).toBe(401);
+  });
+
+  it("401 when INTERNAL_API_KEY is not configured", async () => {
+    delete process.env.INTERNAL_API_KEY;
+    expect((await withApiKey(handler)(req({ "x-api-key": "" }), routeCtx)).status).toBe(401);
+  });
+});

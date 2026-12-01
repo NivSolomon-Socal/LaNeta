@@ -1,0 +1,151 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { Webhook } from "svix";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanupTestUsers, createTestUser, newClerkId, testDb } from "@/test/helpers";
+import { POST } from "./route";
+
+// A real signing secret, so these tests exercise Clerk's actual signature check.
+const SECRET = `whsec_${randomBytes(24).toString("base64")}`;
+
+function signedRequest(payload: object, secret = SECRET): Request {
+  const body = JSON.stringify(payload);
+  const id = `msg_${randomUUID()}`;
+  const timestamp = new Date();
+  const signature = new Webhook(secret).sign(id, timestamp, body);
+  return new Request("http://localhost/api/webhooks/clerk", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "svix-id": id,
+      "svix-timestamp": String(Math.floor(timestamp.getTime() / 1000)),
+      "svix-signature": signature,
+    },
+    body,
+  });
+}
+
+function userData(clerkId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: clerkId,
+    object: "user",
+    first_name: "Ana",
+    last_name: "López",
+    image_url: "https://img/a.png",
+    primary_email_address_id: "em_1",
+    email_addresses: [{ id: "em_1", email_address: `${clerkId}@Example.com` }],
+    external_accounts: [{ provider: "oauth_facebook" }],
+    unsafe_metadata: { referralCode: "FRIEND10" },
+    last_sign_in_at: null,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  process.env.CLERK_WEBHOOK_SECRET = SECRET;
+});
+afterEach(cleanupTestUsers);
+afterAll(() => testDb.$disconnect());
+
+describe("POST /api/webhooks/clerk — verification", () => {
+  it("400 when the signature is from another secret", async () => {
+    const other = `whsec_${randomBytes(24).toString("base64")}`;
+    const res = await POST(signedRequest({ type: "user.created", data: userData(newClerkId()) }, other));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "Webhook verification failed" });
+  });
+
+  it("400 when svix headers are missing", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/webhooks/clerk", { method: "POST", body: "{}" }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("500 when the secret is not configured", async () => {
+    delete process.env.CLERK_WEBHOOK_SECRET;
+    const res = await POST(signedRequest({ type: "user.created", data: userData(newClerkId()) }));
+    expect(res.status).toBe(500);
+  });
+});
+
+describe("POST /api/webhooks/clerk — events", () => {
+  it("user.created creates the user with Free plan, preferences, signup method and referral", async () => {
+    const clerkId = newClerkId();
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+
+    const user = await testDb.user.findUniqueOrThrow({
+      where: { clerkId },
+      include: { subscription: true, preferences: true },
+    });
+    expect(user).toMatchObject({
+      email: `${clerkId}@example.com`,
+      firstName: "Ana",
+      lastName: "López",
+      signupMethod: "facebook",
+      referredBy: "FRIEND10",
+      onboardingCompleted: false,
+    });
+    expect(user.subscription?.type).toBe("free");
+    expect(user.preferences?.language).toBe("spanish");
+  });
+
+  it("user.created twice is a no-op the second time", async () => {
+    const clerkId = newClerkId();
+    await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId, { first_name: "Other" }) }));
+
+    expect(res.status).toBe(200);
+    expect(await testDb.user.count({ where: { clerkId } })).toBe(1);
+    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Ana");
+  });
+
+  it("user.created without any email returns 400 and creates nothing", async () => {
+    const clerkId = newClerkId();
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId, { email_addresses: [] }) }));
+    expect(res.status).toBe(400);
+    expect(await testDb.user.count({ where: { clerkId } })).toBe(0);
+  });
+
+  it("user.updated syncs name, email and last sign-in", async () => {
+    const user = await createTestUser();
+    const signedIn = Date.UTC(2026, 10, 20, 12);
+
+    const res = await POST(
+      signedRequest({
+        type: "user.updated",
+        data: userData(user.clerkId, {
+          first_name: "Bea",
+          last_name: null,
+          email_addresses: [{ id: "em_1", email_address: "NEW-" + user.email }],
+          last_sign_in_at: signedIn,
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(row).toMatchObject({ firstName: "Bea", lastName: "", email: "new-" + user.email });
+    expect(row.lastSignedInAt?.getTime()).toBe(signedIn);
+  });
+
+  it("user.updated for an unknown user is acknowledged", async () => {
+    const res = await POST(signedRequest({ type: "user.updated", data: userData(newClerkId()) }));
+    expect(res.status).toBe(200);
+  });
+
+  it("user.deleted removes the user", async () => {
+    const user = await createTestUser();
+    const res = await POST(
+      signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
+    );
+    expect(res.status).toBe(200);
+    expect(await testDb.user.count({ where: { id: user.id } })).toBe(0);
+  });
+
+  it("acknowledges event types it doesn't handle", async () => {
+    const res = await POST(signedRequest({ type: "session.created", data: { id: "sess_1", object: "session" } }));
+    expect(res.status).toBe(200);
+  });
+});
