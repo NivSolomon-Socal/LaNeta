@@ -12,7 +12,6 @@
     "test": "turbo run test"
   },
   "devDependencies": {
-    "turbo": "^2.11.13",
-    "typescript": "6.0.3"
+    "turbo": "^2.11.13"
   }
 }
