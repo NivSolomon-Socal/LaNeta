@@ -43,6 +43,8 @@ model User {
   isBanned              Boolean          @default(false)
   onboardingCompleted   Boolean          @default(false)
   onboardingCompletedAt DateTime?
+  /// E.164 (e.g. +5215512345678). Collected in onboarding; not unique until SMS verification exists.
+  phoneNumber           String?
   timeZone              String            @default("America/Mexico_City")
   clickId               String?
   network               String?
@@ -69,6 +71,7 @@ model User {
   updatedAt             DateTime         @updatedAt
 
   @@index([role])
+  @@index([phoneNumber])
 }
 
 model UserPreferences {
