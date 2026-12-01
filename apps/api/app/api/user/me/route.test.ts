@@ -4,13 +4,19 @@ import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "
 
 const verifyToken = vi.fn();
 const getUser = vi.fn();
+const updateUser = vi.fn();
 vi.mock("@clerk/backend", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@clerk/backend")>()),
   verifyToken: (...args: unknown[]) => verifyToken(...args),
-  createClerkClient: () => ({ users: { getUser: (...args: unknown[]) => getUser(...args) } }),
+  createClerkClient: () => ({
+    users: {
+      getUser: (...args: unknown[]) => getUser(...args),
+      updateUser: (...args: unknown[]) => updateUser(...args),
+    },
+  }),
 }));
 
-const { GET } = await import("./route");
+const { GET, PATCH } = await import("./route");
 
 function meRequest(): Request {
   return new Request("http://localhost/api/user/me", { headers: { authorization: "Bearer valid" } });
@@ -35,6 +41,7 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
   verifyToken.mockReset();
   getUser.mockReset();
+  updateUser.mockReset();
 });
 afterEach(cleanupTestUsers);
 afterAll(() => testDb.$disconnect());
@@ -110,5 +117,105 @@ describe("GET /api/user/me", () => {
     const res = await GET(meRequest(), routeCtx);
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ success: false, error: "Failed to create user" });
+  });
+});
+
+function patchRequest(body: unknown, raw = false): Request {
+  return new Request("http://localhost/api/user/me", {
+    method: "PATCH",
+    headers: { authorization: "Bearer valid", "content-type": "application/json" },
+    body: raw ? (body as string) : JSON.stringify(body),
+  });
+}
+
+describe("PATCH /api/user/me", () => {
+  it("401 without a token", async () => {
+    const res = await PATCH(new Request("http://localhost/api/user/me", { method: "PATCH", body: "{}" }), routeCtx);
+    expect(res.status).toBe(401);
+  });
+
+  it("404 when the signed-in user has no row yet", async () => {
+    signInAs(newClerkId());
+    const res = await PATCH(patchRequest({ alerts: false }), routeCtx);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ success: false, error: "User not found" });
+  });
+
+  it("updates preferences without calling Clerk", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(
+      patchRequest({ amountToBet: 250, timeZone: "america/cancun", phoneNumber: "55 1234 5678", emailPreferences: { promotions: false } }),
+      routeCtx,
+    );
+    expect(res.status).toBe(200);
+    const { success, user: body } = await res.json();
+    expect(success).toBe(true);
+    expect(body).toMatchObject({
+      id: user.id,
+      amountToBet: 250,
+      timeZone: "America/Cancun",
+      phoneNumber: "+525512345678",
+      emailPreferences: { promotions: false },
+    });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("pushes name changes to Clerk, then saves them", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockResolvedValue({});
+
+    const res = await PATCH(patchRequest({ firstName: " Lu ", lastName: "Diaz", alerts: false }), routeCtx);
+    expect(res.status).toBe(200);
+    expect(updateUser).toHaveBeenCalledWith(user.clerkId, { firstName: "Lu", lastName: "Diaz" });
+    expect((await res.json()).user).toMatchObject({ firstName: "Lu", lastName: "Diaz", alerts: false });
+  });
+
+  it("502 and nothing saved when Clerk rejects the name change", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockRejectedValue(new Error("clerk down"));
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ success: false, error: "Failed to update profile with auth provider" });
+
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row.firstName).not.toBe("Lu");
+    expect(row.preferences?.amountToBet).toBe(0);
+  });
+
+  it("400 with the first problem as error and all of them in details", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest({ timeToSpendMinutes: 90.5, language: "french" }), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      success: false,
+      error: "language must be spanish or english",
+      details: ["language must be spanish or english", "timeToSpendMinutes must be a whole number of minutes"],
+    });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("400 when there's nothing to update", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest({ role: "admin" }), routeCtx);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("No valid fields to update");
+  });
+
+  it("400 when the body isn't JSON", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest("{not json", true), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "Request body must be JSON" });
   });
 });
