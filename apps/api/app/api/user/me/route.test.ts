@@ -1,3 +1,4 @@
+import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
 
@@ -89,6 +90,17 @@ describe("GET /api/user/me", () => {
     getUser.mockResolvedValue({ ...clerkUser(clerkId, "x"), emailAddresses: [] });
 
     expect((await GET(meRequest(), routeCtx)).status).toBe(400);
+  });
+
+  it("401 (not 500) when the Clerk user was deleted but the token is still valid", async () => {
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockRejectedValue(new ClerkAPIResponseError("Not Found", { data: [], status: 404 }));
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ success: false, error: "Unauthorized - user not found" });
+    expect(await testDb.user.findUnique({ where: { clerkId } })).toBeNull();
   });
 
   it("500 when Clerk can't be reached", async () => {
