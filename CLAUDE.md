@@ -53,14 +53,33 @@ Reading files, searching and running read-only commands (git status, tests, type
 
 ### One branch per functionality
 
-For each functionality (e.g. auth, onboarding, rewards):
+Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` skill, which holds the step-by-step procedure. The rules it enforces:
 
-1. Read the relevant old code and present the plan.
-2. After approval, create a branch from `main`. Name it after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
-3. Implement it with tests.
-4. Verify: install, lint/type-check, test, build, and run the app where relevant.
-5. Commit and push the branch.
-6. **Ask before opening a pull request.** Open it only after the user says yes. Never merge it.
+- Present the plan, then wait for approval.
+- Branch from `main`, or stack the branch on an unmerged branch it depends on, and say so.
+- Name the branch after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
+- Implement with tests, verify, commit and push, and update `MIGRATION.md`.
+- **Ask before opening a pull request.** Open it only after the user says yes. **Never merge it.**
+
+### Unit tests for every merged functionality
+
+- Every new functionality must ship with unit tests covering its logic (in the package or app it lives in, run by that workspace's `test` script).
+- After a functionality's branch is merged into `main`, check out the updated `main`, pull, and run the full suite with `/verify`. This catches regressions between functionalities, not just in the new one.
+- Report the result to the user. If any test fails, stop, show the failing output, and propose a fix (following "Plan first") before starting the next functionality.
+
+### Project skills and agent (`.claude/`)
+
+| Use | When |
+|---|---|
+| `/migrate <functionality>` | Transfer one functionality end to end |
+| `/next` | Choose what to transfer next, based on `MIGRATION.md` |
+| `/verify` | Before commits and PRs, after merges, or for "did all tests pass?" |
+| `/pr-check` | Leftover scan; `/pr-check sync <branch>` updates stacked branches after a fix |
+| `/api-checks <functionality>` | Postman collection and/or k6 load test (only on request) |
+| `/manual-test` | Start the API, expose it with ngrok, get a Clerk token, give curl examples |
+| `legacy-mapper` agent | Reads `../La Neta- Old/` and returns a parity map, so the main session doesn't read old files |
+
+`MIGRATION.md` is the progress tracker. Keep it in sync whenever a functionality changes status.
 
 ### Scope
 
