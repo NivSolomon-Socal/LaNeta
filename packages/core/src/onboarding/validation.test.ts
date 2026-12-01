@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizePhoneNumber } from "./phone";
+import { normalizePhoneNumber } from "../users/phone";
 import { validateOnboarding } from "./validation";
 
 const valid = {

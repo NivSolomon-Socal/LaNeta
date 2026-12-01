@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { VALID_BETTING_BRANDS } from "../onboarding/brands";
-import { normalizePhoneNumber } from "../onboarding/phone";
+import { VALID_BETTING_BRANDS } from "./brands";
+import { normalizePhoneNumber } from "./phone";
 
 // Field rules shared by onboarding (POST /api/user/onboarding) and profile
 // editing (PATCH /api/user/me), so both accept and reject the same values.
@@ -15,14 +15,14 @@ function typeError(field: string, expected: string, mode: FieldMode) {
 }
 
 // The database column is an Int; a full day is the most anyone can spend.
-export const MAX_MINUTES_PER_DAY = 1440;
+const MAX_MINUTES_PER_DAY = 1440;
 
-export const BRANDS_ERROR = `existingAccounts must contain valid brand names: ${VALID_BETTING_BRANDS.join(", ")}`;
+const BRANDS_ERROR = `existingAccounts must contain valid brand names: ${VALID_BETTING_BRANDS.join(", ")}`;
 
 const TIME_ZONE_ERROR = "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)";
 
 /** Canonical IANA name ("america/mexico_city" → "America/Mexico_City"), or null if unknown. */
-export function canonicalTimeZone(tz: string): string | null {
+function canonicalTimeZone(tz: string): string | null {
   if (!tz.trim()) return null;
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;
