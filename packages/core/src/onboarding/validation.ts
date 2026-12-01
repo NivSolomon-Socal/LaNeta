@@ -12,17 +12,22 @@ const BRANDS_ERROR = `existingAccounts must contain valid brand names: ${VALID_B
 
 const emailPreference = (key: string) => z.boolean(`emailPreferences.${key} must be a boolean`).optional();
 
-function isValidTimeZone(tz: string): boolean {
+// The database column is an Int; a full day is the most anyone can spend.
+const MAX_MINUTES_PER_DAY = 1440;
+
+/** Canonical IANA name ("america/mexico_city" → "America/Mexico_City"), or null if unknown. */
+function canonicalTimeZone(tz: string): string | null {
+  if (!tz.trim()) return null;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return true;
+    return new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return null;
   }
 }
 
 // Unknown top-level fields are ignored (as before); unknown email preferences are rejected.
-const onboardingSchema = z.object({
+const onboardingSchema = z.object(
+  {
   phoneNumber: z
     .string({ error: (iss) => (iss.input == null ? "phoneNumber is required" : "phoneNumber must be a string") })
     .transform((value, ctx) => {
@@ -34,11 +39,20 @@ const onboardingSchema = z.object({
       return e164;
     }),
   amountToBet: requiredNumber("amountToBet"),
-  timeToSpendMinutes: requiredNumber("timeToSpendMinutes"),
+  timeToSpendMinutes: requiredNumber("timeToSpendMinutes")
+    .int("timeToSpendMinutes must be a whole number of minutes")
+    .max(MAX_MINUTES_PER_DAY, `timeToSpendMinutes must be at most ${MAX_MINUTES_PER_DAY} (24 hours)`),
   alerts: z.boolean({ error: (iss) => (iss.input == null ? "alerts is required" : "alerts must be a boolean") }),
   timeZone: z
     .string("timeZone must be a string")
-    .refine(isValidTimeZone, "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)")
+    .transform((value, ctx) => {
+      const tz = canonicalTimeZone(value);
+      if (!tz) {
+        ctx.addIssue({ code: "custom", message: "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)" });
+        return z.NEVER;
+      }
+      return tz;
+    })
     .optional(),
   emailPreferences: z
     .strictObject(
@@ -52,8 +66,13 @@ const onboardingSchema = z.object({
           : "emailPreferences must be an object") },
     )
     .optional(),
-  existingAccounts: z.array(z.enum(VALID_BETTING_BRANDS, BRANDS_ERROR), BRANDS_ERROR).optional(),
-});
+  existingAccounts: z
+    .array(z.enum(VALID_BETTING_BRANDS, BRANDS_ERROR), BRANDS_ERROR)
+    .transform((brands) => [...new Set(brands)]) // ["caliente", "caliente"] → ["caliente"]
+    .optional(),
+  },
+  { error: "Request body must be a JSON object" },
+);
 
 export type OnboardingInput = z.output<typeof onboardingSchema>;
 
@@ -62,7 +81,7 @@ export type OnboardingValidation =
   | { ok: false; details: string[] };
 
 export function validateOnboarding(body: unknown): OnboardingValidation {
-  const result = onboardingSchema.safeParse(body ?? {});
+  const result = onboardingSchema.safeParse(body);
   if (result.success) return { ok: true, data: result.data };
   // One message per problem, split where a single issue lists several keys.
   const details = [...new Set(result.error.issues.flatMap((i) => i.message.split("; ")))];

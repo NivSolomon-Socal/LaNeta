@@ -123,6 +123,27 @@ describe("POST /api/user/onboarding", () => {
     expect(await res.json()).toEqual({ success: false, error: "Request body must be JSON" });
   });
 
+  it("400 (not 500) for decimal minutes, which the Int column can't store", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await POST(post({ ...validBody, timeToSpendMinutes: 90.5 }), routeCtx);
+    expect(res.status).toBe(400);
+    expect((await res.json()).details).toEqual(["timeToSpendMinutes must be a whole number of minutes"]);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).onboardingCompleted).toBe(false);
+  });
+
+  it("400 when the body is a JSON array", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    const res = await POST(post([validBody]), routeCtx);
+    expect(await res.json()).toEqual({
+      success: false,
+      error: "Validation failed",
+      details: ["Request body must be a JSON object"],
+    });
+  });
+
   it("403 for a banned user", async () => {
     const user = await createTestUser({ isBanned: true });
     signInAs(user.clerkId);

@@ -66,7 +66,10 @@ describe("validateOnboarding", () => {
       "timeToSpendMinutes is required",
       "alerts is required",
     ]);
-    expect(details(null)).toContain("phoneNumber is required");
+  });
+
+  it.each([null, [], "text", 42])("rejects a body that isn't a JSON object: %j", (body) => {
+    expect(details(body)).toEqual(["Request body must be a JSON object"]);
   });
 
   it("treats null like missing", () => {
@@ -79,6 +82,10 @@ describe("validateOnboarding", () => {
     [{ amountToBet: -1 }, "amountToBet must be a non-negative number"],
     [{ amountToBet: "500" }, "amountToBet must be a non-negative number"],
     [{ timeToSpendMinutes: -5 }, "timeToSpendMinutes must be a non-negative number"],
+    [{ timeToSpendMinutes: 90.5 }, "timeToSpendMinutes must be a whole number of minutes"],
+    [{ timeToSpendMinutes: 1441 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
+    [{ timeToSpendMinutes: 3_000_000_000 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
+    [{ timeZone: "" }, "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)"],
     [{ alerts: "yes" }, "alerts must be a boolean"],
     [{ timeZone: "Mars/Olympus" }, "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)"],
     [{ emailPreferences: "all" }, "emailPreferences must be an object"],
@@ -88,6 +95,27 @@ describe("validateOnboarding", () => {
     [{ existingAccounts: ["caliente", "fakebook"] }, expect.stringMatching(/^existingAccounts must contain valid brand names/)],
   ])("rejects %j", (patch, message) => {
     expect(details({ ...valid, ...patch })).toEqual([message]);
+  });
+
+  it("accepts the boundaries: 0 and 1440 minutes, 0 and decimal amounts", () => {
+    for (const patch of [
+      { timeToSpendMinutes: 0 },
+      { timeToSpendMinutes: 1440 },
+      { amountToBet: 0 },
+      { amountToBet: 99.99 },
+    ]) {
+      expect(validateOnboarding({ ...valid, ...patch }).ok).toBe(true);
+    }
+  });
+
+  it("stores the time zone in its canonical spelling", () => {
+    const r = validateOnboarding({ ...valid, timeZone: "america/mexico_city" });
+    expect(r.ok && r.data.timeZone).toBe("America/Mexico_City");
+  });
+
+  it("removes repeated brands", () => {
+    const r = validateOnboarding({ ...valid, existingAccounts: ["caliente", "bet365", "caliente"] });
+    expect(r.ok && r.data.existingAccounts).toEqual(["caliente", "bet365"]);
   });
 
   it("reports several problems at once", () => {
