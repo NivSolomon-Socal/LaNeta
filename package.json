@@ -11,6 +11,9 @@
     "lint": "turbo run lint",
     "test": "turbo run test"
   },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@prisma/engines", "prisma"]
+  },
   "devDependencies": {
     "turbo": "^2.11.13",
     "typescript": "6.0.3"
