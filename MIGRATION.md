@@ -15,7 +15,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|
 | Monorepo + Next.js api scaffold | pr | `nextjs-server` #1 | |
 | Postgres + Prisma 7 (`@laneta/db`) | pr | `db` #2 (on nextjs-server) | Full old schema plus migrations; test DB global setup |
-| Claude workflow (skills, agent, tracker) | branch | `claude-workflow` (on nextjs-server) | |
+| Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 (on nextjs-server) | |
 | Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | Only `withAuth` exists. Admin routes need `withRole`. |
 | `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. |
 | Sentry error reporting | todo | | Replaces the old SMTP error emails. |
@@ -26,7 +26,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|---|
 | Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 (on db) | |
 | Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #5 (on auth) | Phone number is now required. The PostHog event is deferred. |
-| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | branch | `user-profile` (on onboarding, not pushed) | |
+| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (on onboarding) | |
 | Rewards (player) | `routes/rewards.js`: 11 routes: tasks, my-points, progress, stations claim, referral, apply-referral, feedback, social-follow, upload-post, telegram-join | todo | | Depends on auth. Probably split into 2 branches. |
 | Watchlist | `routes/watchlist.js`: 4 routes, `GET/POST /`, `PATCH/DELETE /:eventId/:selectionName` | todo | | Works with the odds watchlist scheduler (worker). |
 | Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
