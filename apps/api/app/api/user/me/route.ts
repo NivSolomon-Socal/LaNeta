@@ -1,3 +1,4 @@
+import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
 import { clerkClient, clerkUserInputFromUser } from "@/lib/clerk";
@@ -26,6 +27,13 @@ export const GET = withAuth(
       // Welcome/testimonial emails for newly created users move with the email feature.
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
+      // The token is still valid but the user was deleted in Clerk (and the
+      // user.deleted webhook already removed our row). laneta-server answered
+      // 500 here; 401 makes the client sign out instead of reporting a server error.
+      if (isClerkAPIResponseError(error) && error.status === 404) {
+        console.warn(`[user/me] Clerk user ${auth.clerkId} no longer exists`);
+        return jsonError(401, "Unauthorized - user not found");
+      }
       console.error(`[user/me] fallback failed for ${auth.clerkId}:`, error);
       return jsonError(500, "Failed to create user");
     }
