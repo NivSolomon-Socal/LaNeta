@@ -38,7 +38,7 @@ Turn the migration process into repeatable tooling, so each functionality is mov
   - `b82f6b0` merge of `main` (brings in #2, #11–#14). The CLAUDE.md conflict with #14 was resolved by keeping this branch's wording and adding the `/build-log` step
   - `88d6e67` claude-workflow: /migrate runs /build-log before the PR
   - `74a1915` claude-workflow: MIGRATION.md - current PR states (#1, #2, #14 merged; #8, #10 added)
-  - next commit: /verify updates the build log after a merge; build-log SessionStart hook
+  - `998abfb` claude-workflow: /verify updates the build log after a merge; build-log SessionStart hook
 
 ## Verification
 YAML frontmatter of every skill and the agent parses, rechecked after the `/migrate` and `/verify` changes.
