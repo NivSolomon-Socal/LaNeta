@@ -1,17 +1,13 @@
-import { sortEventsByStartTime } from "@laneta/caliente";
-import { invalidParams, withSportsFeed } from "@/lib/sports";
+import { invalidParams, readVendor, withSportsApi } from "@/lib/sports";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/sports/:sportCode — all events of a sport, soonest first (cached 3 min). */
-export async function GET(_req: Request, { params }: { params: Promise<{ sportCode: string }> }) {
+/** GET /api/sports/:sportCode?vendor= — all events of a sport, soonest first (raw feed format). */
+export async function GET(req: Request, { params }: { params: Promise<{ sportCode: string }> }) {
+  const v = readVendor(req);
+  if ("response" in v) return v.response;
   const { sportCode } = await params;
   const invalid = invalidParams({ sportCode });
   if (invalid) return invalid;
-
-  return withSportsFeed("events-for-sport", async (feed) => {
-    const { data, cache } = await feed.getEventsForSport(sportCode);
-    sortEventsByStartTime(data.Sport);
-    return Response.json({ success: true, data, cache });
-  });
+  return withSportsApi("events-for-sport", (api) => api.eventsForSport(v.vendor, sportCode));
 }
