@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "MERGE-FLOW.md");
 const MAIN = "main";
+const HISTORY_LIMIT = 20;
 
 const sh = (cmd, args) =>
   execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -74,10 +75,57 @@ function collect() {
     files[b] = new Set(lines(sh("git", ["diff", "--name-only", `${from}...${ref(b)}`])));
   }
 
-  return { prs, mergedHeads, unmerged, unmergedSet, deps, directDeps, files };
+  // Recently finished PRs (merged or closed without merging), newest first.
+  const history = JSON.parse(
+    sh("gh", ["pr", "list", "--state", "closed", "--limit", String(HISTORY_LIMIT),
+      "--json", "number,title,headRefName,baseRefName,state,mergedAt,closedAt,mergedBy,mergeCommit,url"]),
+  ).sort((a, b) => (b.mergedAt ?? b.closedAt).localeCompare(a.mergedAt ?? a.closedAt));
+
+  return { prs, mergedHeads, unmerged, unmergedSet, deps, directDeps, files, history };
 }
 
-function render({ prs, mergedHeads, unmerged, unmergedSet, deps, directDeps, files }) {
+function renderHistory(history) {
+  if (!history.length) return ["## History", "", "No merged or closed PRs yet.", ""];
+  const when = (iso) =>
+    new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+  // gitGraph of main, oldest first: each PR branches off main and merges back (or is abandoned).
+  const graph = ["```mermaid", "gitGraph", "  commit id: \"start\""];
+  for (const p of [...history].reverse()) {
+    const br = `pr${p.number}-${p.headRefName.replace(/[^A-Za-z0-9-]/g, "-")}`;
+    graph.push(`  branch ${br}`, `  checkout ${br}`);
+    if (p.state === "MERGED" && p.baseRefName === MAIN) {
+      graph.push(`  commit id: "#${p.number} ${p.headRefName}"`, "  checkout main",
+        `  merge ${br} tag: "#${p.number} ${p.mergeCommit?.oid.slice(0, 7) ?? ""}"`);
+    } else {
+      const note = p.state === "MERGED" ? `merged into ${p.baseRefName}` : "closed";
+      graph.push(`  commit id: "#${p.number} ${p.headRefName} (${note})" type: REVERSE`, "  checkout main");
+    }
+  }
+  graph.push("```");
+
+  const rows = history.map((p) => {
+    const merged = p.state === "MERGED";
+    let result = merged ? "✅ merged" : "❌ closed";
+    if (merged && p.baseRefName !== MAIN) result = `⚠️ merged into \`${p.baseRefName}\`, not \`main\``;
+    return `| ${when(p.mergedAt ?? p.closedAt)} | [#${p.number}](${p.url}) ${p.title} | \`${p.headRefName}\` → \`${p.baseRefName}\` | ${result} | ${merged && p.mergeCommit ? `\`${p.mergeCommit.oid.slice(0, 7)}\`` : "—"} | ${merged ? (p.mergedBy?.login ?? "—") : "—"} |`;
+  });
+
+  return [
+    "## History",
+    "",
+    `Last ${history.length} finished PRs. A PR merged into a branch other than \`main\` is flagged ⚠️: its work only reaches \`main\` when that branch merges.`,
+    "",
+    ...graph,
+    "",
+    "| When | PR | Branch → base | Result | Merge commit | By |",
+    "|---|---|---|---|---|---|",
+    ...rows,
+    "",
+  ];
+}
+
+function render({ prs, mergedHeads, unmerged, unmergedSet, deps, directDeps, files, history }) {
   const prByHead = Object.fromEntries(prs.map((p) => [p.headRefName, p]));
   const label = (b) => (prByHead[b] ? `#${prByHead[b].number} ${b}` : `${b} (no PR)`);
   const nodes = unmerged.filter((b) => prByHead[b] || deps[b] !== undefined);
@@ -187,7 +235,7 @@ function render({ prs, mergedHeads, unmerged, unmergedSet, deps, directDeps, fil
     "",
   ];
   if (!nodes.length) md.splice(6, md.length, "Nothing to merge: every branch is in `main`.", "");
-  return md.join("\n");
+  return [...md, ...renderHistory(history)].join("\n");
 }
 
 const hookMode = process.argv.includes("--hook");
