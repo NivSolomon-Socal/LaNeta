@@ -18,3 +18,4 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 10 | 2026-12-02 | [Merge flow](2026-12-02-merge-flow.md) | 🗑️ removed | #11, #12; removed in #13 | `pnpm merge-flow` → live `MERGE-FLOW.md` with the PR merge order and history; removed the same day as not relevant |
 | 11 | 2026-12-02 | [Build log](2026-12-02-build-log.md) | ✅ merged | #14 | This log and the `build-log` skill |
 | 12 | 2026-12-02 | [Approval rules](2026-12-02-approval-rules.md) | ✅ merged | #16 | Open PRs and merge (incl. `git merge` between branches) only after explicit approval; enforced with `ask` rules |
+| 13 | 2026-12-02 | [Build log format](2026-12-02-build-log-format.md) | 🟡 PR open | #17 | Design-doc layout for new step files: why, goals / non-goals / anti-goals, approaches, design, ops, calls made by Claude |
