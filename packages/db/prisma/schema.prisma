@@ -1,0 +1,994 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  user
+  admin
+  superadmin
+}
+
+enum SignupMethod {
+  email
+  google
+  facebook
+  apple
+}
+
+enum SubscriptionType {
+  free
+  premium
+}
+
+model User {
+  id                    String           @id @default(uuid())
+  clerkId               String           @unique
+  email                 String           @unique
+  firstName             String           @default("")
+  lastName              String           @default("")
+  imageUrl              String           @default("")
+  role                  Role             @default(user)
+  subscriptionId        String?
+  subscription          Subscription?    @relation(fields: [subscriptionId], references: [id])
+  preferences           UserPreferences?
+  signupMethod          SignupMethod     @default(email)
+  lastSignedInAt        DateTime?
+  isBanned              Boolean          @default(false)
+  onboardingCompleted   Boolean          @default(false)
+  onboardingCompletedAt DateTime?
+  timeZone              String            @default("America/Mexico_City")
+  clickId               String?
+  network               String?
+  referredBy            String?
+  emailLogs             EmailLog[]
+  auditLogs             AuditLog[]       @relation("AuditLogsPerformed")
+  reports               Report[]         @relation("ReportsGenerated")
+  supportTickets        SupportTicket[]
+  supportMessages       SupportMessage[] @relation("AdminMessages")
+  comments              Comment[]
+  commentLikes          CommentLike[]
+  commentReports        CommentReport[]
+  commentBan            CommentBan?
+  watchlistItems        WatchlistItem[]
+  pointTransactions     PointTransaction[]
+  userPoints            UserPoints?
+  userStations          UserStation[]
+  referralCode          ReferralCode?
+  socialFollowClaims    SocialFollowClaim[]
+  postSubmissions       UserPostSubmission[]
+  campaignsCreated      Campaign[]       @relation("CampaignCreator")
+  segmentsCreated       Segment[]        @relation("SegmentCreator")
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  @@index([role])
+  @@index([clickId])
+}
+
+model UserPreferences {
+  id                    String    @id @default(uuid())
+  userId                String    @unique
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountToBet           Float     @default(0)
+  timeToSpendMinutes    Int       @default(60)
+  language              String    @default("spanish")
+  alerts                Boolean   @default(true)
+  sportsAlerts          Boolean   @default(true)
+  oddsAlerts            Boolean   @default(true)
+  weeklyDigest          Boolean   @default(false)
+  promotions            Boolean   @default(true)
+  existingAccounts      String[]  @default([])
+
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
+model Subscription {
+  id          String           @id @default(uuid())
+  name        String
+  description String
+  type        SubscriptionType @unique
+  price       Float
+  durationDays Int
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  users       User[]
+}
+
+
+enum EmailStatus {
+  queued
+  sent
+  delivered
+  bounced
+  complained
+  failed
+}
+
+enum EmailTemplateType {
+  hot_game_alert
+  odds_movement_alert
+  weekly_digest
+  promotion
+  system
+  welcome
+  testimonial
+  admin_new_user
+  rewards_program
+}
+
+enum AudienceType {
+  segment
+  filter
+  email_list
+}
+
+enum CampaignStatus {
+  draft
+  scheduled
+  sending
+  sent
+  failed
+  canceled
+}
+
+// Per-step lifecycle for multi-step (journey) campaigns. Mirrors CampaignStatus
+// but adds 'waiting' (relative trigger; parent step has not completed yet).
+enum CampaignStepStatus {
+  draft
+  waiting
+  scheduled
+  sending
+  sent
+  failed
+  canceled
+}
+
+enum CampaignStepTrigger {
+  absolute              // uses scheduledFor directly
+  relative_to_previous  // uses offsetFromStepId + offsetMinutes
+}
+
+enum CampaignRecipientStatus {
+  pending
+  queued
+  sent
+  delivered
+  bounced
+  failed
+  opened
+  clicked
+}
+
+model EmailLog {
+  id                String        @id @default(uuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  templateId        String?
+  template          EmailTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  campaignId        String?
+  campaign          Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  campaignStepId    String?
+  campaignStep      CampaignStep? @relation(fields: [campaignStepId], references: [id], onDelete: SetNull)
+  campaignRecipient CampaignRecipient?
+  subject           String
+  recipient         String
+  status            EmailStatus   @default(queued)
+  resendMessageId   String?
+  errorMessage      String?
+  contentJson       Json?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  openedAt          DateTime?
+  clickedAt         DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([sentAt])
+  @@index([resendMessageId])
+  @@index([campaignId])
+  @@index([campaignStepId])
+}
+
+model EmailTemplate {
+  id          String            @id @default(uuid())
+  name        String            @unique
+  type        EmailTemplateType @unique
+  subject     String
+  htmlContent String?           @db.Text
+  introHtml   String?           @db.Text
+  outroHtml   String?           @db.Text
+  ctaText     String?
+  ctaUrl      String?
+  variables   Json              @default("[]")
+  isSystem    Boolean           @default(false)
+  isActive    Boolean           @default(true)
+  emailLogs   EmailLog[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model Campaign {
+  id              String              @id @default(uuid())
+  name            String
+  subject         String
+  fromName        String              @default("LA NETA")
+  fromEmail       String?
+  html            String              @db.Text
+  variables       Json                @default("[]")
+  staticParams    Json                @default("{}")
+  audienceType    AudienceType
+  audienceConfig  Json
+  status          CampaignStatus      @default(draft)
+  scheduledFor    DateTime?
+  totalRecipients Int                 @default(0)
+  queuedCount     Int                 @default(0)
+  sentCount       Int                 @default(0)
+  failedCount     Int                 @default(0)
+  deliveredCount  Int                 @default(0)
+  bouncedCount    Int                 @default(0)
+  openedCount     Int                 @default(0)
+  clickedCount    Int                 @default(0)
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdById     String
+  createdBy       User                @relation("CampaignCreator", fields: [createdById], references: [id])
+  recipients      CampaignRecipient[]
+  emailLogs       EmailLog[]
+  steps           CampaignStep[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([status, createdAt])
+  @@index([status, scheduledFor])
+  @@index([createdById])
+}
+
+// One sendable email inside a Campaign's journey. Phase 1 of the multi-step
+// rollout: this table is *additive* — Campaign still carries its per-send
+// fields for backward compatibility while the rest of the code is migrated to
+// read from CampaignStep. Phase 8 drops the duplicated columns from Campaign.
+model CampaignStep {
+  id               String              @id @default(uuid())
+  campaignId       String
+  campaign         Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  ordinal          Int                                                                  // 1, 2, 3, ...
+  name             String?                                                              // optional admin label
+
+  // Per-send content (mirrors Campaign columns for now)
+  subject          String
+  fromName         String              @default("LA NETA")
+  fromEmail        String?
+  html             String              @db.Text
+  variables        Json                @default("[]")
+  staticParams     Json                @default("{}")
+
+  // Step-level audience filter, applied on top of Campaign.audienceConfig.
+  // Same shape as the FilterAudienceConfig used by resolveAudience.
+  audienceFilter   Json                @default("{}")
+
+  // Trigger configuration. For absolute, scheduledFor is set directly. For
+  // relative_to_previous, scheduledFor is null until the parent step
+  // completes; the scheduler then computes parent.completedAt + offsetMinutes
+  // and flips this step from waiting → scheduled.
+  triggerType      CampaignStepTrigger @default(absolute)
+  scheduledFor     DateTime?
+  offsetFromStepId String?
+  offsetFromStep   CampaignStep?       @relation("StepOffset", fields: [offsetFromStepId], references: [id], onDelete: SetNull)
+  childOffsetSteps CampaignStep[]      @relation("StepOffset")
+  offsetMinutes    Int?
+
+  status           CampaignStepStatus  @default(draft)
+
+  // Per-step counters
+  totalRecipients  Int                 @default(0)
+  queuedCount      Int                 @default(0)
+  sentCount        Int                 @default(0)
+  failedCount      Int                 @default(0)
+  deliveredCount   Int                 @default(0)
+  bouncedCount     Int                 @default(0)
+  openedCount      Int                 @default(0)
+  clickedCount     Int                 @default(0)
+
+  startedAt        DateTime?
+  completedAt      DateTime?
+
+  recipients       CampaignRecipient[]
+  emailLogs        EmailLog[]
+
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@unique([campaignId, ordinal])
+  @@index([status, scheduledFor])
+  @@index([offsetFromStepId])
+  @@index([campaignId])
+}
+
+// Saved/named audience config. Reusable across campaigns via copy-on-use:
+// when an admin picks a Segment in the campaign editor, the UI snapshots the
+// audienceType + audienceConfig into the Campaign row. Editing the Segment
+// later does NOT mutate already-running campaigns.
+model Segment {
+  id              String       @id @default(uuid())
+  name            String       @unique
+  description     String?
+  audienceType    AudienceType
+  audienceConfig  Json
+  // Cached preview count + last refresh time so the picker can show
+  // approximate sizes without re-querying every render.
+  cachedCount     Int?
+  cachedAt        DateTime?
+  createdById     String
+  createdBy       User         @relation("SegmentCreator", fields: [createdById], references: [id])
+  isArchived      Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([isArchived, name])
+  @@index([createdById])
+}
+
+model CampaignRecipient {
+  id             String                  @id @default(uuid())
+  campaignId     String
+  campaign       Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  // Nullable in Phase 1 (backfilled by migration); tightened to required in Phase 8.
+  campaignStepId String?
+  campaignStep   CampaignStep?           @relation(fields: [campaignStepId], references: [id], onDelete: Cascade)
+  userId         String?
+  email          String
+  paramsSnapshot Json                    @default("{}")
+  emailLogId     String?                 @unique
+  emailLog       EmailLog?               @relation(fields: [emailLogId], references: [id], onDelete: SetNull)
+  status         CampaignRecipientStatus @default(pending)
+  errorMessage   String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  // Phase 1 keeps (campaignId, email) unique to preserve the existing
+  // single-step flow. A second unique on (campaignStepId, email) is added
+  // alongside; Postgres treats NULL as distinct, so rows still being written
+  // by the legacy path (with campaignStepId = NULL) don't collide. Phase 2
+  // drops (campaignId, email) once createStepRecipients is the only writer.
+  @@unique([campaignId, email])
+  @@unique([campaignStepId, email])
+  @@index([campaignId, status])
+  @@index([campaignStepId, status])
+  @@index([userId])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  adminId    String?
+  admin      User?    @relation("AuditLogsPerformed", fields: [adminId], references: [id], onDelete: SetNull)
+  action     String
+  targetId   String?
+  targetType String?
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([adminId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model DailyStats {
+  id              String   @id @default(uuid())
+  date            DateTime @unique @db.Date
+  totalUsers      Int      @default(0)
+  newUsers        Int      @default(0)
+  activeUsers     Int      @default(0)
+  alertsEnabled   Int      @default(0)
+  emailsSent      Int      @default(0)
+  emailsDelivered Int      @default(0)
+  emailsOpened    Int      @default(0)
+  emailsBounced   Int      @default(0)
+  openRate        Float    @default(0)
+  clickRate       Float    @default(0)
+  bounceRate      Float    @default(0)
+  createdAt       DateTime @default(now())
+
+  @@index([date])
+}
+
+// =========================================================================
+// Reports
+// =========================================================================
+
+enum ReportType {
+  user_growth
+  email_performance
+  engagement
+  custom
+}
+
+model Report {
+  id          String     @id @default(uuid())
+  type        ReportType
+  title       String
+  periodStart DateTime
+  periodEnd   DateTime
+  data        Json
+  generatedBy String
+  admin       User       @relation("ReportsGenerated", fields: [generatedBy], references: [id])
+  createdAt   DateTime   @default(now())
+
+  @@index([type])
+  @@index([createdAt])
+}
+
+// =========================================================================
+// Support Tickets
+// =========================================================================
+
+enum TicketStatus {
+  open
+  replied
+  closed
+}
+
+model SupportTicket {
+  id          String           @id @default(uuid())
+  userId      String?
+  user        User?            @relation(fields: [userId], references: [id])
+  senderEmail String
+  subject     String
+  status      TicketStatus     @default(open)
+  messages    SupportMessage[]
+  closedAt    DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([status])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([senderEmail])
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+}
+
+model SupportMessage {
+  id              String           @id @default(uuid())
+  ticketId        String
+  ticket          SupportTicket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  direction       MessageDirection
+  senderEmail     String
+  body            String
+  htmlBody        String?
+  adminId         String?
+  admin           User?            @relation("AdminMessages", fields: [adminId], references: [id])
+  resendMessageId String?
+  createdAt       DateTime         @default(now())
+
+  @@index([ticketId])
+}
+
+// =========================================================================
+// Comments System
+// =========================================================================
+
+enum CommentStatus {
+  active
+  flagged
+  removed
+}
+
+model Comment {
+  id             String         @id @default(uuid())
+  eventId        String
+  eventName      String         @default("")
+  eventLeague    String         @default("")
+  eventDate      DateTime?
+  userId         String
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentId       String?
+  parent         Comment?       @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies        Comment[]      @relation("CommentReplies")
+  content        String         @db.VarChar(500)
+  status         CommentStatus  @default(active)
+  moderationNote String?
+  likesCount     Int            @default(0)
+  repliesCount   Int            @default(0)
+  likes          CommentLike[]
+  reports        CommentReport[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([eventId, status, createdAt])
+  @@index([eventId, status, likesCount])
+  @@index([parentId])
+  @@index([userId])
+  @@index([status])
+}
+
+model CommentLike {
+  id        String   @id @default(uuid())
+  commentId String
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([commentId, userId])
+  @@index([userId])
+}
+
+enum ReportReason {
+  spam
+  harassment
+  hate_speech
+  misinformation
+  other
+}
+
+model CommentReport {
+  id        String       @id @default(uuid())
+  commentId String
+  comment   Comment      @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    ReportReason
+  details   String?      @db.VarChar(300)
+  createdAt DateTime     @default(now())
+
+  @@unique([commentId, userId])
+  @@index([commentId])
+}
+
+model BannedWord {
+  id        String   @id @default(uuid())
+  word      String   @unique
+  language  String   @default("both")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([isActive])
+}
+
+model CommentBan {
+  id        String    @id @default(uuid())
+  userId    String    @unique
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String?
+  bannedBy  String
+  expiresAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// =========================================================================
+// Watchlist & Odds Tracking
+// =========================================================================
+
+model WatchlistItem {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventId       String
+  eventName     String
+  sportCode     String
+  selectionName String
+  initialOdds   Float
+  targetOdds    Float?
+  startTime     DateTime
+  createdAt     DateTime  @default(now())
+
+  @@unique([userId, eventId, selectionName])
+  @@index([userId])
+  @@index([eventId])
+  @@index([startTime])
+}
+
+model OddsSnapshot {
+  id         String   @id @default(uuid())
+  eventId    String
+  marketType String
+  selections Json
+  capturedAt DateTime @default(now())
+
+  @@index([eventId, capturedAt])
+}
+
+// =========================================================================
+// Rewards & Gamification
+// =========================================================================
+
+enum RewardTaskType {
+  referral
+  email_reply
+  feedback
+  social_follow
+  comment
+  telegram_join
+  caliente_signup
+  caliente_fd
+  upload_post
+}
+
+enum PointTransactionType {
+  earned
+  revoked
+  bonus
+}
+
+enum SocialPlatform {
+  twitter
+  instagram
+  tiktok
+  facebook
+  youtube
+}
+
+enum SocialFollowStatus {
+  pending
+  verified
+  rejected
+}
+
+enum PostSubmissionStatus {
+  pending
+  approved
+  rejected
+}
+
+enum StationClaimStatus {
+  available
+  claimed
+  rejected
+  fulfilled
+}
+
+enum TremendousOrderStatus {
+  creating
+  pending_approval
+  approved
+  delivered
+  delivery_failed
+  canceled
+  order_failed
+  flagged
+}
+
+enum TremendousOrderSource {
+  station_claim
+}
+
+model RewardTask {
+  id            String           @id @default(uuid())
+  type          RewardTaskType   @unique
+  name          String
+  description   String           @default("")
+  rules         String?
+  points        Float
+  isActive      Boolean          @default(true)
+  maxPerUser    Int?
+  cooldownHours Int?
+  sortOrder     Int              @default(0)
+  metadata      Json?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  transactions  PointTransaction[]
+}
+
+model PointTransaction {
+  id          String               @id @default(uuid())
+  userId      String
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskId      String?
+  task        RewardTask?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  type        PointTransactionType @default(earned)
+  points      Float
+  description String               @default("")
+  dedupKey    String?              @unique
+  metadata    Json?
+  createdAt   DateTime             @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, taskId])
+}
+
+model UserPoints {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  totalPoints Float    @default(0)
+  updatedAt   DateTime @updatedAt
+}
+
+model RewardStation {
+  id             String        @id @default(uuid())
+  name           String
+  description    String        @default("")
+  pointsRequired Float         @unique
+  prizeName      String        @default("")
+  prizeDetails   Json?
+  sortOrder      Int           @default(0)
+  isActive       Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  userStations   UserStation[]
+}
+
+model UserStation {
+  id              String             @id @default(uuid())
+  userId          String
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stationId       String
+  station         RewardStation      @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  status          StationClaimStatus @default(available)
+  unlockedAt      DateTime?
+  claimedAt       DateTime?
+  fulfilledAt     DateTime?
+  rejectedAt      DateTime?
+  rejectionReason String?
+  tremendousOrder TremendousOrder?
+
+  @@unique([userId, stationId])
+  @@index([userId])
+  @@index([status])
+}
+
+model TremendousOrder {
+  id                  String                @id @default(uuid())
+  sourceType          TremendousOrderSource @default(station_claim)
+  userStationId       String?               @unique
+  userStation         UserStation?          @relation(fields: [userStationId], references: [id], onDelete: SetNull)
+  userId              String
+  tremendousOrderId   String                @unique
+  tremendousRewardId  String?
+  approvalId          String?
+  externalId          String                @unique
+  status              TremendousOrderStatus @default(pending_approval)
+  fundingSourceId     String
+  campaignId          String
+  amount              Int
+  currency            String                @default("MXN")
+  recipientEmail      String
+  recipientName       String                @default("")
+  deliveryMethod      String                @default("EMAIL")
+  estimatedDeliveryAt DateTime?
+  deliveredAt         DateTime?
+  failedReason        String?
+  createdByAdminId    String
+  approvedByAdminId   String?
+  approvedAt          DateTime?
+  rawCreateResponse   Json?
+  lastWebhookEvent    String?
+  lastWebhookAt       DateTime?
+  adminNotes          String?               @db.Text
+  manuallyMarkedAt    DateTime?
+  manuallyMarkedBy    String?
+  manualOverrideReason String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([tremendousOrderId])
+}
+
+/// Persistent log of incoming Tremendous webhooks. Two purposes:
+///   1. Idempotency: eventId unique constraint blocks duplicate processing
+///      when Tremendous retries the same event.
+///   2. Visibility: failed handlers leave a row that an admin can replay.
+model TremendousWebhookEvent {
+  id          String    @id @default(uuid())
+  eventId     String    @unique // Tremendous payload.id, or sha256(rawBody) when absent
+  eventType   String
+  payload     Json
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  failedAt    DateTime?
+  failedError String?
+
+  @@index([eventType])
+  @@index([processedAt])
+  @@index([failedAt])
+}
+
+model ReferralCode {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code        String   @unique
+  clickCount  Int      @default(0)
+  signupCount Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@index([code])
+}
+
+model SocialFollowClaim {
+  id         String             @id @default(uuid())
+  userId     String
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform   SocialPlatform
+  username   String             @default("")
+  status     SocialFollowStatus @default(pending)
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt  DateTime           @default(now())
+
+  @@unique([userId, platform])
+  @@index([status])
+}
+
+model UserPostSubmission {
+  id           String               @id @default(uuid())
+  userId       String
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  instagramUrl String?
+  facebookUrl  String?
+  tiktokUrl    String?
+  twitterUrl   String?
+  youtubeUrl   String?
+  status       PostSubmissionStatus @default(pending)
+  adminNotes   String?
+  reviewedBy   String?
+  reviewedAt   DateTime?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@index([userId])
+  @@index([status])
+}
+
+// ============================================================
+// Telegram bot models (owner: bot)
+// All bot models below are owned by /server/telegram-bot. The
+// rest of /server should not write to these tables.
+// ============================================================
+
+model TelegramUser {
+  id           String   @id @default(uuid())
+  telegramId   BigInt   @unique
+  username     String?
+  firstName    String   @default("")
+  lastName     String   @default("")
+  languageCode String   @default("es")
+  clickId      String?
+  network      String?
+  area         String?
+  isBlocked    Boolean  @default(false)
+  lastSeenAt   DateTime @default(now())
+  userId       String?  @unique
+  watchlist    TelegramWatchlistItem[]
+  clicks       BotClick[]
+  channelsAdded TelegramChannel[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@index([lastSeenAt])
+  @@index([clickId, network])
+}
+
+model TelegramWatchlistItem {
+  id             String       @id @default(uuid())
+  telegramUserId String
+  telegramUser   TelegramUser @relation(fields: [telegramUserId], references: [id], onDelete: Cascade)
+  eventId        String
+  sport          String
+  eventName      String
+  startTime      DateTime
+  createdAt      DateTime     @default(now())
+  @@unique([telegramUserId, eventId])
+  @@index([startTime])
+}
+
+model BotClick {
+  id             String        @id @default(uuid())
+  telegramUserId String?
+  telegramUser   TelegramUser? @relation(fields: [telegramUserId], references: [id])
+  eventId        String
+  sport          String
+  provider       String
+  url            String
+  clickId        String?
+  network        String?
+  area           String?
+  source         BotClickSource @default(dm)
+  channelId      String?
+  channel        TelegramChannel? @relation(fields: [channelId], references: [id])
+  postId         String?
+  post           ChannelPost?   @relation(fields: [postId], references: [id])
+  createdAt      DateTime       @default(now())
+  @@index([telegramUserId, createdAt])
+  @@index([eventId, provider])
+  @@index([channelId, createdAt])
+}
+
+enum BotClickSource {
+  dm
+  channel
+}
+
+model TelegramChannel {
+  id               String   @id @default(uuid())
+  telegramChatId   BigInt   @unique
+  title            String
+  chatType         String
+  addedByUserId    String
+  addedBy          TelegramUser @relation(fields: [addedByUserId], references: [id])
+  status           ChannelStatus @default(pending)
+  allowedSports    String[] @default(["futbol"])
+  frequencyMinutes Int      @default(240)
+  postingHourStart Int      @default(9)
+  postingHourEnd   Int      @default(22)
+  timezone         String   @default("America/Mexico_City")
+  memberCount      Int?
+  lastPostAt       DateTime?
+  posts            ChannelPost[]
+  clicks           BotClick[]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  @@index([status])
+}
+
+enum ChannelStatus {
+  pending
+  active
+  revoked
+  left
+}
+
+model ChannelPost {
+  id                String   @id @default(uuid())
+  channelId         String
+  channel           TelegramChannel @relation(fields: [channelId], references: [id])
+  telegramMessageId BigInt?
+  postType          ChannelPostType
+  eventIds          String[]
+  bodyKey           String
+  bodyVars          Json
+  status            PostStatus @default(sent)
+  errorMessage      String?
+  sentAt            DateTime @default(now())
+  clicks            BotClick[]
+  createdAt         DateTime @default(now())
+  @@index([channelId, sentAt])
+}
+
+enum ChannelPostType {
+  hot_games
+  event_alert
+  odds_movement
+  manual
+}
+
+enum PostStatus {
+  sent
+  failed
+  deleted
+}
+
+model TelegramDailyStats {
+  id                    String   @id @default(uuid())
+  date                  DateTime @unique @db.Date
+  dau                   Int
+  newUsers              Int
+  totalUsers            Int
+  activeChannels        Int
+  channelTotalMembers   Int
+  channelPostCount      Int
+  channelPostFailures   Int
+  botClickCount         Int
+  watchlistAdds         Int
+  createdAt             DateTime @default(now())
+}
