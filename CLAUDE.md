@@ -59,8 +59,9 @@ For each functionality (e.g. auth, onboarding, rewards):
 2. After approval, create a branch from `main`. Name it after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
 3. Implement it with tests.
 4. Verify: install, lint/type-check, test, build, and run the app where relevant.
-5. Commit and push the branch.
-6. **Ask before opening a pull request.** Open it only after the user says yes. Never merge it.
+5. Document the step with the `build-log` skill (`/build-log`): it writes `docs/build-log/<date>-<branch>.md` (specs + implementation) and updates the index. Commit it on the same branch.
+6. Commit and push the branch.
+7. **Ask before opening a pull request.** Open it only after the user says yes. Never merge it.
 
 ### Scope
 
