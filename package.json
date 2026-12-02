@@ -9,7 +9,8 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "merge-flow": "node scripts/merge-flow.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": ["@prisma/engines", "prisma"]

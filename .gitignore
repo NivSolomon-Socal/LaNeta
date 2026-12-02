@@ -26,3 +26,6 @@ packages/db/src/generated/
 .DS_Store
 *.log
 coverage/
+
+# generated merge order (scripts/merge-flow.mjs)
+MERGE-FLOW.md
