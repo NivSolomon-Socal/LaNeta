@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 PR open |
 | **Branch** | `onboarding` |
-| **PR** | [#5](https://github.com/niv-solomon31/LaNeta/pull/5) → `auth` (stacked) |
+| **PR** | [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) → `auth` (stacked) |
 | **Dates** | started 2026-12-01 |
 | **Depends on** | auth (#3) |
 

@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ⛔ closed, not merged |
 | **Branch** | `auth-load-test` (deleted; head `bb58ebc`) |
-| **PR** | [#4](https://github.com/niv-solomon31/LaNeta/pull/4) → `auth` (stacked) |
+| **PR** | [#4](https://github.com/NivSolomon-Socal/LaNeta/pull/4) → `auth` (stacked) |
 | **Dates** | opened 2026-12-01 · closed 2026-12-01 |
 | **Depends on** | auth (#3) |
 

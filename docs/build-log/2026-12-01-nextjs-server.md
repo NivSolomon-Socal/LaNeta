@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ merged |
 | **Branch** | `nextjs-server` |
-| **PR** | [#1](https://github.com/niv-solomon31/LaNeta/pull/1) → `main` |
+| **PR** | [#1](https://github.com/NivSolomon-Socal/LaNeta/pull/1) → `main` |
 | **Dates** | started 2026-12-01 · merged 2026-12-01 |
 | **Depends on** | nothing (first step) |
 

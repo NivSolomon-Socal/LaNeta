@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 PR open |
 | **Branch** | `claude-workflow` |
-| **PR** | [#6](https://github.com/niv-solomon31/LaNeta/pull/6) → `main` |
+| **PR** | [#6](https://github.com/NivSolomon-Socal/LaNeta/pull/6) → `main` |
 | **Dates** | started 2026-12-01 |
 | **Depends on** | Monorepo scaffold (#1) |
 

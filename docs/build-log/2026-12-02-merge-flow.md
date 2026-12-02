@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ merged |
 | **Branch** | `merge-flow`, then `merge-flow-history` |
-| **PR** | [#11](https://github.com/niv-solomon31/LaNeta/pull/11) and [#12](https://github.com/niv-solomon31/LaNeta/pull/12) → `main` |
+| **PR** | [#11](https://github.com/NivSolomon-Socal/LaNeta/pull/11) and [#12](https://github.com/NivSolomon-Socal/LaNeta/pull/12) → `main` |
 | **Dates** | started 2026-12-02 · merged 2026-12-02 (#11 at 13:03 UTC, #12 at 13:10 UTC) |
 | **Depends on** | nothing |
 
@@ -38,5 +38,5 @@ With several open PRs, some still stacked, it's hard to see which one can merge 
 - Hooks: a `PostToolUse` payload with `ls` doesn't write the file; one with `gh pr view` does.
 
 ## Open issues & follow-ups
-- [#13](https://github.com/niv-solomon31/LaNeta/pull/13) (open) proposes removing the merge flow: script, hooks and pnpm command. If it merges, mark this step as removed.
+- [#13](https://github.com/NivSolomon-Socal/LaNeta/pull/13) (open) proposes removing the merge flow: script, hooks and pnpm command. If it merges, mark this step as removed.
 - Shared files flagged at the time: auth, redis and sports all change `pnpm-lock.yaml`, `apps/api/package.json` and `apps/api/.env.example`.
