@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Run the full La Neta verification chain - install, Prisma generate, migrate the test DB, type-check, unit tests, build - and report a pass/fail table. Use before every commit/PR, after a branch is merged into main, and whenever the user asks "did it pass all the tests?" or "does it work?".
+description: Run the full La Neta verification chain - install, Prisma generate, migrate the test DB, type-check, unit tests, build - and report a pass/fail table. After a merge into main it also marks the step merged in MIGRATION.md and the build log. Use before every commit/PR, after a branch is merged into main, and whenever the user asks "did it pass all the tests?" or "does it work?".
 argument-hint: "[workspace filter, e.g. @laneta/api — default: whole repo]"
 ---
 
@@ -31,4 +31,6 @@ With a filter argument, add `--filter <arg>...` to steps 4–6.
 - For failures, show the relevant output (the failing test names and the first error), not the whole log.
 - Say whether the failure comes from this branch's changes or was already there. Check by running the same test on the base branch in a worktree. Don't use `git stash`.
 - Don't fix anything as part of this skill. Propose the fix and follow "Plan first".
-- **After a merge into `main`:** run this on an up-to-date `main` (`git pull`) and update the functionality's row in `MIGRATION.md` to `merged` once the suite is green (this needs approval, since it's a commit).
+- **After a merge into `main`:** run this on an up-to-date `main` (`git pull`). Once the suite is green, update the records in one change (this needs approval, since it's a commit):
+  - `MIGRATION.md`: set the functionality's row to `merged`.
+  - The build log: run `/build-log <step>` to set the step's entry in `docs/build-log/` to ✅ merged, with the merge date and this run's test counts, and update its row in `docs/build-log/README.md`. If the step has no entry yet, `/build-log` creates one from the merged PR.

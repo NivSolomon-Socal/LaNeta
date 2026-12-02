@@ -78,7 +78,7 @@ Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` s
 | `/verify` | Before commits and PRs, after merges, or for "did all tests pass?" |
 | `/pr-check` | Before a PR: leftover scan and dependency check; `/pr-check update` brings the branch up to date with `main` |
 | `/api-checks <functionality>` | Postman collection and/or k6 load test (only on request) |
-| `/build-log` | After verify, before asking for a PR: write the step's specs + implementation to `docs/build-log/`; `/build-log retro` rebuilds past steps |
+| `/build-log` | After verify, before asking for a PR: write the step's specs + implementation to `docs/build-log/`; `/build-log retro` rebuilds past steps. A SessionStart hook (`.claude/hooks/build-log-check.sh`) warns when a branch has commits but no entry, and `/verify` marks the entry merged after a merge |
 | `/manual-test` | Start the API, expose it with ngrok, get a Clerk token, give curl examples |
 | `legacy-mapper` agent | Reads `../La Neta- Old/` and returns a parity map, so the main session doesn't read old files |
 

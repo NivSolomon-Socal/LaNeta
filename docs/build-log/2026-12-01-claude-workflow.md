@@ -20,6 +20,8 @@ Turn the migration process into repeatable tooling, so each functionality is mov
   - `/api-checks`: Postman collection and k6 load test, only when invoked.
   - `/manual-test`: ngrok, Clerk token, curl examples.
   - `/migrate` runs `/build-log` in its finish phase, so each functionality ships with its build-log file (added 2026-12-02).
+  - `/verify`, after a merge into `main`: once the suite is green, it marks the step merged in `MIGRATION.md` and in the build log (entry + index row).
+- `.claude/hooks/build-log-check.sh`, a SessionStart hook in `.claude/settings.json`: warns when the current branch has commits not on `main` but no `docs/build-log/*-<branch>.md`. It is read-only, prints nothing when all is well, and always exits 0.
 - `.claude/agents/legacy-mapper.md`: read-only parity map of the old repos.
 - `MIGRATION.md`: status tracker (`todo` / `branch` / `pr` / `merged` / `deferred`) for every old route group, scheduler and app.
 - New rules in `CLAUDE.md`:
@@ -35,9 +37,18 @@ Turn the migration process into repeatable tooling, so each functionality is mov
   - `518bcf4` claude-workflow: independent PRs into main, dependency check before a PR
   - `b82f6b0` merge of `main` (brings in #2, #11–#14). The CLAUDE.md conflict with #14 was resolved by keeping this branch's wording and adding the `/build-log` step
   - `88d6e67` claude-workflow: /migrate runs /build-log before the PR
+  - `74a1915` claude-workflow: MIGRATION.md - current PR states (#1, #2, #14 merged; #8, #10 added)
+  - next commit: /verify updates the build log after a merge; build-log SessionStart hook
 
 ## Verification
-YAML frontmatter of every skill and the agent parses, rechecked after the `/migrate` change. The skills load once the branch is checked out or merged.
+YAML frontmatter of every skill and the agent parses, rechecked after the `/migrate` and `/verify` changes.
+- Hook tested in 4 cases:
+  - a branch with commits and no entry: prints the warning
+  - a branch that has its entry: silent
+  - `main`: silent
+  - outside a repo: silent
+  - exit code 0 in every case
+- `main` full suite green on 2026-12-02 (lint, tests 5/5, build) before marking #1 and #2 merged in `MIGRATION.md`. The skills load once the branch is checked out or merged.
 
 ## Open issues & follow-ups
 - Until this merges, the skills exist only on this branch (worktree `../LaNeta-claude-workflow`).
