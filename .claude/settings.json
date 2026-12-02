@@ -6,30 +6,5 @@
       "Bash(gh api *pulls*)",
       "mcp__github__create_pull_request"
     ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && [ -f scripts/merge-flow.mjs ] && node scripts/merge-flow.mjs --hook || true",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && [ -f scripts/merge-flow.mjs ] && node scripts/merge-flow.mjs --hook || true",
-            "timeout": 30
-          }
-        ]
-      }
-    ]
   }
 }
