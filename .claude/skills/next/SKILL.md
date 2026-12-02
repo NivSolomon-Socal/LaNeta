@@ -8,7 +8,7 @@ description: Recommend the next functionality to transfer from the old La Neta r
 Everything here is read-only.
 
 1. Read `MIGRATION.md`. Cross-check it with reality: `git branch -a`, `gh pr list --state all --json number,title,headRefName,baseRefName,state`, and whether the routes it lists exist under `apps/api/app/api/`. If the tracker has drifted, say what's out of date. Fix it only after approval.
-2. Choose from the rows that are `todo` and whose dependencies are `merged` or at least have a branch. Prefer, in this order:
+2. Choose from the rows that are `todo` and whose dependencies are all `merged` into `main`. A dependency that only has a branch or an open PR blocks the row, because branches are never stacked. Name the blocking PR so the user can merge it first. Prefer, in this order:
    1. Unblockers that other rows depend on (e.g. shared wrappers like `withRole`, `withRateLimit`).
    2. Small player-facing API pieces that complete a flow already started.
    3. Large areas (admin, campaigns, worker, telegram-bot, frontends), later and split into smaller branches.

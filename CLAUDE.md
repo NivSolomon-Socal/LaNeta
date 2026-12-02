@@ -56,10 +56,12 @@ Reading files, searching and running read-only commands (git status, tests, type
 Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` skill, which holds the step-by-step procedure. The rules it enforces:
 
 - Present the plan, then wait for approval.
-- Branch from `main`, or stack the branch on an unmerged branch it depends on, and say so.
+- **Independent PRs only.** Branch from an up-to-date `main`; every PR targets `main` and can be merged on its own. Never stack a branch on another unmerged branch.
+- If a functionality depends on work that isn't merged into `main` yet, don't start it on top of that work: tell the user and pick something else (`/next`), or wait for the dependency to merge.
 - Name the branch after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
 - Implement with tests, verify, commit and push, and update `MIGRATION.md`.
-- **Ask before opening a pull request.** Open it only after the user says yes. **Never merge it.**
+- **Check dependencies before opening a PR** (`/pr-check`, part B): the branch contains the latest `main`, holds only this functionality's commits, and everything it uses already exists on `main` or in the branch itself. If the check fails, don't open the PR; report the blocker.
+- **Ask before opening a pull request.** Open it only after the user says yes, always with base `main`. **Never merge it.**
 
 ### Unit tests for every merged functionality
 
@@ -74,7 +76,7 @@ Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` s
 | `/migrate <functionality>` | Transfer one functionality end to end |
 | `/next` | Choose what to transfer next, based on `MIGRATION.md` |
 | `/verify` | Before commits and PRs, after merges, or for "did all tests pass?" |
-| `/pr-check` | Leftover scan; `/pr-check sync <branch>` updates stacked branches after a fix |
+| `/pr-check` | Before a PR: leftover scan and dependency check; `/pr-check update` brings the branch up to date with `main` |
 | `/api-checks <functionality>` | Postman collection and/or k6 load test (only on request) |
 | `/manual-test` | Start the API, expose it with ngrok, get a Clerk token, give curl examples |
 | `legacy-mapper` agent | Reads `../La Neta- Old/` and returns a parity map, so the main session doesn't read old files |

@@ -1,14 +1,16 @@
 ---
 name: pr-check
-description: Check that a branch/PR contains only what its functionality needs (scan for leftovers) and keep stacked branches in sync after a fix to a base branch. Use before pushing or opening a PR, when the user asks "does the PR contain only what it needs? scan for leftovers", or "fix X and update the relevant PR(s)".
-argument-hint: "[branch — default: current] | sync <base-branch>"
+description: Before opening a PR, check that a branch contains only what its functionality needs (leftover scan) and that it is independent - based on the latest main, no commits from other unmerged branches, every dependency already on main - so it can merge into main on its own. Also brings a branch up to date with main. Use before pushing or opening a PR, when the user asks "does the PR contain only what it needs? scan for leftovers", "check dependencies", or "update the branch / PR with main".
+argument-hint: "[branch — default: current] | update [branch]"
 ---
 
 # PR check
 
+Every PR targets `main` and must merge on its own. Run A and B before asking to open a PR.
+
 ## A. Leftover scan (read-only)
 
-Compare the branch with its base (the PR base, or the branch it was created from): `git diff --stat <base>...<branch>` and `git diff <base>...<branch>`.
+Compare the branch with `main`: `git fetch origin`, then `git diff --stat origin/main...<branch>` and `git diff origin/main...<branch>`.
 
 Flag each of these with `path:line`:
 
@@ -24,14 +26,26 @@ Flag each of these with `path:line`:
 
 Report a short list, grouped as "must remove" and "worth a look", then **stop for approval** before changing anything. After the cleanup, run the `verify` skill again.
 
-## B. Sync stacked branches (`sync <base>`)
+## B. Dependency check (read-only, before opening a PR)
 
-Branches are stacked when one functionality depends on another that isn't merged (e.g. `nextjs-server → db → auth → onboarding → user-profile`).
+The PR must be mergeable into `main` without any other open PR. After `git fetch origin`, check each item:
 
-1. Build the stack: `git log --oneline --graph --all`, plus `gh pr list --state open --json number,headRefName,baseRefName`.
-2. Propose the order and get approval. Then, for each branch that sits on `<base>` (directly or through others), in stack order:
-   - `git switch <child>`, then `git merge --no-ff <parent>`. Merge rather than rebase, so pushed history stays intact and nobody needs a force-push.
-   - Resolve conflicts in favour of the child's own changes, and ask when unsure.
-   - Run the `verify` skill, filtered to the affected workspaces, then `git push`.
-3. If there's uncommitted work on a branch you need to switch to, stop and ask. Never stash without a unique tag.
-4. Report: each branch → new head commit, verify result, and the PR link.
+1. **Up to date with main:** `git merge-base --is-ancestor origin/main <branch>`. If it fails, run part C first.
+2. **Only this functionality's commits:** `git log --oneline --no-merges origin/main..<branch>`. Every commit is prefixed with this functionality. A commit from another functionality means the branch is stacked on unmerged work, which is a blocker.
+3. **Dependencies are on main:** for everything the diff uses but doesn't add, confirm it exists on `origin/main` (`git show origin/main:<path>` or `git grep <symbol> origin/main`). That covers `@laneta/*` subpath exports, wrappers and helpers in `apps/api/lib`, test helpers, Prisma models, fields and migrations, and env vars. Cross-check the "Depends on" rows in `MIGRATION.md`: each must be `merged`.
+4. **Migrations:** any new migration's timestamp is later than the newest one on `origin/main`. If another open PR also adds a migration, note which should merge first.
+5. **Overlap with other open PRs:** `gh pr list --state open --base main --json number,headRefName,files`. List files this branch shares with another PR, which means a merge-conflict risk. That isn't a blocker, but say which PR should merge first.
+6. **Builds alone:** the `verify` result on this branch (which is `main` + only this branch's commits) is green.
+7. **PR base:** if a PR already exists, `gh pr view --json baseRefName` is `main`. If not, propose retargeting it (`gh pr edit <n> --base main`).
+
+Report "independent ✅, base main" or the list of blockers. On a blocker, don't open the PR. Propose a fix and wait for approval: move the missing piece into this branch if it belongs to this functionality, otherwise wait for the other PR to merge, then run part C.
+
+## C. Update from main (`update [branch]`)
+
+Use it when `main` moved (another PR merged), before re-requesting review, or when B.1 fails.
+
+1. If the branch has uncommitted work, stop and ask. Never stash without a unique tag.
+2. `git switch <branch> && git fetch origin && git merge --no-ff origin/main`. Merge rather than rebase, so pushed history stays intact and nobody needs a force-push.
+3. Resolve conflicts in favour of `main` for code other functionalities own and in favour of the branch for its own changes, and ask when unsure.
+4. Run the `verify` skill, then `git push`.
+5. Report: new head commit, verify result, and the PR link.
