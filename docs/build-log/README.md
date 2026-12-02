@@ -15,4 +15,5 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 | Profile/tracking/alerts/subscription routes, robust sync on missed Clerk webhooks |
 | 8 | 2026-12-02 | [Redis](2026-12-02-redis.md) | 🟡 PR open | #8 | `@laneta/redis`, rate limits on `/api/*`, Redis in health, fail-open |
 | 9 | 2026-12-02 | [Sports](2026-12-02-sports.md) | 🟡 PR open | #10 (replaces closed #9) | `/api/sports/*` + `/api/top-events` via a vendor-agnostic provider layer |
-| 10 | 2026-12-02 | [Build log](2026-12-02-build-log.md) | 🔵 branch only | — | This log and the `build-log` skill |
+| 10 | 2026-12-02 | [Merge flow](2026-12-02-merge-flow.md) | ✅ merged | #11, #12 | `pnpm merge-flow` → live `MERGE-FLOW.md`: PR merge order, blockers, history; refreshed by hooks. #13 (open) proposes removing it |
+| 11 | 2026-12-02 | [Build log](2026-12-02-build-log.md) | 🔵 branch only | — | This log and the `build-log` skill |
