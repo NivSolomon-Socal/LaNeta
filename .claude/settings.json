@@ -9,5 +9,18 @@
       "Bash(git merge *)",
       "mcp__github__merge_pull_request"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-log-check.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
