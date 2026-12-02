@@ -13,10 +13,12 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Status | Branch / PR | Notes |
 |---|---|---|---|
-| Monorepo + Next.js api scaffold | pr | `nextjs-server` #1 | |
-| Postgres + Prisma 7 (`@laneta/db`) | pr | `db` #2 (on nextjs-server) | Full old schema plus migrations; test DB global setup |
-| Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 (on nextjs-server) | |
-| Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | Only `withAuth` exists. Admin routes need `withRole`. |
+| Monorepo + Next.js api scaffold | merged | `nextjs-server` #1 | Full suite green on `main` (2026-12-02). |
+| Postgres + Prisma 7 (`@laneta/db`) | merged | `db` #2 | Full old schema plus migrations; test DB global setup. Full suite green on `main` (2026-12-02). |
+| Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 | |
+| Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
+| Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
+| Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | None are on `main` yet. `withAuth`, `withRole` and `withApiKey` come with `auth` #3, `withRateLimit` with `redis` #8. `withErrors` isn't started. |
 | `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. |
 | Sentry error reporting | todo | | Replaces the old SMTP error emails. |
 
@@ -24,14 +26,14 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 (on db) | |
-| Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #5 (on auth) | Phone number is now required. The PostHog event is deferred. |
-| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (on onboarding) | |
+| Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 | Still targets `db`, which is merged: retarget to `main` (`gh pr edit 3 --base main`). |
+| Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #5 (stacked on `auth`) | Phone number is now required. The PostHog event is deferred. Stacked: needs to be made independent of `auth` or wait for #3. |
+| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (stacked on `onboarding`) | Stacked: needs to be made independent or wait for #5. |
 | Rewards (player) | `routes/rewards.js`: 11 routes: tasks, my-points, progress, stations claim, referral, apply-referral, feedback, social-follow, upload-post, telegram-join | todo | | Depends on auth. Probably split into 2 branches. |
 | Watchlist | `routes/watchlist.js`: 4 routes, `GET/POST /`, `PATCH/DELETE /:eventId/:selectionName` | todo | | Works with the odds watchlist scheduler (worker). |
 | Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
-| Sports / odds | `routes/sports.js`: 8 routes | todo | | Uses cache (Redis) and the Caliente API. |
-| Top events | `routes/topEvents.js`: 2 routes | todo | | Paired with `topEventsScheduler` (worker). |
+| Sports / odds | `routes/sports.js`: 8 routes | pr | `sports` #10 (replaces closed #9) | Through the La Neta sports service with a vendor-agnostic provider layer. Redis cache follows #8. |
+| Top events | `routes/topEvents.js`: 2 routes | pr | `sports` #10 | `GET /api/top-events` is ported. `POST /populate` stays on the sports service. Paired with `topEventsScheduler` (worker). |
 | Unsubscribe | `routes/unsubscribe.js`: 1 route | todo | | Email preferences. |
 
 ## Webhooks
