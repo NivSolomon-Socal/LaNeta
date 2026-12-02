@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `build-log-format` |
-| **PR** | none yet |
+| **PR** | [#17](https://github.com/NivSolomon-Socal/LaNeta/pull/17) → `main` |
 | **Dates** | started 2026-12-02 |
 | **Depends on** | Build log (#14) |
 
