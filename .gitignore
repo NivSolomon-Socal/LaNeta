@@ -8,6 +8,9 @@ dist/
 *.tsbuildinfo
 next-env.d.ts
 
+# prisma generated client
+packages/db/src/generated/
+
 # turbo
 .turbo/
 
