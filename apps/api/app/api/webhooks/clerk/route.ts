@@ -1,7 +1,7 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
 import {
-  createUserFromClerk,
   deleteUserByClerkId,
+  linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
 import { clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
@@ -37,11 +37,14 @@ export async function POST(req: Request): Promise<Response> {
       case "user.created": {
         const input = clerkUserInputFromJSON(event.data);
         if (!input) {
-          console.error(`[clerk-webhook] no email for Clerk user ${event.data.id}`);
-          return jsonError(400, "No email found for user");
+          // 200, not 400: Clerk would retry forever. /me creates the user once the email is verified.
+          console.error(`[clerk-webhook] no verified primary email for Clerk user ${event.data.id}; user not created`);
+          break;
         }
-        const { created } = await createUserFromClerk(input);
-        console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed"})`);
+        // Links by email when a row already has it, so a missed user.deleted for an
+        // earlier Clerk account doesn't make this fail on the unique email forever.
+        const { created } = await linkOrCreateUserFromClerk(input);
+        console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         break;
       }
       case "user.updated": {
@@ -58,9 +61,9 @@ export async function POST(req: Request): Promise<Response> {
         console.info(`[clerk-webhook] ignored ${event.type}`);
     }
   } catch (error) {
-    // 500 so Clerk retries (e.g. database briefly unavailable).
-    console.error(`[clerk-webhook] failed handling ${event.type}:`, error);
-    return jsonError(500, "Webhook handling failed");
+    // Logged and answered 200 on purpose: a 500 makes Clerk keep retrying the event.
+    // A user missed here is still created by the /me fallback on their next request.
+    console.error(`[clerk-webhook] failed handling ${event.type} for ${event.data.id}:`, error);
   }
 
   return Response.json({ received: true });

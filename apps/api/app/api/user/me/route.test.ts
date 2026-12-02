@@ -25,7 +25,7 @@ function clerkUser(clerkId: string, email: string) {
     lastName: "Diaz",
     imageUrl: "https://img/l.png",
     primaryEmailAddressId: "e1",
-    emailAddresses: [{ id: "e1", emailAddress: email }],
+    emailAddresses: [{ id: "e1", emailAddress: email, verification: { status: "verified" } }],
     externalAccounts: [{ provider: "oauth_google" }],
     unsafeMetadata: {},
   };
@@ -90,6 +90,19 @@ describe("GET /api/user/me", () => {
     getUser.mockResolvedValue({ ...clerkUser(clerkId, "x"), emailAddresses: [] });
 
     expect((await GET(meRequest(), routeCtx)).status).toBe(400);
+  });
+
+  it("400 and no link when the primary email is not verified", async () => {
+    const existing = await createTestUser();
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockResolvedValue({
+      ...clerkUser(clerkId, existing.email),
+      emailAddresses: [{ id: "e1", emailAddress: existing.email, verification: { status: "unverified" } }],
+    });
+
+    expect((await GET(meRequest(), routeCtx)).status).toBe(400);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: existing.id } })).clerkId).toBe(existing.clerkId);
   });
 
   it("401 (not 500) when the Clerk user was deleted but the token is still valid", async () => {

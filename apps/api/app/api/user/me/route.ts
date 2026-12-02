@@ -20,7 +20,7 @@ export const GET = withAuth(
 
     try {
       const input = clerkUserInputFromUser(await clerkClient().users.getUser(auth.clerkId));
-      if (!input) return jsonError(400, "No email found for user");
+      if (!input) return jsonError(400, "No verified email found for user");
 
       const { user, created } = await linkOrCreateUserFromClerk(input);
       console.info(`[user/me] fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`);

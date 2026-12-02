@@ -104,6 +104,18 @@ describe("updateUserFromClerk", () => {
     expect(updated?.email).toBe(user.email);
   });
 
+  it("keeps the old email when the new one belongs to another user, and still syncs the rest", async () => {
+    const { user: other } = await createUserFromClerk(input(), db);
+    const data = input();
+    const { user } = await createUserFromClerk(data, db);
+
+    const updated = await updateUserFromClerk(
+      { clerkId: data.clerkId, email: other.email.toUpperCase(), firstName: "Bea", lastName: "", imageUrl: "" },
+      db,
+    );
+    expect(updated).toMatchObject({ email: user.email, firstName: "Bea" });
+  });
+
   it("returns null for an unknown user", async () => {
     expect(
       await updateUserFromClerk({ clerkId: "user_missing", firstName: "", lastName: "", imageUrl: "" }, db),
@@ -143,6 +155,16 @@ describe("linkOrCreateUserFromClerk", () => {
     expect(user.id).toBe(existing.id);
     expect(user.clerkId).toBe(fresh.clerkId);
     expect(user.firstName).toBe("Nuevo");
+  });
+
+  it("returns the existing row unchanged when the Clerk id is already known", async () => {
+    const first = input();
+    const { user: existing } = await createUserFromClerk(first, db);
+
+    const { user, created } = await linkOrCreateUserFromClerk({ ...first, firstName: "Otro" }, db);
+    expect(created).toBe(false);
+    expect(user.id).toBe(existing.id);
+    expect(user.firstName).toBe("Ana");
   });
 });
 

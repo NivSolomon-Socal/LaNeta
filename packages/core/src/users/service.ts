@@ -1,4 +1,4 @@
-import { prisma, type PrismaClient } from "@laneta/db";
+import { Prisma, prisma, type PrismaClient } from "@laneta/db";
 import { AUTH_USER_SELECT, type AuthUser } from "./select";
 import type { ClerkUserInput, ClerkUserUpdate } from "./types";
 
@@ -65,21 +65,39 @@ export async function createUserFromClerk(
   return { user, created: true };
 }
 
-/** Clerk user.updated. Returns null when the user isn't in our database. */
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+/**
+ * Clerk user.updated. Returns null when the user isn't in our database.
+ * If the new email already belongs to another row, the email is left unchanged
+ * and the other fields are still synced, so Clerk doesn't retry forever.
+ */
 export async function updateUserFromClerk(
   input: ClerkUserUpdate,
   db: PrismaClient = prisma,
 ): Promise<AuthUser | null> {
-  const { count } = await db.user.updateMany({
-    where: { clerkId: input.clerkId },
-    data: {
-      firstName: input.firstName,
-      lastName: input.lastName,
-      imageUrl: input.imageUrl,
-      ...(input.email && { email: normalizeEmail(input.email) }),
-      ...(input.lastSignedInAt && { lastSignedInAt: input.lastSignedInAt }),
-    },
-  });
+  const data = {
+    firstName: input.firstName,
+    lastName: input.lastName,
+    imageUrl: input.imageUrl,
+    ...(input.lastSignedInAt && { lastSignedInAt: input.lastSignedInAt }),
+  };
+  const where = { clerkId: input.clerkId };
+
+  let count: number;
+  try {
+    ({ count } = await db.user.updateMany({
+      where,
+      data: { ...data, ...(input.email && { email: normalizeEmail(input.email) }) },
+    }));
+  } catch (error) {
+    // email is the only unique field written here.
+    if (!input.email || !isUniqueViolation(error)) throw error;
+    console.warn(`[users] email of Clerk user ${input.clerkId} is already used by another user; email not synced`);
+    ({ count } = await db.user.updateMany({ where, data }));
+  }
   return count === 0 ? null : findAuthUserByClerkId(input.clerkId, db);
 }
 
@@ -96,14 +114,20 @@ export async function deleteUserByClerkId(
 }
 
 /**
- * /me fallback when the user.created webhook hasn't arrived yet.
- * Links an existing row with the same email (e.g. from an earlier Clerk account)
- * to this Clerk id, or creates the user.
+ * Used by Clerk user.created and by the /me fallback when that webhook hasn't arrived.
+ * In order:
+ * 1. A row with this Clerk id already exists → returned unchanged (safe to repeat).
+ * 2. A row with the same email exists (e.g. an earlier Clerk account whose
+ *    user.deleted webhook never reached us) → linked to this Clerk id.
+ * 3. Otherwise the user is created.
  */
 export async function linkOrCreateUserFromClerk(
   input: ClerkUserInput,
   db: PrismaClient = prisma,
 ): Promise<{ user: AuthUser; created: boolean }> {
+  const sameClerkId = await findAuthUserByClerkId(input.clerkId, db);
+  if (sameClerkId) return { user: sameClerkId, created: false };
+
   const email = normalizeEmail(input.email);
   const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
 
