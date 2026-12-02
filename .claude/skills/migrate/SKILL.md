@@ -1,6 +1,6 @@
 ---
 name: migrate
-description: Transfer one functionality (auth, onboarding, user-profile, rewards, watchlist...) from the old La Neta repos into this monorepo, end to end - map old code, plan, wait for approval, branch, implement with unit tests, verify, leftover check, commit/push, ask before PR, update MIGRATION.md. Use when the user says "migrate/transfer/port <X>", "start transferring X based on our workflow", or "go ahead with the next functionality".
+description: Transfer one functionality (auth, onboarding, user-profile, rewards, watchlist...) from the old La Neta repos into this monorepo, end to end - map old code, plan, wait for approval, branch, implement with unit tests, verify, leftover check, build log, commit/push, ask before PR, update MIGRATION.md. Use when the user says "migrate/transfer/port <X>", "start transferring X based on our workflow", or "go ahead with the next functionality".
 argument-hint: <functionality>
 ---
 
@@ -53,8 +53,9 @@ Questions: <old bugs to keep or fix, ambiguous behaviour>
 
 1. Run the **verify** skill. Everything must be green.
 2. Run the **pr-check** skill: the leftover scan (part A) and the dependency check (part B). If the dependency check fails, stop and report the blocker; don't push a PR that can't merge on its own.
-3. Commit, with messages prefixed by the functionality (e.g. `rewards: ...`), and push with `git push -u origin <branch>`.
-4. Update `MIGRATION.md`: set the status to `branch` and list the new routes. Commit it on the same branch.
-5. Report briefly: what was ported, what was deferred, and test counts.
-6. **Ask before opening the PR.** Include the dependency-check result. Open it with `gh pr create --base main`; the base is always `main`. Never merge.
-7. Offer, without running them: `/api-checks <functionality>` for the Postman collection and k6 test, and `/manual-test` for hands-on checks.
+3. Run the **build-log** skill: it writes `docs/build-log/<date>-<branch>.md` (specs, implementation, verification) and updates the index.
+4. Commit, with messages prefixed by the functionality (e.g. `rewards: ...`), and push with `git push -u origin <branch>`.
+5. Update `MIGRATION.md`: set the status to `branch` and list the new routes. Commit it on the same branch.
+6. Report briefly: what was ported, what was deferred, and test counts.
+7. **Ask before opening the PR.** Include the dependency-check result. Open it with `gh pr create --base main`; the base is always `main`. Never merge. After the PR exists, put its number in the step's build-log file and the index.
+8. Offer, without running them: `/api-checks <functionality>` for the Postman collection and k6 test, and `/manual-test` for hands-on checks.
