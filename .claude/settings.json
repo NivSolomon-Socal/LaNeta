@@ -4,7 +4,10 @@
     "ask": [
       "Bash(gh pr create *)",
       "Bash(gh api *pulls*)",
-      "mcp__github__create_pull_request"
+      "mcp__github__create_pull_request",
+      "Bash(gh pr merge *)",
+      "Bash(git merge *)",
+      "mcp__github__merge_pull_request"
     ]
   }
 }

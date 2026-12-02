@@ -51,6 +51,21 @@ Before changing anything in this repo (creating, editing or deleting files, inst
 
 Reading files, searching and running read-only commands (git status, tests, type checks) need no approval.
 
+### Pull requests and merges: only after explicit approval
+
+Claude may open a pull request or merge anything **only after the user explicitly approves that specific action**.
+
+- **Opening a PR:** ask first, naming the branch and the base. Open it only after a yes.
+- **Merging** covers:
+  - merging a PR on GitHub (`gh pr merge`)
+  - any `git merge` between branches: `main` into a branch, a branch into `main`, or one feature branch into another
+- **Approval covers exactly what was named.** "Merge `main` into the open branches" doesn't cover merging `auth` into `onboarding`. A conflict or a GitHub warning that shows up mid-task is not a reason to add a merge: stop, explain, and ask.
+- **Undoing a merge** (reset or force-push of a pushed branch) also needs approval.
+
+These commands are also set to "ask" in `.claude/settings.json`, so Claude Code prompts before running them.
+
+This rule replaces any "never merge" wording elsewhere in this file or in the project skills: merging is allowed, but only after the user's explicit approval.
+
 ### One branch per functionality
 
 For each functionality (e.g. auth, onboarding, rewards):
