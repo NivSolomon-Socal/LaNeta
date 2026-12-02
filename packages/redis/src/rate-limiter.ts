@@ -1,0 +1,85 @@
+import type { RedisClient } from "./client";
+
+export interface RateLimitResult {
+  allowed: boolean;
+  limit: number;
+  /** Requests left in the current window. */
+  remaining: number;
+  /** Seconds until the current window ends. */
+  retryAfter: number;
+  /** True when the store was unavailable and the request was let through. */
+  failedOpen?: boolean;
+}
+
+/**
+ * Fixed-window rate limiter: at most `limit` hits per `windowSeconds` for a key.
+ * Implementations never throw; if the store is unavailable they allow the
+ * request (fail open), like laneta-server.
+ */
+export interface RateLimiter {
+  hit(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult>;
+}
+
+function windowOf(now: number, windowSeconds: number) {
+  const windowMs = windowSeconds * 1000;
+  const index = Math.floor(now / windowMs);
+  return { index, retryAfter: Math.max(1, Math.ceil(((index + 1) * windowMs - now) / 1000)) };
+}
+
+function result(count: number, limit: number, retryAfter: number): RateLimitResult {
+  return { allowed: count <= limit, limit, remaining: Math.max(0, limit - count), retryAfter };
+}
+
+// Atomic increment; the expiry is set with the first hit of each window.
+const INCR_WITH_EXPIRE = `
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return current`;
+
+/** Rate limiter backed by Redis, shared by every server instance. */
+export class RedisRateLimiter implements RateLimiter {
+  private lastWarning = 0;
+
+  constructor(
+    private readonly client: RedisClient,
+    private readonly options: { keyPrefix?: string; now?: () => number } = {},
+  ) {}
+
+  async hit(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
+    const { index, retryAfter } = windowOf((this.options.now ?? Date.now)(), windowSeconds);
+    const redisKey = `${this.options.keyPrefix ?? ""}${key}:${index}`;
+    try {
+      const count = Number(await this.client.eval(INCR_WITH_EXPIRE, 1, redisKey, String(windowSeconds)));
+      return result(count, limit, retryAfter);
+    } catch (error) {
+      // At most one warning a minute while Redis is down, not one per request.
+      const now = Date.now();
+      if (now - this.lastWarning >= 60_000) {
+        this.lastWarning = now;
+        console.warn(`[rate-limit] Redis unavailable, allowing requests: ${(error as Error).message}`);
+      }
+      return { allowed: true, limit, remaining: limit, retryAfter, failedOpen: true };
+    }
+  }
+}
+
+/**
+ * In-process limiter with the same behavior. Counts only within one process,
+ * so use it for tests and local runs without Redis, not for production.
+ */
+export class MemoryRateLimiter implements RateLimiter {
+  private readonly counts = new Map<string, { window: number; count: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  async hit(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
+    const { index, retryAfter } = windowOf(this.now(), windowSeconds);
+    const mapKey = `${windowSeconds}:${key}`;
+    const entry = this.counts.get(mapKey);
+    const count = entry && entry.window === index ? entry.count + 1 : 1;
+    this.counts.set(mapKey, { window: index, count });
+    return result(count, limit, retryAfter);
+  }
+}
