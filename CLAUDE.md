@@ -23,7 +23,7 @@ We are migrating La Neta from 4 old repos into this pnpm + Turborepo monorepo, *
 |---|---|---|---|
 | `apps/client` | Next.js | laneta-client-main + laneta-lp-dev | Player app with the marketing pages merged in as a route group |
 | `apps/admin` | Next.js | laneta-admin-main | Back office |
-| `apps/api` | Next.js route handlers | laneta-server (Express) | REST API, admin API, signed webhooks; per-route wrappers (withAuth, withRole, withRateLimit, withApiKey, withErrors) |
+| `apps/api` | Next.js route handlers | laneta-server (Express) | REST API, admin API, signed webhooks; per-route wrappers (withAuth, withRole, withRateLimit, withErrors) |
 | `apps/worker` | Node | laneta-server | Always-on, 1 replica: Socket.io (Redis adapter), node-cron schedulers, BullMQ consumers |
 | `apps/telegram-bot` | Node | laneta-server/telegram-bot | Long polling in dev, webhook in prod |
 | `packages/core` | TS | server/services/* | Shared business logic |
