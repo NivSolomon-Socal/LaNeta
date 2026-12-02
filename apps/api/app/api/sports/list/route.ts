@@ -1,10 +1,8 @@
-import { readVendor, withSportsApi } from "@/lib/sports";
+import { withSportsFeed } from "@/lib/sports";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/sports/list?vendor= — available sports (Caliente's raw feed format). */
+/** GET /api/sports/list?vendor= — available sports (the vendor's raw feed format). */
 export async function GET(req: Request) {
-  const v = readVendor(req);
-  if ("response" in v) return v.response;
-  return withSportsApi("list", (api) => api.list(v.vendor));
+  return withSportsFeed(req, "sports", (feed) => feed.sports());
 }

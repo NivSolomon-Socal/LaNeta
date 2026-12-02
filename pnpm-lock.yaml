@@ -17,9 +17,9 @@ importers:
       '@laneta/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@laneta/sports-api':
+      '@laneta/sports':
         specifier: workspace:*
-        version: link:../../packages/sports-api
+        version: link:../../packages/sports
       next:
         specifier: 16.4.6
         version: 16.4.6(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -74,7 +74,7 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))
 
-  packages/sports-api:
+  packages/sports:
     devDependencies:
       '@types/node':
         specifier: ^26.6.11

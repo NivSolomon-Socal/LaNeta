@@ -1,31 +1,13 @@
+import { SportsError } from "../errors";
+import type { SportsBody } from "../provider";
+
 /**
  * HTTP client for the La Neta sports service ("sports events and odds API",
- * see its integration.md): every call sends the caller's X-API-Key, and the
- * service's errors become a SportsApiError with the status our API should use.
+ * see its integration.md): every call sends our X-API-Key, and the service's
+ * errors become a SportsError with the status our API should use.
  */
 
-export type Vendor = "caliente" | "zinx";
-export const VENDORS: readonly Vendor[] = ["caliente", "zinx"];
-
-/** A successful response body: `{ success: true, ... }` as the service sent it. */
-export type SportsApiBody = { success: true; [key: string]: unknown };
-
-/** A failed call. `status` is what our API should answer with. */
-export class SportsApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** "Caliente API" etc. when the failure came from a vendor's feed. */
-    readonly source: string | null = null,
-    /** The service's own HTTP status (for logs). */
-    readonly upstreamStatus: number | null = null,
-  ) {
-    super(message);
-    this.name = "SportsApiError";
-  }
-}
-
-export interface SportsApiClientOptions {
+export interface SportsServiceClientOptions {
   baseUrl: string;
   apiKey: string;
   /** Default timeout per call (ms). */
@@ -36,8 +18,8 @@ export interface SportsApiClientOptions {
 
 export type Query = Record<string, string | undefined>;
 
-export interface SportsApiClient {
-  get(path: string, query?: Query, options?: { timeoutMs?: number }): Promise<SportsApiBody>;
+export interface SportsServiceClient {
+  get(path: string, query?: Query, options?: { timeoutMs?: number }): Promise<SportsBody>;
 }
 
 // The service sends `error` as an object ({ message, source, details }) and, on
@@ -56,7 +38,7 @@ function readError(body: unknown): { message?: string; source?: string } {
   return {};
 }
 
-export function createSportsApiClient(options: SportsApiClientOptions): SportsApiClient {
+export function createSportsServiceClient(options: SportsServiceClientOptions): SportsServiceClient {
   const base = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
   const defaultTimeout = options.timeoutMs ?? 15_000;
@@ -76,28 +58,28 @@ export function createSportsApiClient(options: SportsApiClientOptions): SportsAp
         });
         text = await res.text();
       } catch {
-        throw new SportsApiError(503, "Sports service is not responding");
+        throw new SportsError(503, "Sports service is not responding");
       }
 
       let body: unknown;
       try {
         body = JSON.parse(text);
       } catch {
-        throw new SportsApiError(502, "Invalid response from sports service", null, res.status);
+        throw new SportsError(502, "Invalid response from sports service", null, res.status);
       }
 
-      if (res.ok && (body as { success?: unknown } | null)?.success === true) return body as SportsApiBody;
+      if (res.ok && (body as { success?: unknown } | null)?.success === true) return body as SportsBody;
 
       const { message, source } = readError(body);
       // Our key or our traffic, not the caller's request: don't pass these through as-is.
       if (res.status === 401 || res.status === 403) {
-        throw new SportsApiError(502, "Sports service rejected the API key", null, res.status);
+        throw new SportsError(502, "Sports service rejected the API key", null, res.status);
       }
       if (res.status === 429) {
-        throw new SportsApiError(503, "Sports service is busy, try again shortly", null, res.status);
+        throw new SportsError(503, "Sports service is busy, try again shortly", null, res.status);
       }
-      if (res.ok) throw new SportsApiError(502, message ?? "Invalid response from sports service", source ?? null, res.status);
-      throw new SportsApiError(res.status, message ?? `Sports service error (${res.status})`, source ?? null, res.status);
+      if (res.ok) throw new SportsError(502, message ?? "Invalid response from sports service", source ?? null, res.status);
+      throw new SportsError(res.status, message ?? `Sports service error (${res.status})`, source ?? null, res.status);
     },
   };
 }
