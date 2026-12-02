@@ -157,6 +157,15 @@ describe("linkOrCreateUserFromClerk", () => {
     expect(user.firstName).toBe("Nuevo");
   });
 
+  it("concurrent calls for the same new user (webhook + /me) create one row and all succeed", async () => {
+    const data = input();
+    const results = await Promise.all(Array.from({ length: 5 }, () => linkOrCreateUserFromClerk(data, db)));
+
+    expect(new Set(results.map((r) => r.user.id)).size).toBe(1);
+    expect(results.filter((r) => r.created)).toHaveLength(1);
+    expect(await db.user.count({ where: { clerkId: data.clerkId } })).toBe(1);
+  });
+
   it("returns the existing row unchanged when the Clerk id is already known", async () => {
     const first = input();
     const { user: existing } = await createUserFromClerk(first, db);

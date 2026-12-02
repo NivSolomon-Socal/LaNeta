@@ -128,22 +128,31 @@ export async function linkOrCreateUserFromClerk(
   const sameClerkId = await findAuthUserByClerkId(input.clerkId, db);
   if (sameClerkId) return { user: sameClerkId, created: false };
 
-  const email = normalizeEmail(input.email);
-  const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
+  try {
+    const email = normalizeEmail(input.email);
+    const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
 
-  if (existing) {
-    const user = await db.user.update({
-      where: { id: existing.id },
-      data: {
-        clerkId: input.clerkId,
-        firstName: input.firstName,
-        lastName: input.lastName,
-        imageUrl: input.imageUrl,
-      },
-      select: AUTH_USER_SELECT,
-    });
-    return { user, created: false };
+    if (existing) {
+      const user = await db.user.update({
+        where: { id: existing.id },
+        data: {
+          clerkId: input.clerkId,
+          firstName: input.firstName,
+          lastName: input.lastName,
+          imageUrl: input.imageUrl,
+        },
+        select: AUTH_USER_SELECT,
+      });
+      return { user, created: false };
+    }
+
+    return await createUserFromClerk({ ...input, email }, db);
+  } catch (error) {
+    // The webhook and /me can both get here at the same moment for the same user:
+    // the slower one hits the unique constraint. Return the row the other one wrote.
+    if (!isUniqueViolation(error)) throw error;
+    const user = await findAuthUserByClerkId(input.clerkId, db);
+    if (user) return { user, created: false };
+    throw error;
   }
-
-  return createUserFromClerk({ ...input, email }, db);
 }
