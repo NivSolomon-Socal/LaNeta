@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { verifyToken } from "@clerk/backend";
 import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
-import { authorizedParties, requireEnv } from "./clerk";
+import { authorizedParties } from "./clerk";
 import { jsonError } from "./http";
 
 /**
@@ -28,15 +28,21 @@ interface AuthOptions {
   allowMissingUser?: boolean;
 }
 
+/** CLERK_SECRET_KEY is missing: a server misconfiguration (500), not a bad token (401). */
+const MISCONFIGURED = Symbol("misconfigured");
+
 /**
  * Returns the Clerk user id from a valid `Authorization: Bearer <token>`, else null.
  * The scheme name is case-insensitive (RFC 9110 §11.1), so "bearer" works too.
  */
-async function verifyBearer(req: Request): Promise<string | null> {
+async function verifyBearer(req: Request): Promise<string | null | typeof MISCONFIGURED> {
   const token = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)\s*$/i)?.[1];
   if (!token) return null;
-  // Outside the try: a missing secret is a server misconfiguration (500), not a bad token (401).
-  const secretKey = requireEnv("CLERK_SECRET_KEY");
+  const secretKey = process.env.CLERK_SECRET_KEY;
+  if (!secretKey) {
+    console.error("[auth] CLERK_SECRET_KEY is not set");
+    return MISCONFIGURED;
+  }
   try {
     const payload = await verifyToken(token, { secretKey, authorizedParties: authorizedParties() });
     return payload.sub ?? null;
@@ -64,6 +70,8 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     }
 
     const clerkId = await verifyBearer(req);
+    // Same { success, error } body as every other API error, not Next.js's default 500 page.
+    if (clerkId === MISCONFIGURED) return jsonError(500, "Authentication is not configured");
     if (!clerkId) return jsonError(401, "Unauthorized - authentication required");
 
     const user = await findAuthUserByClerkId(clerkId);

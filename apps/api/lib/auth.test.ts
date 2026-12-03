@@ -58,11 +58,18 @@ describe("withAuth", () => {
     }
   });
 
-  it("fails as a server error, not a 401, when CLERK_SECRET_KEY is missing", async () => {
+  it("answers a JSON 500, not a 401, when CLERK_SECRET_KEY is missing", async () => {
     delete process.env.CLERK_SECRET_KEY;
     signInAs("user_x");
-    await expect(withAuth(ok)(req(bearer()), routeCtx)).rejects.toThrow("CLERK_SECRET_KEY is not set");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Authentication is not configured" });
+    expect(logged).toHaveBeenCalledWith("[auth] CLERK_SECRET_KEY is not set");
     expect(verifyToken).not.toHaveBeenCalled();
+    expect(ok).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   it("401 with an invalid token", async () => {
