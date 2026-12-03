@@ -1,0 +1,213 @@
+import { createSportsRegistry, SportsError, type SportsFeed, type SportsProvider } from "@laneta/sports";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setSportsRegistry } from "@/lib/sports";
+import { GET as topEvents } from "../top-events/route";
+import { GET as eventsForLeague } from "./[sportCode]/[leagueId]/route";
+import { GET as eventsForSport } from "./[sportCode]/route";
+import { GET as eventMarkets } from "./event/[eventId]/markets/route";
+import { GET as eventOdds } from "./event/[eventId]/odds/route";
+import { GET as list } from "./list/route";
+import { GET as marketTypes } from "./market-types/[sportCode]/route";
+import { GET as matchMarkets } from "./match-markets/[sportCode]/route";
+import { GET as oddsTypes } from "./odds-types/[sportCode]/route";
+
+type Mocked<T> = { [K in keyof T]-?: ReturnType<typeof vi.fn> };
+type Stub = Mocked<Omit<SportsProvider, "feed">> & { feed?: Mocked<SportsFeed> };
+
+const BODY = { success: true, data: { Sport: { sport_code: "FOOT" } }, cache: { cached: true, ttl: 95, ttlMinutes: 1, ttlSeconds: 35 } };
+
+// Made-up vendors: nothing in the routes may depend on real vendor names.
+// vendor-a (the default) has a raw feed; vendor-b only the neutral operations.
+let stubs: Record<"vendor-a" | "vendor-b", Stub>;
+let api: Stub & { feed: Mocked<SportsFeed> };
+beforeEach(() => {
+  const ok = () => vi.fn(async () => structuredClone(BODY));
+  const feed = () => ({ sports: ok(), eventsForSport: ok(), eventsForLeague: ok(), marketTypes: ok(), matchMarkets: ok(), eventOdds: ok() });
+  api = { topEvents: ok(), eventMarkets: ok(), feed: feed() };
+  stubs = { "vendor-a": api, "vendor-b": { topEvents: ok(), eventMarkets: ok() } };
+  setSportsRegistry(
+    createSportsRegistry({
+      vendors: ["vendor-a", "vendor-b"],
+      providerFor: (vendor) => stubs[vendor as keyof typeof stubs] as unknown as SportsProvider,
+    }),
+  );
+});
+afterEach(() => setSportsRegistry(undefined));
+
+const allMocks = () => Object.values(stubs).flatMap((s) => [s.topEvents, s.eventMarkets, ...Object.values(s.feed ?? {})]);
+
+const req = (path: string) => new Request(`http://localhost${path}`);
+const ctx = <P extends Record<string, string>>(params: P) => ({ params: Promise.resolve(params) });
+const quiet = () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+};
+
+type Call = () => Promise<Response>;
+
+describe("forwards to the default vendor's provider and returns its body unchanged", () => {
+  it.each<[string, Call, () => ReturnType<typeof vi.fn>, unknown[]]>([
+    ["GET /api/sports/list", () => list(req("/api/sports/list")), () => api.feed.sports, []],
+    ["GET /api/sports/market-types/:sportCode", () => marketTypes(req("/x"), ctx({ sportCode: "FOOT" })), () => api.feed.marketTypes, ["FOOT"]],
+    ["GET /api/sports/odds-types/:sportCode (old alias)", () => oddsTypes(req("/x"), ctx({ sportCode: "BASK" })), () => api.feed.marketTypes, ["BASK"]],
+    ["GET /api/sports/:sportCode", () => eventsForSport(req("/x"), ctx({ sportCode: "FOOT" })), () => api.feed.eventsForSport, ["FOOT"]],
+    ["GET /api/sports/:sportCode/:leagueId", () => eventsForLeague(req("/x"), ctx({ sportCode: "FOOT", leagueId: "19157" })), () => api.feed.eventsForLeague, ["FOOT", "19157"]],
+    ["…/:leagueId as a slug", () => eventsForLeague(req("/x"), ctx({ sportCode: "FOOT", leagueId: "liga-mx" })), () => api.feed.eventsForLeague, ["FOOT", "liga-mx"]],
+    ["GET /api/sports/event/:eventId/markets", () => eventMarkets(req("/x"), ctx({ eventId: "26301" })), () => api.eventMarkets, ["26301", undefined]],
+    ["…/markets?search=", () => eventMarkets(req("/x?search=total"), ctx({ eventId: "26301" })), () => api.eventMarkets, ["26301", "total"]],
+    ["GET /api/sports/event/:eventId/odds?marketType=", () => eventOdds(req("/x?marketType=MRES"), ctx({ eventId: "26301" })), () => api.feed.eventOdds, ["26301", "MRES"]],
+    ["…/odds?mktSort= (old name)", () => eventOdds(req("/x?mktSort=MRES"), ctx({ eventId: "26301" })), () => api.feed.eventOdds, ["26301", "MRES"]],
+    ["…/odds with both (marketType wins)", () => eventOdds(req("/x?mktSort=OLD&marketType=NEW"), ctx({ eventId: "1" })), () => api.feed.eventOdds, ["1", "NEW"]],
+    ["GET /api/sports/match-markets/:sportCode?marketType=", () => matchMarkets(req("/x?marketType=H2HT"), ctx({ sportCode: "BASK" })), () => api.feed.matchMarkets, ["BASK", "H2HT"]],
+    ["…/match-markets?mktSort= (old name)", () => matchMarkets(req("/x?mktSort=H2HT"), ctx({ sportCode: "BASK" })), () => api.feed.matchMarkets, ["BASK", "H2HT"]],
+  ])("%s", async (_name, call, method, args) => {
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(BODY);
+    expect(method()).toHaveBeenCalledWith(...args);
+  });
+
+  it("GET /api/top-events passes its options through", async () => {
+    const res = await topEvents(req("/api/top-events?days=3&timezone=Europe/Bucharest&odds=false&ai=0"));
+    expect(res.status).toBe(200);
+    expect(api.topEvents).toHaveBeenCalledWith({ days: "3", timezone: "Europe/Bucharest", odds: "false", ai: "0" });
+  });
+
+  it("GET /api/top-events without options", async () => {
+    await topEvents(req("/api/top-events"));
+    expect(api.topEvents).toHaveBeenCalledWith({ days: undefined, timezone: undefined, odds: undefined, ai: undefined });
+  });
+});
+
+describe("vendor", () => {
+  it("picks the requested vendor's provider, in any case; blank means the default", async () => {
+    await topEvents(req("/api/top-events?vendor=VENDOR-B"));
+    await topEvents(req("/api/top-events?vendor="));
+    expect(stubs["vendor-b"].topEvents).toHaveBeenCalledTimes(1);
+    expect(api.topEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it("400 for an unknown vendor, listing the configured ones (nothing called)", async () => {
+    quiet();
+    const res = await eventMarkets(req("/x?vendor=other"), ctx({ eventId: "1" }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: 'Unknown vendor "other". Allowed values: vendor-a, vendor-b' });
+    for (const fn of allMocks()) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Call]>([
+    ["list", () => list(req("/x?vendor=vendor-b"))],
+    ["sport events", () => eventsForSport(req("/x?vendor=vendor-b"), ctx({ sportCode: "FOOT" }))],
+    ["league events", () => eventsForLeague(req("/x?vendor=vendor-b"), ctx({ sportCode: "FOOT", leagueId: "1" }))],
+    ["market types", () => marketTypes(req("/x?vendor=vendor-b"), ctx({ sportCode: "FOOT" }))],
+    ["match markets", () => matchMarkets(req("/x?vendor=vendor-b&marketType=MRES"), ctx({ sportCode: "FOOT" }))],
+    ["event odds", () => eventOdds(req("/x?vendor=vendor-b&marketType=MRES"), ctx({ eventId: "1" }))],
+  ])("501 on %s for a vendor without a raw feed", async (_name, call) => {
+    quiet();
+    const res = await call();
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ success: false, error: 'This endpoint is not available for vendor "vendor-b"' });
+  });
+
+  it("the neutral routes still work for a vendor without a raw feed", async () => {
+    const res = await eventMarkets(req("/x?vendor=vendor-b"), ctx({ eventId: "1" }));
+    expect(res.status).toBe(200);
+    expect(stubs["vendor-b"].eventMarkets).toHaveBeenCalledWith("1", undefined);
+  });
+});
+
+describe("rejected input (400, nothing called)", () => {
+  it.each<[string, Call, string]>([
+    ["odds without marketType", () => eventOdds(req("/x"), ctx({ eventId: "1" })), "marketType query parameter is required"],
+    ["match-markets without marketType", () => matchMarkets(req("/x"), ctx({ sportCode: "FOOT" })), "marketType query parameter is required"],
+    ["marketType with symbols", () => eventOdds(req("/x?marketType=MRES%26vendor%3Dvendor-b"), ctx({ eventId: "1" })), "Invalid marketType: must be letters, digits or _ (max 20)"],
+    ["old mktSort with symbols", () => eventOdds(req("/x?mktSort=MRES%26x"), ctx({ eventId: "1" })), "Invalid marketType: must be letters, digits or _ (max 20)"],
+    ["eventId with a slash", () => eventMarkets(req("/x"), ctx({ eventId: "1/../list" })), "Invalid eventId: must be letters, digits, _ or - (max 40)"],
+    ["leagueId with a dot", () => eventsForLeague(req("/x"), ctx({ sportCode: "FOOT", leagueId: "a.b" })), "Invalid leagueId: must be letters, digits, _ or - (max 40)"],
+    ["sportCode with a space", () => eventsForSport(req("/x"), ctx({ sportCode: "FO OT" })), "Invalid sportCode: must be letters, digits or _ (max 20)"],
+  ])("%s", async (_name, call, message) => {
+    const res = await call();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: message });
+    for (const fn of allMocks()) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider errors", () => {
+  it("pass status, message and source (as a string error)", async () => {
+    quiet();
+    api.feed.eventsForSport.mockRejectedValue(new SportsError(400, "No sport data in response", "Vendor A feed", 400));
+    const res = await eventsForSport(req("/x"), ctx({ sportCode: "ZZZZ" }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "No sport data in response", source: "Vendor A feed" });
+  });
+
+  it.each([
+    [new SportsError(404, "No event found for id 9", null, 404), 404],
+    [new SportsError(501, 'This endpoint is not available for vendor "vendor-a"', null, 501), 501],
+    [new SportsError(502, "Sports service rejected the API key", null, 401), 502],
+    [new SportsError(503, "Sports service is not responding"), 503],
+  ])("%s", async (err, status) => {
+    quiet();
+    api.feed.sports.mockRejectedValue(err);
+    const res = await list(req("/api/sports/list"));
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual({ success: false, error: err.message });
+  });
+
+  it("500 for unexpected errors, without internals", async () => {
+    quiet();
+    api.topEvents.mockRejectedValue(new Error("boom at /secret/path"));
+    const res = await topEvents(req("/api/top-events"));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Internal server error" });
+  });
+});
+
+describe("configuration from env", () => {
+  const NAMES = ["SPORTS_API_URL", "SPORTS_API_KEY", "SPORTS_VENDORS", "SPORTS_DEFAULT_VENDOR"] as const;
+  let saved: Record<string, string | undefined>;
+  beforeEach(() => {
+    saved = Object.fromEntries(NAMES.map((n) => [n, process.env[n]]));
+    setSportsRegistry(undefined);
+    process.env.SPORTS_API_URL = "https://sports.example";
+    process.env.SPORTS_API_KEY = "k";
+    process.env.SPORTS_VENDORS = "vendor-a,vendor-b";
+    delete process.env.SPORTS_DEFAULT_VENDOR;
+  });
+  afterEach(() => {
+    for (const n of NAMES) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+  });
+
+  it.each<[string, () => void]>([
+    ["SPORTS_API_URL is missing", () => delete process.env.SPORTS_API_URL],
+    ["SPORTS_API_KEY is missing", () => delete process.env.SPORTS_API_KEY],
+    ["SPORTS_VENDORS is missing", () => delete process.env.SPORTS_VENDORS],
+    ["SPORTS_VENDORS is blank", () => (process.env.SPORTS_VENDORS = " , ")],
+    ["SPORTS_VENDORS has an invalid id", () => (process.env.SPORTS_VENDORS = "vendor a")],
+    ["SPORTS_DEFAULT_VENDOR isn't listed", () => (process.env.SPORTS_DEFAULT_VENDOR = "vendor-z")],
+  ])("503 when %s", async (_name, change) => {
+    quiet();
+    change();
+    const res = await list(req("/api/sports/list"));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ success: false, error: "Sports service is not configured" });
+  });
+
+  it("calls the configured service with the configured default vendor and our key", async () => {
+    process.env.SPORTS_DEFAULT_VENDOR = "vendor-b";
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ success: true }));
+    try {
+      const res = await list(req("/api/sports/list"));
+      expect(res.status).toBe(200);
+      const [url, init] = fetch.mock.calls[0]!;
+      expect(String(url)).toBe("https://sports.example/api/sports/list?vendor=vendor-b");
+      expect(new Headers(init?.headers).get("x-api-key")).toBe("k");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+});
