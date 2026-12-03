@@ -43,6 +43,28 @@ describe("withAuth", () => {
     expect(ok).not.toHaveBeenCalled();
   });
 
+  it("checks the token's origin against CLERK_AUTHORIZED_PARTIES when it is set", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    process.env.CLERK_AUTHORIZED_PARTIES = "https://app.example.com, https://admin.example.com";
+    try {
+      await withAuth(ok)(req(bearer()), routeCtx);
+      expect(verifyToken).toHaveBeenCalledWith("valid", {
+        secretKey: "sk_test_dummy",
+        authorizedParties: ["https://app.example.com", "https://admin.example.com"],
+      });
+    } finally {
+      delete process.env.CLERK_AUTHORIZED_PARTIES;
+    }
+  });
+
+  it("fails as a server error, not a 401, when CLERK_SECRET_KEY is missing", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    signInAs("user_x");
+    await expect(withAuth(ok)(req(bearer()), routeCtx)).rejects.toThrow("CLERK_SECRET_KEY is not set");
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
   it("401 with an invalid token", async () => {
     signInAs("user_x");
     const res = await withAuth(ok)(req(bearer("forged")), routeCtx);

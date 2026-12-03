@@ -1,4 +1,5 @@
 import { createClerkClient, type ClerkClient, type User, type UserJSON } from "@clerk/backend";
+import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { ClerkUserInput, ClerkUserUpdate } from "@laneta/core/users";
 import type { SignupMethod } from "@laneta/db";
 
@@ -8,6 +9,30 @@ let client: ClerkClient | undefined;
 export function clerkClient(): ClerkClient {
   client ??= createClerkClient({ secretKey: requireEnv("CLERK_SECRET_KEY") });
   return client;
+}
+
+/** Whether a Clerk user still exists: false on Clerk's 404, true on success. Other errors are thrown. */
+export async function clerkUserExists(clerkId: string): Promise<boolean> {
+  try {
+    await clerkClient().users.getUser(clerkId);
+    return true;
+  } catch (error) {
+    if (isClerkAPIResponseError(error) && error.status === 404) return false;
+    throw error;
+  }
+}
+
+/**
+ * Origins allowed to use our session tokens (the token's `azp` claim), from
+ * CLERK_AUTHORIZED_PARTIES, comma-separated, e.g. "https://app.laneta.mx,https://admin.laneta.mx".
+ * Empty means not checked (local development); set it in every deployed environment.
+ */
+export function authorizedParties(): string[] | undefined {
+  const parties = (process.env.CLERK_AUTHORIZED_PARTIES ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parties.length > 0 ? parties : undefined;
 }
 
 export function requireEnv(name: string): string {

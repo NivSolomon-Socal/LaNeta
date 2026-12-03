@@ -73,15 +73,47 @@ describe("GET /api/user/me", () => {
     expect(row.signupMethod).toBe("google");
   });
 
-  it("links an existing row with the same email to the new Clerk account", async () => {
+  // Clerk knows only the signed-in account; any other id (the old row's account) is gone.
+  function clerkKnowsOnly(clerkId: string, email: string) {
+    getUser.mockImplementation(async (id: string) => {
+      if (id === clerkId) return clerkUser(clerkId, email);
+      throw new ClerkAPIResponseError("Not Found", { data: [], status: 404 });
+    });
+  }
+
+  it("links an existing row with the same email when its old Clerk account is gone", async () => {
     const existing = await createTestUser();
     const newId = newClerkId();
     signInAs(newId);
-    getUser.mockResolvedValue(clerkUser(newId, existing.email));
+    clerkKnowsOnly(newId, existing.email);
 
     const { user } = await (await GET(meRequest(), routeCtx)).json();
     expect(user.id).toBe(existing.id);
     expect(user.clerkId).toBe(newId);
+    expect(getUser).toHaveBeenCalledWith(existing.clerkId);
+  });
+
+  it("409 and no link when the row's old Clerk account still exists (our stored email is out of date)", async () => {
+    const existing = await createTestUser();
+    const newId = newClerkId();
+    signInAs(newId);
+    getUser.mockImplementation(async (id: string) => clerkUser(id, existing.email));
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ success: false, error: "This email is already used by another account" });
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: existing.id } })).clerkId).toBe(existing.clerkId);
+  });
+
+  it("403 when the linked row is banned", async () => {
+    const banned = await createTestUser({ isBanned: true });
+    const newId = newClerkId();
+    signInAs(newId);
+    clerkKnowsOnly(newId, banned.email);
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: "Your account has been suspended" });
   });
 
   it("400 when the Clerk user has no email", async () => {

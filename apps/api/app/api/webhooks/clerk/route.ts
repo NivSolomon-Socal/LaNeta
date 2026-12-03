@@ -4,7 +4,7 @@ import {
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
-import { clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
+import { clerkUserExists, clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +43,7 @@ export async function POST(req: Request): Promise<Response> {
         }
         // Links by email when a row already has it, so a missed user.deleted for an
         // earlier Clerk account doesn't make this fail on the unique email forever.
-        const { created } = await linkOrCreateUserFromClerk(input);
+        const { created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         break;
       }

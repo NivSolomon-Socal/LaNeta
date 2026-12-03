@@ -2,7 +2,24 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Webhook } from "svix";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, testDb } from "@/test/helpers";
-import { POST } from "./route";
+import { ClerkAPIResponseError } from "@clerk/backend/errors";
+
+// Clerk lookup for the old account when user.created finds a row with the same email.
+// Default: the old account is gone (404). A test can make it still exist.
+const clerkAccounts = vi.hoisted(() => ({ alive: new Set<string>() }));
+vi.mock("@clerk/backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@clerk/backend")>()),
+  createClerkClient: () => ({
+    users: {
+      getUser: async (id: string) => {
+        if (clerkAccounts.alive.has(id)) return { id };
+        throw new ClerkAPIResponseError("Not Found", { data: [], status: 404 });
+      },
+    },
+  }),
+}));
+
+const { POST } = await import("./route");
 
 // Real service by default; a test can make the next call fail (e.g. database down).
 const failNext = vi.hoisted(() => ({ updateUser: false }));
@@ -58,6 +75,8 @@ function userData(clerkId: string, overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   process.env.CLERK_WEBHOOK_SECRET = SECRET;
+  process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  clerkAccounts.alive.clear();
 });
 afterEach(cleanupTestUsers);
 afterAll(() => testDb.$disconnect());
@@ -146,6 +165,25 @@ describe("POST /api/webhooks/clerk — events", () => {
       expect.any(Error),
     );
     expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("");
+    logged.mockRestore();
+  });
+
+  it("user.created doesn't link a row whose Clerk account still exists (stale email): 200, nothing changes", async () => {
+    const owner = await createTestUser();
+    clerkAccounts.alive.add(owner.clerkId);
+    const clerkId = newClerkId();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: owner.email, verification: { status: "verified" } }] }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: owner.id } })).clerkId).toBe(owner.clerkId);
+    expect(await testDb.user.count({ where: { clerkId } })).toBe(0);
     logged.mockRestore();
   });
 

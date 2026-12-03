@@ -6,6 +6,7 @@ import { formatUserResponse } from "./format";
 import {
   createUserFromClerk,
   deleteUserByClerkId,
+  EmailInUseError,
   findAuthUserByClerkId,
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
@@ -139,27 +140,50 @@ describe("deleteUserByClerkId", () => {
 });
 
 describe("linkOrCreateUserFromClerk", () => {
+  // Stand-ins for the Clerk lookup that apps/api passes in.
+  const oldAccountGone = { clerkUserExists: async () => false };
+  const oldAccountAlive = { clerkUserExists: async () => true };
+
   it("creates the user when no row has that email", async () => {
-    const { created, user } = await linkOrCreateUserFromClerk(input(), db);
+    const { created, user } = await linkOrCreateUserFromClerk(input(), oldAccountGone, db);
     expect(created).toBe(true);
     expect(user.subscription?.type).toBe("free");
   });
 
-  it("links an existing row with the same email to the new Clerk id", async () => {
+  it("links a row with the same email to the new Clerk id when the row's Clerk account is gone", async () => {
     const old = input();
     const { user: existing } = await createUserFromClerk(old, db);
     const fresh = input({ email: existing.email, firstName: "Nuevo" });
+    const checked: string[] = [];
 
-    const { user, created } = await linkOrCreateUserFromClerk(fresh, db);
+    const { user, created } = await linkOrCreateUserFromClerk(
+      fresh,
+      { clerkUserExists: async (id) => (checked.push(id), false) },
+      db,
+    );
+    expect(checked).toEqual([old.clerkId]);
     expect(created).toBe(false);
     expect(user.id).toBe(existing.id);
     expect(user.clerkId).toBe(fresh.clerkId);
     expect(user.firstName).toBe("Nuevo");
   });
 
+  it("refuses to link when the row's Clerk account still exists (stale email), and changes nothing", async () => {
+    const owner = input();
+    const { user: existing } = await createUserFromClerk(owner, db);
+    const other = input({ email: existing.email });
+
+    await expect(linkOrCreateUserFromClerk(other, oldAccountAlive, db)).rejects.toBeInstanceOf(EmailInUseError);
+    expect(await db.user.findUniqueOrThrow({ where: { id: existing.id } })).toMatchObject({
+      clerkId: owner.clerkId,
+      firstName: "Ana",
+    });
+    expect(await db.user.count({ where: { clerkId: other.clerkId } })).toBe(0);
+  });
+
   it("concurrent calls for the same new user (webhook + /me) create one row and all succeed", async () => {
     const data = input();
-    const results = await Promise.all(Array.from({ length: 5 }, () => linkOrCreateUserFromClerk(data, db)));
+    const results = await Promise.all(Array.from({ length: 5 }, () => linkOrCreateUserFromClerk(data, oldAccountGone, db)));
 
     expect(new Set(results.map((r) => r.user.id)).size).toBe(1);
     expect(results.filter((r) => r.created)).toHaveLength(1);
@@ -170,7 +194,7 @@ describe("linkOrCreateUserFromClerk", () => {
     const first = input();
     const { user: existing } = await createUserFromClerk(first, db);
 
-    const { user, created } = await linkOrCreateUserFromClerk({ ...first, firstName: "Otro" }, db);
+    const { user, created } = await linkOrCreateUserFromClerk({ ...first, firstName: "Otro" }, oldAccountAlive, db);
     expect(created).toBe(false);
     expect(user.id).toBe(existing.id);
     expect(user.firstName).toBe("Ana");

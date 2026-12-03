@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { verifyToken } from "@clerk/backend";
 import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
-import { requireEnv } from "./clerk";
+import { authorizedParties, requireEnv } from "./clerk";
 import { jsonError } from "./http";
 
 /**
@@ -35,10 +35,10 @@ interface AuthOptions {
 async function verifyBearer(req: Request): Promise<string | null> {
   const token = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)\s*$/i)?.[1];
   if (!token) return null;
+  // Outside the try: a missing secret is a server misconfiguration (500), not a bad token (401).
+  const secretKey = requireEnv("CLERK_SECRET_KEY");
   try {
-    const payload = await verifyToken(token, {
-      secretKey: requireEnv("CLERK_SECRET_KEY"),
-    });
+    const payload = await verifyToken(token, { secretKey, authorizedParties: authorizedParties() });
     return payload.sub ?? null;
   } catch (error) {
     console.warn("[auth] token verification failed:", (error as Error).message);

@@ -113,16 +113,36 @@ export async function deleteUserByClerkId(
   return user;
 }
 
+/** The email belongs to a row whose Clerk account still exists, so it can't be linked to another one. */
+export class EmailInUseError extends Error {
+  constructor(readonly email: string) {
+    super("Email already belongs to another account");
+    this.name = "EmailInUseError";
+  }
+}
+
+export interface LinkOptions {
+  /**
+   * Whether a Clerk user still exists. Core doesn't call Clerk itself; apps/api passes this in.
+   * Linking by email is allowed only when the row's own Clerk account is gone: our stored
+   * email can be out of date (a missed user.updated), so it isn't proof of ownership.
+   */
+  clerkUserExists: (clerkId: string) => Promise<boolean>;
+}
+
 /**
  * Used by Clerk user.created and by the /me fallback when that webhook hasn't arrived.
  * In order:
  * 1. A row with this Clerk id already exists → returned unchanged (safe to repeat).
- * 2. A row with the same email exists (e.g. an earlier Clerk account whose
- *    user.deleted webhook never reached us) → linked to this Clerk id.
+ * 2. A row with the same email exists:
+ *    - its Clerk account no longer exists (e.g. a user.deleted that never reached us)
+ *      → linked to this Clerk id;
+ *    - its Clerk account still exists → EmailInUseError, nothing changes.
  * 3. Otherwise the user is created.
  */
 export async function linkOrCreateUserFromClerk(
   input: ClerkUserInput,
+  options: LinkOptions,
   db: PrismaClient = prisma,
 ): Promise<{ user: AuthUser; created: boolean }> {
   const sameClerkId = await findAuthUserByClerkId(input.clerkId, db);
@@ -130,9 +150,10 @@ export async function linkOrCreateUserFromClerk(
 
   try {
     const email = normalizeEmail(input.email);
-    const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
+    const existing = await db.user.findUnique({ where: { email }, select: { id: true, clerkId: true } });
 
     if (existing) {
+      if (await options.clerkUserExists(existing.clerkId)) throw new EmailInUseError(email);
       const user = await db.user.update({
         where: { id: existing.id },
         data: {
