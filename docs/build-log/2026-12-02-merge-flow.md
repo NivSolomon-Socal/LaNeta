@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ✅ merged |
-| **Branch** | `merge-flow`, then `merge-flow-history` |
-| **PR** | [#11](https://github.com/NivSolomon-Socal/LaNeta/pull/11) and [#12](https://github.com/NivSolomon-Socal/LaNeta/pull/12) → `main` |
-| **Dates** | started 2026-12-02 · merged 2026-12-02 (#11 at 13:03 UTC, #12 at 13:10 UTC) |
+| **Status** | 🗑️ removed: merged in #11/#12, then removed in #13 |
+| **Branch** | `merge-flow`, then `merge-flow-history`; removed by `remove-merge-flow` |
+| **PR** | [#11](https://github.com/NivSolomon-Socal/LaNeta/pull/11) and [#12](https://github.com/NivSolomon-Socal/LaNeta/pull/12) → `main`; removed by [#13](https://github.com/NivSolomon-Socal/LaNeta/pull/13) |
+| **Dates** | started 2026-12-02 · merged 2026-12-02 (#11 at 13:03 UTC, #12 at 13:10 UTC) · removed 2026-12-02 (#13 at 13:28 UTC) |
 | **Depends on** | nothing |
 
 ## Goal
@@ -37,6 +37,13 @@ With several open PRs, some still stacked, it's hard to see which one can merge 
 - History: #11, #2 and #1 shown as merged and #9 and #4 as closed, with times and merge commits matching GitHub.
 - Hooks: a `PostToolUse` payload with `ls` doesn't write the file; one with `gh pr view` does.
 
+## Removal (#13)
+The tool was judged not relevant to the project and removed the same day.
+- Deleted `scripts/merge-flow.mjs`.
+- Removed the `SessionStart` and `PostToolUse` hooks from `.claude/settings.json`; the permission rules are unchanged.
+- Removed the `merge-flow` script from `package.json` and the `MERGE-FLOW.md` entry from `.gitignore`. All three files are back to how they were before #11.
+- Commit: `1d94743` remove-merge-flow: remove the merge flow script and its hooks
+- Verified: `git grep merge-flow` returns nothing outside `docs/`; both JSON files parse; `pnpm install --frozen-lockfile` passes.
+
 ## Open issues & follow-ups
-- [#13](https://github.com/NivSolomon-Socal/LaNeta/pull/13) (open) proposes removing the merge flow: script, hooks and pnpm command. If it merges, mark this step as removed.
-- Shared files flagged at the time: auth, redis and sports all change `pnpm-lock.yaml`, `apps/api/package.json` and `apps/api/.env.example`.
+None; the tool no longer exists. The file conflicts it flagged still stand: auth, redis and sports all change `pnpm-lock.yaml`, `apps/api/package.json` and `apps/api/.env.example`.
