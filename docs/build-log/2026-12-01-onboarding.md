@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `onboarding` |
-| **PR** | new PR → `main` (to open). [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) was merged by mistake on 2026-12-03 and undone by resetting `main`; GitHub can't reopen it |
+| **PR** | [#20](https://github.com/NivSolomon-Socal/LaNeta/pull/20) → `main`. [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) was merged by mistake on 2026-12-03 and undone by resetting `main`; GitHub can't reopen it |
 | **Dates** | started 2026-12-01 |
 | **Depends on** | auth (#3, merged 2026-12-03) |
 
