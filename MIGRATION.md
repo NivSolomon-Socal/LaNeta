@@ -15,6 +15,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|
 | Monorepo + Next.js api scaffold | merged | `nextjs-server` #1 | Full suite green on `main` (2026-12-02). |
 | Postgres + Prisma 7 (`@laneta/db`) | merged | `db` #2 | Full old schema plus migrations; test DB global setup. Full suite green on `main` (2026-12-02). |
+| Schema cleanup: remove campaigns, admin reports, support tickets | branch | `db-changes` | Drops 6 tables, 7 enums and 2 `EmailLog` columns. |
 | Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 | |
 | Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
 | Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
@@ -49,12 +50,12 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Admin core (users, stats, audit log) | `routes/admin.js`: 42 routes | todo | | Needs `withRole`. Split it up. |
+| Admin core (users, stats, audit log) | `routes/admin.js`: 42 routes | todo | | Needs `withRole`. Split it up. Skip the support-ticket routes (and the inbound-email ticket code in `routes/resendWebhook.js`): `SupportTicket` / `SupportMessage` were removed in `db-changes`. |
 | Admin rewards | `routes/adminRewards.js`: 25 routes | todo | | |
-| Campaigns | `routes/adminCampaigns.js`: 28 routes | todo | | Depends on email and segments. |
+| Campaigns | `routes/adminCampaigns.js`: 28 routes | deferred | `db-changes` | Not migrating: tables removed from the schema (`Campaign`, `CampaignStep`, `CampaignRecipient`). Segments stay. |
 | Segments | `routes/adminSegments.js`: 8 routes | todo | | |
 | Email templates | `routes/adminEmailTemplates.js`: 5 routes | todo | | |
-| Custom reports | `routes/adminReportsCustom.js`: 7 routes | todo | | |
+| Custom reports | `routes/adminReportsCustom.js`: 7 routes | deferred | `db-changes` | Not migrating: `Report` table removed from the schema. |
 
 ## Background work → `apps/worker`
 
@@ -62,7 +63,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|---|
 | Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
 | Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
-| Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
+| Schedulers | ~~`campaignScheduler`~~ (campaigns removed), `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
 
 ## Other apps
 

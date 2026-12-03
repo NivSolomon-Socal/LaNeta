@@ -49,9 +49,6 @@ model User {
   referredBy            String?
   emailLogs             EmailLog[]
   auditLogs             AuditLog[]       @relation("AuditLogsPerformed")
-  reports               Report[]         @relation("ReportsGenerated")
-  supportTickets        SupportTicket[]
-  supportMessages       SupportMessage[] @relation("AdminMessages")
   comments              Comment[]
   commentLikes          CommentLike[]
   commentReports        CommentReport[]
@@ -63,7 +60,6 @@ model User {
   referralCode          ReferralCode?
   socialFollowClaims    SocialFollowClaim[]
   postSubmissions       UserPostSubmission[]
-  campaignsCreated      Campaign[]       @relation("CampaignCreator")
   segmentsCreated       Segment[]        @relation("SegmentCreator")
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
@@ -130,54 +126,12 @@ enum AudienceType {
   email_list
 }
 
-enum CampaignStatus {
-  draft
-  scheduled
-  sending
-  sent
-  failed
-  canceled
-}
-
-// Per-step lifecycle for multi-step (journey) campaigns. Mirrors CampaignStatus
-// but adds 'waiting' (relative trigger; parent step has not completed yet).
-enum CampaignStepStatus {
-  draft
-  waiting
-  scheduled
-  sending
-  sent
-  failed
-  canceled
-}
-
-enum CampaignStepTrigger {
-  absolute              // uses scheduledFor directly
-  relative_to_previous  // uses offsetFromStepId + offsetMinutes
-}
-
-enum CampaignRecipientStatus {
-  pending
-  queued
-  sent
-  delivered
-  bounced
-  failed
-  opened
-  clicked
-}
-
 model EmailLog {
   id                String        @id @default(uuid())
   userId            String
   user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   templateId        String?
   template          EmailTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  campaignId        String?
-  campaign          Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  campaignStepId    String?
-  campaignStep      CampaignStep? @relation(fields: [campaignStepId], references: [id], onDelete: SetNull)
-  campaignRecipient CampaignRecipient?
   subject           String
   recipient         String
   status            EmailStatus   @default(queued)
@@ -195,8 +149,6 @@ model EmailLog {
   @@index([status])
   @@index([sentAt])
   @@index([resendMessageId])
-  @@index([campaignId])
-  @@index([campaignStepId])
 }
 
 model EmailTemplate {
@@ -215,103 +167,6 @@ model EmailTemplate {
   emailLogs   EmailLog[]
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
-}
-
-model Campaign {
-  id              String              @id @default(uuid())
-  name            String
-  subject         String
-  fromName        String              @default("LA NETA")
-  fromEmail       String?
-  html            String              @db.Text
-  variables       Json                @default("[]")
-  staticParams    Json                @default("{}")
-  audienceType    AudienceType
-  audienceConfig  Json
-  status          CampaignStatus      @default(draft)
-  scheduledFor    DateTime?
-  totalRecipients Int                 @default(0)
-  queuedCount     Int                 @default(0)
-  sentCount       Int                 @default(0)
-  failedCount     Int                 @default(0)
-  deliveredCount  Int                 @default(0)
-  bouncedCount    Int                 @default(0)
-  openedCount     Int                 @default(0)
-  clickedCount    Int                 @default(0)
-  startedAt       DateTime?
-  completedAt     DateTime?
-  createdById     String
-  createdBy       User                @relation("CampaignCreator", fields: [createdById], references: [id])
-  recipients      CampaignRecipient[]
-  emailLogs       EmailLog[]
-  steps           CampaignStep[]
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
-
-  @@index([status, createdAt])
-  @@index([status, scheduledFor])
-  @@index([createdById])
-}
-
-// One sendable email inside a Campaign's journey. Phase 1 of the multi-step
-// rollout: this table is *additive* — Campaign still carries its per-send
-// fields for backward compatibility while the rest of the code is migrated to
-// read from CampaignStep. Phase 8 drops the duplicated columns from Campaign.
-model CampaignStep {
-  id               String              @id @default(uuid())
-  campaignId       String
-  campaign         Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  ordinal          Int                                                                  // 1, 2, 3, ...
-  name             String?                                                              // optional admin label
-
-  // Per-send content (mirrors Campaign columns for now)
-  subject          String
-  fromName         String              @default("LA NETA")
-  fromEmail        String?
-  html             String              @db.Text
-  variables        Json                @default("[]")
-  staticParams     Json                @default("{}")
-
-  // Step-level audience filter, applied on top of Campaign.audienceConfig.
-  // Same shape as the FilterAudienceConfig used by resolveAudience.
-  audienceFilter   Json                @default("{}")
-
-  // Trigger configuration. For absolute, scheduledFor is set directly. For
-  // relative_to_previous, scheduledFor is null until the parent step
-  // completes; the scheduler then computes parent.completedAt + offsetMinutes
-  // and flips this step from waiting → scheduled.
-  triggerType      CampaignStepTrigger @default(absolute)
-  scheduledFor     DateTime?
-  offsetFromStepId String?
-  offsetFromStep   CampaignStep?       @relation("StepOffset", fields: [offsetFromStepId], references: [id], onDelete: SetNull)
-  childOffsetSteps CampaignStep[]      @relation("StepOffset")
-  offsetMinutes    Int?
-
-  status           CampaignStepStatus  @default(draft)
-
-  // Per-step counters
-  totalRecipients  Int                 @default(0)
-  queuedCount      Int                 @default(0)
-  sentCount        Int                 @default(0)
-  failedCount      Int                 @default(0)
-  deliveredCount   Int                 @default(0)
-  bouncedCount     Int                 @default(0)
-  openedCount      Int                 @default(0)
-  clickedCount     Int                 @default(0)
-
-  startedAt        DateTime?
-  completedAt      DateTime?
-
-  recipients       CampaignRecipient[]
-  emailLogs        EmailLog[]
-
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
-
-  @@unique([campaignId, ordinal])
-  @@index([status, scheduledFor])
-  @@index([offsetFromStepId])
-  @@index([campaignId])
 }
 
 // Saved/named audience config. Reusable across campaigns via copy-on-use:
@@ -336,35 +191,6 @@ model Segment {
 
   @@index([isArchived, name])
   @@index([createdById])
-}
-
-model CampaignRecipient {
-  id             String                  @id @default(uuid())
-  campaignId     String
-  campaign       Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  // Nullable in Phase 1 (backfilled by migration); tightened to required in Phase 8.
-  campaignStepId String?
-  campaignStep   CampaignStep?           @relation(fields: [campaignStepId], references: [id], onDelete: Cascade)
-  userId         String?
-  email          String
-  paramsSnapshot Json                    @default("{}")
-  emailLogId     String?                 @unique
-  emailLog       EmailLog?               @relation(fields: [emailLogId], references: [id], onDelete: SetNull)
-  status         CampaignRecipientStatus @default(pending)
-  errorMessage   String?
-  createdAt      DateTime                @default(now())
-  updatedAt      DateTime                @updatedAt
-
-  // Phase 1 keeps (campaignId, email) unique to preserve the existing
-  // single-step flow. A second unique on (campaignStepId, email) is added
-  // alongside; Postgres treats NULL as distinct, so rows still being written
-  // by the legacy path (with campaignStepId = NULL) don't collide. Phase 2
-  // drops (campaignId, email) once createStepRecipients is the only writer.
-  @@unique([campaignId, email])
-  @@unique([campaignStepId, email])
-  @@index([campaignId, status])
-  @@index([campaignStepId, status])
-  @@index([userId])
 }
 
 model AuditLog {
@@ -400,81 +226,6 @@ model DailyStats {
   createdAt       DateTime @default(now())
 
   @@index([date])
-}
-
-// =========================================================================
-// Reports
-// =========================================================================
-
-enum ReportType {
-  user_growth
-  email_performance
-  engagement
-  custom
-}
-
-model Report {
-  id          String     @id @default(uuid())
-  type        ReportType
-  title       String
-  periodStart DateTime
-  periodEnd   DateTime
-  data        Json
-  generatedBy String
-  admin       User       @relation("ReportsGenerated", fields: [generatedBy], references: [id])
-  createdAt   DateTime   @default(now())
-
-  @@index([type])
-  @@index([createdAt])
-}
-
-// =========================================================================
-// Support Tickets
-// =========================================================================
-
-enum TicketStatus {
-  open
-  replied
-  closed
-}
-
-model SupportTicket {
-  id          String           @id @default(uuid())
-  userId      String?
-  user        User?            @relation(fields: [userId], references: [id])
-  senderEmail String
-  subject     String
-  status      TicketStatus     @default(open)
-  messages    SupportMessage[]
-  closedAt    DateTime?
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-
-  @@index([status])
-  @@index([userId])
-  @@index([createdAt])
-  @@index([senderEmail])
-}
-
-enum MessageDirection {
-  inbound
-  outbound
-}
-
-model SupportMessage {
-  id              String           @id @default(uuid())
-  ticketId        String
-  ticket          SupportTicket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  direction       MessageDirection
-  senderEmail     String
-  body            String
-  htmlBody        String?
-  adminId         String?
-  admin           User?            @relation("AdminMessages", fields: [adminId], references: [id])
-  resendMessageId String?
-  createdAt       DateTime         @default(now())
-
-  @@index([ticketId])
 }
 
 // =========================================================================
