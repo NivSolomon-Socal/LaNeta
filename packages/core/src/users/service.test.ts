@@ -10,6 +10,7 @@ import {
   findAuthUserByClerkId,
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
+  UserDeleteBlockedError,
 } from "./service";
 import type { ClerkUserInput } from "./types";
 
@@ -137,6 +138,20 @@ describe("deleteUserByClerkId", () => {
   it("returns null for an unknown user", async () => {
     expect(await deleteUserByClerkId("user_missing", db)).toBeNull();
   });
+
+  it("throws UserDeleteBlockedError and keeps the user when other rows still reference it", async () => {
+    const data = input();
+    const { user } = await createUserFromClerk(data, db);
+    const segment = await db.segment.create({
+      data: { name: `seg_${randomUUID()}`, audienceType: "filter", audienceConfig: {}, createdById: user.id },
+    });
+    try {
+      await expect(deleteUserByClerkId(data.clerkId, db)).rejects.toBeInstanceOf(UserDeleteBlockedError);
+      expect(await findAuthUserByClerkId(data.clerkId, db)).not.toBeNull();
+    } finally {
+      await db.segment.delete({ where: { id: segment.id } });
+    }
+  });
 });
 
 describe("linkOrCreateUserFromClerk", () => {
@@ -166,6 +181,22 @@ describe("linkOrCreateUserFromClerk", () => {
     expect(user.id).toBe(existing.id);
     expect(user.clerkId).toBe(fresh.clerkId);
     expect(user.firstName).toBe("Nuevo");
+  });
+
+  it("never links a DELETED row with the same email: creates a new user and leaves the deleted row as it was", async () => {
+    const old = input();
+    const { user: existing } = await createUserFromClerk(old, db);
+    await db.user.update({ where: { id: existing.id }, data: { status: "DELETED", deletedAt: new Date() } });
+    const fresh = input({ email: existing.email });
+
+    const { user, created } = await linkOrCreateUserFromClerk(fresh, oldAccountGone, db);
+    expect(created).toBe(true);
+    expect(user.id).not.toBe(existing.id);
+    expect(user).toMatchObject({ clerkId: fresh.clerkId, email: existing.email, status: "ACTIVE" });
+    expect(await db.user.findUniqueOrThrow({ where: { id: existing.id } })).toMatchObject({
+      clerkId: old.clerkId,
+      status: "DELETED",
+    });
   });
 
   it("refuses to link when the row's Clerk account still exists (stale email), and changes nothing", async () => {

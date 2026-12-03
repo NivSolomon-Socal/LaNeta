@@ -109,6 +109,17 @@ describe("withAuth", () => {
     expect(await res.json()).toEqual({ success: false, error: "Your account has been suspended" });
   });
 
+  it("401 for a soft-deleted user, even with a valid token", async () => {
+    const user = await createTestUser();
+    await testDb.user.update({ where: { id: user.id }, data: { status: "DELETED", deletedAt: new Date() } });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ success: false, error: "Unauthorized - account deleted" });
+    expect(ok).not.toHaveBeenCalled();
+  });
+
   it("401 for a valid token with no database user", async () => {
     signInAs(newClerkId());
     expect((await withAuth(ok)(req(bearer()), routeCtx)).status).toBe(401);

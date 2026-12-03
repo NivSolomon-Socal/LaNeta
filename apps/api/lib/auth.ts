@@ -67,6 +67,8 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     if (!clerkId) return jsonError(401, "Unauthorized - authentication required");
 
     const user = await findAuthUserByClerkId(clerkId);
+    // A soft-deleted row keeps its Clerk id; a still-valid token must not get back in.
+    if (user && user.status !== "ACTIVE") return jsonError(401, "Unauthorized - account deleted");
     if (user?.isBanned) return jsonError(403, "Your account has been suspended");
     if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
 

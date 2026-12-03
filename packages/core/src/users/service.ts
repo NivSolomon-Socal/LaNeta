@@ -101,7 +101,21 @@ export async function updateUserFromClerk(
   return count === 0 ? null : findAuthUserByClerkId(input.clerkId, db);
 }
 
-/** Clerk user.deleted. Returns the deleted user's id and email, or null if absent. */
+/**
+ * Rows in other tables (e.g. campaigns, segments or Tremendous orders an admin created)
+ * still point at the user, so the database refuses the delete. A retry can't fix it.
+ */
+export class UserDeleteBlockedError extends Error {
+  constructor(readonly userId: string) {
+    super("User is still referenced by other rows and can't be deleted");
+    this.name = "UserDeleteBlockedError";
+  }
+}
+
+/**
+ * Clerk user.deleted. Returns the deleted user's id and email, or null if absent.
+ * Throws UserDeleteBlockedError when other rows still reference the user.
+ */
 export async function deleteUserByClerkId(
   clerkId: string,
   db: PrismaClient = prisma,
@@ -109,7 +123,14 @@ export async function deleteUserByClerkId(
   const user = await db.user.findUnique({ where: { clerkId }, select: { id: true, email: true } });
   if (!user) return null;
   // Preferences cascade; other relations keep laneta-server's delete behaviour.
-  await db.user.delete({ where: { id: user.id } });
+  try {
+    await db.user.delete({ where: { id: user.id } });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+      throw new UserDeleteBlockedError(user.id);
+    }
+    throw error;
+  }
   return user;
 }
 
@@ -152,7 +173,11 @@ export async function linkOrCreateUserFromClerk(
 
   try {
     const email = normalizeEmail(input.email);
-    const existing = await db.user.findUnique({ where: { email }, select: { id: true, clerkId: true, role: true } });
+    // Email is unique only among ACTIVE users: a deleted row keeps its address and is never linked.
+    const existing = await db.user.findFirst({
+      where: { email, status: "ACTIVE" },
+      select: { id: true, clerkId: true, role: true },
+    });
 
     if (existing) {
       if (existing.role !== "user") throw new EmailInUseError(email);

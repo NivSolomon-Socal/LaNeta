@@ -195,6 +195,26 @@ describe("POST /api/webhooks/clerk — events", () => {
     logged.mockRestore();
   });
 
+  it("user.deleted blocked by rows that still reference the user is logged and answered 200; the user is kept", async () => {
+    const user = await createTestUser({ role: "admin" });
+    const segment = await testDb.segment.create({
+      data: { name: `seg_${randomUUID()}`, audienceType: "filter", audienceConfig: {}, createdById: user.id },
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await POST(
+        signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining(`user ${user.id} is still referenced by other rows`));
+      expect(await testDb.user.count({ where: { id: user.id } })).toBe(1);
+    } finally {
+      logged.mockRestore();
+      await testDb.segment.delete({ where: { id: segment.id } });
+    }
+  });
+
   it("user.created doesn't link a row whose Clerk account still exists (stale email): 200, nothing changes", async () => {
     const owner = await createTestUser();
     clerkAccounts.alive.add(owner.clerkId);
