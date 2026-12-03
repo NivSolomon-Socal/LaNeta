@@ -72,6 +72,7 @@ model User {
   referralCode          ReferralCode?
   socialFollowClaims    SocialFollowClaim[]
   postSubmissions       UserPostSubmission[]
+  campaignsCreated      Campaign[]       @relation("CampaignCreator")
   segmentsCreated       Segment[]        @relation("SegmentCreator")
   tremendousOrders      TremendousOrder[] @relation("TremendousOrderUser")
   tremendousOrdersCreated TremendousOrder[] @relation("TremendousOrderCreatedBy")
@@ -143,12 +144,42 @@ enum AudienceType {
   email_list
 }
 
+enum CampaignStatus {
+  draft
+  scheduled
+  sending
+  sent
+  failed
+  canceled
+}
+
+// Per-step lifecycle for multi-step (journey) campaigns. Mirrors CampaignStatus
+// but adds 'waiting' (relative trigger; parent step has not completed yet).
+enum CampaignStepStatus {
+  draft
+  waiting
+  scheduled
+  sending
+  sent
+  failed
+  canceled
+}
+
+enum CampaignStepTrigger {
+  absolute              // uses scheduledFor directly
+  relative_to_previous  // uses offsetFromStepId + offsetMinutes
+}
+
 model EmailLog {
   id                String        @id @default(uuid())
   userId            String
   user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   templateId        String?
   template          EmailTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  campaignId        String?
+  campaign          Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  campaignStepId    String?
+  campaignStep      CampaignStep? @relation(fields: [campaignStepId], references: [id], onDelete: SetNull)
   subject           String
   recipient         String
   status            EmailStatus   @default(queued)
@@ -166,6 +197,8 @@ model EmailLog {
   @@index([status])
   @@index([sentAt])
   @@index([resendMessageId])
+  @@index([campaignId])
+  @@index([campaignStepId])
 }
 
 model EmailTemplate {
@@ -184,6 +217,101 @@ model EmailTemplate {
   emailLogs   EmailLog[]
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
+}
+
+model Campaign {
+  id              String              @id @default(uuid())
+  name            String
+  subject         String
+  fromName        String              @default("LA NETA")
+  fromEmail       String?
+  html            String              @db.Text
+  variables       Json                @default("[]")
+  staticParams    Json                @default("{}")
+  audienceType    AudienceType
+  audienceConfig  Json
+  status          CampaignStatus      @default(draft)
+  scheduledFor    DateTime?
+  totalRecipients Int                 @default(0)
+  queuedCount     Int                 @default(0)
+  sentCount       Int                 @default(0)
+  failedCount     Int                 @default(0)
+  deliveredCount  Int                 @default(0)
+  bouncedCount    Int                 @default(0)
+  openedCount     Int                 @default(0)
+  clickedCount    Int                 @default(0)
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdById     String
+  createdBy       User                @relation("CampaignCreator", fields: [createdById], references: [id])
+  emailLogs       EmailLog[]
+  steps           CampaignStep[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([status, createdAt])
+  @@index([status, scheduledFor])
+  @@index([createdById])
+}
+
+// One sendable email inside a Campaign's journey. Phase 1 of the multi-step
+// rollout: this table is *additive* — Campaign still carries its per-send
+// fields for backward compatibility while the rest of the code is migrated to
+// read from CampaignStep. Phase 8 drops the duplicated columns from Campaign.
+model CampaignStep {
+  id               String              @id @default(uuid())
+  campaignId       String
+  campaign         Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  ordinal          Int                                                                  // 1, 2, 3, ...
+  name             String?                                                              // optional admin label
+
+  // Per-send content (mirrors Campaign columns for now)
+  subject          String
+  fromName         String              @default("LA NETA")
+  fromEmail        String?
+  html             String              @db.Text
+  variables        Json                @default("[]")
+  staticParams     Json                @default("{}")
+
+  // Step-level audience filter, applied on top of Campaign.audienceConfig.
+  // Same shape as the FilterAudienceConfig used by resolveAudience.
+  audienceFilter   Json                @default("{}")
+
+  // Trigger configuration. For absolute, scheduledFor is set directly. For
+  // relative_to_previous, scheduledFor is null until the parent step
+  // completes; the scheduler then computes parent.completedAt + offsetMinutes
+  // and flips this step from waiting → scheduled.
+  triggerType      CampaignStepTrigger @default(absolute)
+  scheduledFor     DateTime?
+  offsetFromStepId String?
+  offsetFromStep   CampaignStep?       @relation("StepOffset", fields: [offsetFromStepId], references: [id], onDelete: SetNull)
+  childOffsetSteps CampaignStep[]      @relation("StepOffset")
+  offsetMinutes    Int?
+
+  status           CampaignStepStatus  @default(draft)
+
+  // Per-step counters
+  totalRecipients  Int                 @default(0)
+  queuedCount      Int                 @default(0)
+  sentCount        Int                 @default(0)
+  failedCount      Int                 @default(0)
+  deliveredCount   Int                 @default(0)
+  bouncedCount     Int                 @default(0)
+  openedCount      Int                 @default(0)
+  clickedCount     Int                 @default(0)
+
+  startedAt        DateTime?
+  completedAt      DateTime?
+
+  emailLogs        EmailLog[]
+
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@unique([campaignId, ordinal])
+  @@index([status, scheduledFor])
+  @@index([offsetFromStepId])
+  @@index([campaignId])
 }
 
 // Saved/named audience config. Reusable across campaigns via copy-on-use:

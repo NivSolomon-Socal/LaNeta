@@ -15,7 +15,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|
 | Monorepo + Next.js api scaffold | merged | `nextjs-server` #1 | Full suite green on `main` (2026-12-02). |
 | Postgres + Prisma 7 (`@laneta/db`) | merged | `db` #2 | Full old schema plus migrations; test DB global setup. Full suite green on `main` (2026-12-02). |
-| Schema changes: remove campaigns, admin reports, support tickets; points and price to decimals | branch | `db-changes` | Drops 6 tables, 7 enums and 2 `EmailLog` columns. Points `Decimal(12,2)`, price `Decimal(10,2)`; `amountToBet` waits for #3/#7. `User.status` (`ACTIVE`/`DELETED`) for soft delete; the delete logic follows after #3. Foreign keys on `TremendousOrder` user/admin ids and `TelegramUser.userId`; `User.email` is `citext`. |
+| Schema changes: remove campaign recipients, admin reports, support tickets; points and price to decimals | branch | `db-changes` | Drops 4 tables and 4 enums; `Campaign` and `CampaignStep` stay. Points `Decimal(12,2)`, price `Decimal(10,2)`; `amountToBet` waits for #3/#7. `User.status` (`ACTIVE`/`DELETED`) for soft delete; the delete logic follows after #3. Foreign keys on `TremendousOrder` user/admin ids and `TelegramUser.userId`; `User.email` is `citext`. |
 | Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 | |
 | Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
 | Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
@@ -52,7 +52,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|---|
 | Admin core (users, stats, audit log) | `routes/admin.js`: 42 routes | todo | | Needs `withRole`. Split it up. Skip the support-ticket routes (and the inbound-email ticket code in `routes/resendWebhook.js`): `SupportTicket` / `SupportMessage` were removed in `db-changes`. |
 | Admin rewards | `routes/adminRewards.js`: 25 routes | todo | | Bonus and revoke go through the same single points writer as player rewards. |
-| Campaigns | `routes/adminCampaigns.js`: 28 routes | deferred | `db-changes` | Not migrating: tables removed from the schema (`Campaign`, `CampaignStep`, `CampaignRecipient`). Segments stay. |
+| Campaigns | `routes/adminCampaigns.js`: 28 routes | todo | | Depends on email and segments. `Campaign` and `CampaignStep` stay in the schema; `CampaignRecipient` was removed in `db-changes`, so recipients need a new design when this is ported. |
 | Segments | `routes/adminSegments.js`: 8 routes | todo | | |
 | Email templates | `routes/adminEmailTemplates.js`: 5 routes | todo | | |
 | Custom reports | `routes/adminReportsCustom.js`: 7 routes | deferred | `db-changes` | Not migrating: `Report` table removed from the schema. |
@@ -63,7 +63,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|---|
 | Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
 | Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
-| Schedulers | ~~`campaignScheduler`~~ (campaigns removed), `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
+| Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
 
 ## Other apps
 

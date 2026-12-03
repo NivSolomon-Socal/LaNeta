@@ -1,4 +1,4 @@
-# DB changes: remove campaigns, admin reports and support tickets; user status; decimals; user links; case-insensitive email
+# DB changes: remove campaign recipients, admin reports and support tickets; user status; decimals; user links; case-insensitive email
 
 | | |
 |---|---|
@@ -9,12 +9,12 @@
 | **Depends on** | Postgres + Prisma (#2) |
 
 ## Why
-The schema was copied unchanged from `laneta-server`, including features the monorepo won't migrate. Campaigns, admin reports and support tickets are out (decided by the user), so their tables are removed instead of being carried forward.
+The schema was copied unchanged from `laneta-server`, including features the monorepo won't migrate. Campaign recipients, admin reports and support tickets are out (decided by the user), so their tables are removed instead of being carried forward. `Campaign` and `CampaignStep` were removed at first, then kept (also decided by the user).
 
 Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and floats drift: three 0.1s add up to 0.30000000000000004, which a balance or an unlock threshold can't afford.
 
 ## Goals
-1. Remove the campaign, admin-report and support-ticket models and enums from the schema.
+1. Remove the campaign-recipient, admin-report and support-ticket models and enums from the schema; keep `Campaign`, `CampaignStep` and their enums.
 2. Remove every reference to them from the models that stay (`User`, `EmailLog`).
 3. Store points and money as exact decimals, and fix any existing drift in the cached point totals.
 4. Add a user status, so a deleted user's row can be kept as `DELETED` (the delete logic itself is a later step).
@@ -34,13 +34,14 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 ### Data
 | Area | Models removed | Enums removed |
 |---|---|---|
-| Campaigns | `Campaign`, `CampaignStep`, `CampaignRecipient` | `CampaignStatus`, `CampaignStepStatus`, `CampaignStepTrigger`, `CampaignRecipientStatus` |
+| Campaign recipients | `CampaignRecipient` | `CampaignRecipientStatus` |
 | Admin reports | `Report` | `ReportType` |
 | Support tickets | `SupportTicket`, `SupportMessage` | `TicketStatus`, `MessageDirection` |
 
-- `User` loses `campaignsCreated`, `reports`, `supportTickets` and `supportMessages`. As a side effect, two of the three `ON DELETE RESTRICT` links that blocked deleting an admin are gone; `Segment.createdBy` remains.
-- `EmailLog` loses `campaignId`, `campaignStepId` and `campaignRecipient`, plus their two indexes.
-- Migration `20261203090000_remove_campaigns_reports_support`: destructive (`DROP TABLE`, `DROP COLUMN`, `DROP TYPE`), with a warning header.
+- `User` loses `reports`, `supportTickets` and `supportMessages`; `campaignsCreated` stays.
+- Kept unchanged: `Campaign`, `CampaignStep`, `CampaignStatus`, `CampaignStepStatus`, `CampaignStepTrigger`, and `EmailLog.campaignId` / `campaignStepId` (which campaign and step sent each email). Only their `recipients` lists are gone.
+- `EmailLog` loses only `campaignRecipient`.
+- Migration `20261203090000_remove_campaign_recipients_reports_support`: destructive (`DROP TABLE`, `DROP TYPE`), with a warning header. It was rewritten (and renamed) when `Campaign` and `CampaignStep` came back, before any database had applied it, so the history never drops and recreates them.
 
 ### Points and price
 | Column | From | To |
@@ -70,7 +71,7 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 - Migration `20261203140000_user_links_and_citext_email` stops with an error, changing nothing, when emails differ only in case or a `TremendousOrder` points to a missing user. Optional links to missing users (`approvedByAdminId`, `TelegramUser.userId`) are set to null.
 
 ### Tracker
-- `MIGRATION.md`: Campaigns and Custom reports marked `deferred` (not migrating); admin core notes to skip the support-ticket routes and the inbound-email ticket code in `routes/resendWebhook.js`; `campaignScheduler` struck from the schedulers row.
+- `MIGRATION.md`: Custom reports marked `deferred` (not migrating); Campaigns stays `todo`, with a note that recipients need a new design; admin core notes to skip the support-ticket routes and the inbound-email ticket code in `routes/resendWebhook.js`;
 
 ## Ops, in order
 0. If `user_links_and_citext_email` stops on duplicates or orphans: fix the rows it names, run `prisma migrate resolve --rolled-back 20261203140000_user_links_and_citext_email`, then deploy again.
@@ -83,11 +84,12 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 - The empty "Reports" and "Support Tickets" section headers were removed with their models.
 
 ## Implementation
-- `packages/db/prisma/schema.prisma`: campaigns, reports and support tickets removed; user status; decimals; user foreign keys; `citext` email.
-- Migrations, in order: `20261203090000_remove_campaigns_reports_support`, `20261203120000_add_user_status`, `20261203130000_points_and_price_to_decimal`, `20261203140000_user_links_and_citext_email`.
+- `packages/db/prisma/schema.prisma`: campaign recipients, reports and support tickets removed; user status; decimals; user foreign keys; `citext` email.
+- Migrations, in order: `20261203090000_remove_campaign_recipients_reports_support`, `20261203120000_add_user_status`, `20261203130000_points_and_price_to_decimal`, `20261203140000_user_links_and_citext_email`.
 - `MIGRATION.md`, `docs/build-log/README.md`: updated.
 
 ## Verification
+- After keeping `Campaign` and `CampaignStep`: from empty with no drift; a campaign, its step and an `EmailLog` linked to both survived all four migrations, while `CampaignRecipient` was dropped.
 - User links and citext on temporary databases: clean data migrated (orphan optional links cleared, `ANA@X.COM` finds `ana@x.com`, a case duplicate is rejected, a user with payout orders can't be hard-deleted, no drift); case-duplicate emails and an orphan order each stopped the migration with the offending values named.
 - Decimal migration on a temporary database with float data: transactions 0.1, 0.1, 0.1, 0.01, -0.1 became exact; a drifted total 5.123456 was recalculated to 0.21; a station at 0.30000000000000004 became 0.30; a price of 99.999 became 100.00. A total of 7 with no transactions became 0.00. Then no drift against the schema.
 - `prisma validate`: valid.
@@ -96,6 +98,5 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 
 ## Open issues & follow-ups
 - Soft delete for users (logic + tests) after #3 and this branch merge: start from the local branch `user-soft-delete`. Its schema-reading test must list `TremendousOrder` and `TelegramUser` as kept on purpose, now that their user links are foreign keys.
-- `Segment`'s code comment still describes copying into `Campaign`; update it when segments are ported.
 - Before deploying to a database with real balances: list users whose stored total differs from their transactions, because the migration resets those totals.
 - `amountToBet` to `Decimal` after #3 and #7 merge.
