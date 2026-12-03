@@ -1,15 +1,19 @@
 import { checkDatabase } from "@/lib/db-health";
+import { checkRedis } from "@/lib/redis-health";
 
 export const dynamic = "force-dynamic";
 
+// 503 only when the database is down. Redis is reported but optional:
+// without it the API still serves requests (no cache, per-instance limits).
 export async function GET() {
-  const db = await checkDatabase();
+  const [db, redis] = await Promise.all([checkDatabase(), checkRedis()]);
   const ok = db === "ok";
 
   return Response.json(
     {
       status: ok ? "ok" : "degraded",
       db,
+      redis,
       timestamp: new Date().toISOString(),
     },
     { status: ok ? 200 : 503 },
