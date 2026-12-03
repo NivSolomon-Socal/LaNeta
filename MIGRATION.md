@@ -1,0 +1,75 @@
+# Migration tracker
+
+Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/migrate` updates a row when a functionality gets a branch, and `/verify` marks it `merged` after it lands on `main`. `/next` reads this file to pick what comes next.
+
+**Status values:**
+- `todo`: not started
+- `branch`: work exists on a branch
+- `pr`: a pull request is open
+- `merged`: merged into `main`, with the full suite green
+- `deferred`: intentionally left for later
+
+## Foundation
+
+| Functionality | Status | Branch / PR | Notes |
+|---|---|---|---|
+| Monorepo + Next.js api scaffold | merged | `nextjs-server` #1 | Full suite green on `main` (2026-12-02). |
+| Postgres + Prisma 7 (`@laneta/db`) | merged | `db` #2 | Full old schema plus migrations; test DB global setup. Full suite green on `main` (2026-12-02). |
+| Schema changes: remove admin reports, support tickets; points and price to decimals | pr | `db-changes` #18 | Drops 3 tables and 3 enums; `Campaign`, `CampaignStep` and `CampaignRecipient` stay. Points `Decimal(12,2)`, price `Decimal(10,2)`; `amountToBet` waits for #3/#7. `User.status` (`ACTIVE`/`DELETED`) for soft delete; the delete logic follows after #3. Foreign keys on `TremendousOrder` user/admin ids and `TelegramUser.userId`; `User.email` is `citext`, unique among `ACTIVE` users only (a deleted user keeps their email): every query by email must filter on `status`. |
+| Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 | |
+| Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
+| Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
+| Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | None are on `main` yet. `withAuth`, `withRole` and `withApiKey` come with `auth` #3, `withRateLimit` with `redis` #8. `withErrors` isn't started. |
+| `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. |
+| Sentry error reporting | todo | | Replaces the old SMTP error emails. |
+
+## Player API (`laneta-server/routes`)
+
+| Functionality | Old routes | Status | Branch / PR | Notes |
+|---|---|---|---|---|
+| Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 | Targets `main` (retargeted 2026-12-02 after `db` merged). |
+| Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #5 (stacked on `auth`) | Phone number is now required. The PostHog event is deferred. Stacked: needs to be made independent of `auth` or wait for #3. |
+| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (stacked on `onboarding`) | Stacked: needs to be made independent or wait for #5. |
+| Rewards (player) | `routes/rewards.js`: 11 routes: tasks, my-points, progress, stations claim, referral, apply-referral, feedback, social-follow, upload-post, telegram-join | todo | | Depends on auth. Probably split into 2 branches. Points are `Decimal(12,2)` (Prisma `Decimal`, not `number`): convert at the API edge. One core function is the only writer of points: it records the `PointTransaction` and updates `UserPoints.totalPoints` in one DB transaction. |
+| Watchlist | `routes/watchlist.js`: 4 routes, `GET/POST /`, `PATCH/DELETE /:eventId/:selectionName` | todo | | Works with the odds watchlist scheduler (worker). |
+| Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
+| Sports / odds | `routes/sports.js`: 8 routes | pr | `sports` #10 (replaces closed #9) | Through the La Neta sports service with a vendor-agnostic provider layer. Redis cache follows #8. |
+| Top events | `routes/topEvents.js`: 2 routes | pr | `sports` #10 | `GET /api/top-events` is ported. `POST /populate` stays on the sports service. Paired with `topEventsScheduler` (worker). |
+| Unsubscribe | `routes/unsubscribe.js`: 1 route | todo | | Email preferences. |
+
+## Webhooks
+
+| Functionality | Old routes | Status | Branch / PR | Notes |
+|---|---|---|---|---|
+| Resend | `POST /api/webhooks/resend` | todo | | Moves with email. |
+| QStash | `POST /api/webhooks/qstash` | todo | | |
+| Tremendous | `POST /api/webhooks/tremendous` | todo | | Moves with rewards payouts. |
+| Genius | `routes/geniusWebhooks.js`: 2 routes | todo | | |
+
+## Admin API (`routes/admin*.js`, about 115 routes)
+
+| Functionality | Old routes | Status | Branch / PR | Notes |
+|---|---|---|---|---|
+| Admin core (users, stats, audit log) | `routes/admin.js`: 42 routes | todo | | Needs `withRole`. Split it up. Skip the support-ticket routes (and the inbound-email ticket code in `routes/resendWebhook.js`): `SupportTicket` / `SupportMessage` were removed in `db-changes`. |
+| Admin rewards | `routes/adminRewards.js`: 25 routes | todo | | Bonus and revoke go through the same single points writer as player rewards. |
+| Campaigns | `routes/adminCampaigns.js`: 28 routes | todo | | Depends on email and segments. `Campaign`, `CampaignStep` and `CampaignRecipient` stay in the schema. |
+| Segments | `routes/adminSegments.js`: 8 routes | todo | | |
+| Email templates | `routes/adminEmailTemplates.js`: 5 routes | todo | | |
+| Custom reports | `routes/adminReportsCustom.js`: 7 routes | deferred | `db-changes` | Not migrating: `Report` table removed from the schema. |
+
+## Background work → `apps/worker`
+
+| Functionality | Old code | Status | Branch / PR | Notes |
+|---|---|---|---|---|
+| Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
+| Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
+| Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
+
+## Other apps
+
+| Functionality | Old repo | Status | Branch / PR | Notes |
+|---|---|---|---|---|
+| Telegram bot | `laneta-server/telegram-bot` | todo | | `apps/telegram-bot`, Node. |
+| Player app | `laneta-client-main` | todo | | `apps/client` |
+| Landing pages | `laneta-lp-dev` | todo | | Route group inside `apps/client`. |
+| Admin back office | `laneta-admin-main` | todo | | `apps/admin` |
