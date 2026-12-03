@@ -22,7 +22,7 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
 const { POST } = await import("./route");
 
 // Real service by default; a test can make the next call fail (e.g. database down).
-const failNext = vi.hoisted(() => ({ updateUser: false }));
+const failNext = vi.hoisted(() => ({ updateUser: false, deleteUser: false }));
 vi.mock("@laneta/core/users", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@laneta/core/users")>();
   return {
@@ -33,6 +33,13 @@ vi.mock("@laneta/core/users", async (importOriginal) => {
         return Promise.reject(new Error("database unavailable"));
       }
       return actual.updateUserFromClerk(...args);
+    },
+    deleteUserByClerkId: (...args: Parameters<typeof actual.deleteUserByClerkId>) => {
+      if (failNext.deleteUser) {
+        failNext.deleteUser = false;
+        return Promise.reject(new Error("database unavailable"));
+      }
+      return actual.deleteUserByClerkId(...args);
     },
   };
 });
@@ -152,19 +159,39 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(await testDb.user.count({ where: { email: old.email } })).toBe(1);
   });
 
-  it("a handling error is logged and answered 200, so Clerk doesn't retry", async () => {
+  it("an unexpected handling error is logged and answered 500, so Svix retries; the retry succeeds", async () => {
     const user = await createTestUser();
     failNext.updateUser = true;
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const payload = { type: "user.updated", data: userData(user.clerkId, { first_name: "Bea" }) };
 
-    const res = await POST(signedRequest({ type: "user.updated", data: userData(user.clerkId, { first_name: "Bea" }) }));
+    const res = await POST(signedRequest(payload));
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Webhook handling failed" });
     expect(logged).toHaveBeenCalledWith(
-      expect.stringContaining(`failed handling user.updated for ${user.clerkId}`),
+      expect.stringMatching(new RegExp(`failed handling user\\.updated for ${user.clerkId} \\(delivery msg_`)),
       expect.any(Error),
     );
     expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("");
+    logged.mockRestore();
+
+    const retry = await POST(signedRequest(payload));
+    expect(retry.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("Bea");
+  });
+
+  it("user.deleted that fails unexpectedly is answered 500 and the user is kept", async () => {
+    const user = await createTestUser();
+    failNext.deleteUser = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(
+      signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
+    );
+
+    expect(res.status).toBe(500);
+    expect(await testDb.user.count({ where: { id: user.id } })).toBe(1);
     logged.mockRestore();
   });
 
@@ -172,7 +199,7 @@ describe("POST /api/webhooks/clerk — events", () => {
     const owner = await createTestUser();
     clerkAccounts.alive.add(owner.clerkId);
     const clerkId = newClerkId();
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const res = await POST(
       signedRequest({
@@ -182,9 +209,12 @@ describe("POST /api/webhooks/clerk — events", () => {
     );
 
     expect(res.status).toBe(200);
+    expect(warned).toHaveBeenCalledWith(
+      expect.stringContaining(`user.created ${clerkId}: email already belongs to another account`),
+    );
     expect((await testDb.user.findUniqueOrThrow({ where: { id: owner.id } })).clerkId).toBe(owner.clerkId);
     expect(await testDb.user.count({ where: { clerkId } })).toBe(0);
-    logged.mockRestore();
+    warned.mockRestore();
   });
 
   it("user.created without any email returns 200 and creates nothing", async () => {

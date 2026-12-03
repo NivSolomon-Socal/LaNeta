@@ -1,6 +1,7 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
 import {
   deleteUserByClerkId,
+  EmailInUseError,
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
@@ -12,6 +13,10 @@ export const dynamic = "force-dynamic";
 /**
  * POST /api/webhooks/clerk — keeps our User table in sync with Clerk.
  * Signed by Clerk (Svix). Handles user.created, user.updated, user.deleted.
+ *
+ * Known cases that a retry can't fix are answered 200 and logged. Any other error
+ * is answered 500, so Svix retries the delivery on its schedule (about a day, then
+ * it is marked failed in the Clerk dashboard). Every handler is safe to repeat.
  *
  * Not ported yet (each moves with its own feature): welcome/testimonial/admin
  * emails, PostHog identify/capture/alias, referral processing, and the
@@ -37,8 +42,8 @@ export async function POST(req: Request): Promise<Response> {
       case "user.created": {
         const input = clerkUserInputFromJSON(event.data);
         if (!input) {
-          // 200, not 400: Clerk would retry forever. /me creates the user once the email is verified.
-          console.error(`[clerk-webhook] no verified primary email for Clerk user ${event.data.id}; user not created`);
+          // Known case, 200: a retry sends the same payload. /me creates the user once the email is verified.
+          console.warn(`[clerk-webhook] no verified primary email for Clerk user ${event.data.id}; user not created`);
           break;
         }
         // Links by email when a row already has it, so a missed user.deleted for an
@@ -61,9 +66,16 @@ export async function POST(req: Request): Promise<Response> {
         console.info(`[clerk-webhook] ignored ${event.type}`);
     }
   } catch (error) {
-    // Logged and answered 200 on purpose: a 500 makes Clerk keep retrying the event.
-    // A user missed here is still created by the /me fallback on their next request.
-    console.error(`[clerk-webhook] failed handling ${event.type} for ${event.data.id}:`, error);
+    if (error instanceof EmailInUseError) {
+      // Known case, 200: the email belongs to an admin or to a Clerk account that still exists.
+      // A retry would hit the same row; /me answers this user with 409.
+      console.warn(`[clerk-webhook] ${event.type} ${event.data.id}: email already belongs to another account; user not linked`);
+      return Response.json({ received: true });
+    }
+    // Unexpected (database or Clerk API down, missing seed, a bug): 500 so Svix retries.
+    const deliveryId = req.headers.get("svix-id");
+    console.error(`[clerk-webhook] failed handling ${event.type} for ${event.data.id} (delivery ${deliveryId}):`, error);
+    return jsonError(500, "Webhook handling failed");
   }
 
   return Response.json({ received: true });
