@@ -43,16 +43,12 @@ const onboardingSchema = z.object(
     .int("timeToSpendMinutes must be a whole number of minutes")
     .max(MAX_MINUTES_PER_DAY, `timeToSpendMinutes must be at most ${MAX_MINUTES_PER_DAY} (24 hours)`),
   alerts: z.boolean({ error: (iss) => (iss.input == null ? "alerts is required" : "alerts must be a boolean") }),
+  // Lenient like laneta-server: the client sends whatever the browser reports, which can
+  // be unusable (e.g. "Etc/Unknown"). An unknown, empty, null or non-string value is
+  // dropped, so the stored time zone stays as it is, instead of failing onboarding.
   timeZone: z
-    .string("timeZone must be a string")
-    .transform((value, ctx) => {
-      const tz = canonicalTimeZone(value);
-      if (!tz) {
-        ctx.addIssue({ code: "custom", message: "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)" });
-        return z.NEVER;
-      }
-      return tz;
-    })
+    .unknown()
+    .transform((value) => (typeof value === "string" ? (canonicalTimeZone(value) ?? undefined) : undefined))
     .optional(),
   emailPreferences: z
     .strictObject(

@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | 🔵 branch only |
 | **Branch** | `onboarding` |
-| **PR** | [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) → `auth` (stacked) |
+| **PR** | new PR → `main` (to open). [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) was merged by mistake on 2026-12-03 and undone by resetting `main`; GitHub can't reopen it |
 | **Dates** | started 2026-12-01 |
-| **Depends on** | auth (#3) |
+| **Depends on** | auth (#3, merged 2026-12-03) |
 
 ## Goal
 Port onboarding from `laneta-server` and add a new requirement: every player gives a phone number.
@@ -22,7 +22,7 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 - Phone parsing: numbers without `+` are read as Mexican; the pre-2019 Mexican mobile `+52 1 …` is normalized.
 - Deliberate fixes over the old server:
   - Completion is atomic: simultaneous submissions can't both succeed.
-  - Invalid IANA time zones are rejected; time zones are stored in canonical spelling.
+  - Time zones are stored in canonical spelling. An unusable one (unknown, empty, `null`, e.g. the browser's `Etc/Unknown`) is ignored and the stored time zone is kept, as in the old server, so it never blocks onboarding.
   - `timeToSpendMinutes` must be a whole number from 0 to 1440. Decimals or huge values now give 400 instead of 500.
   - Duplicate brands are stored once.
   - Non-object JSON bodies get a validation error.
@@ -36,10 +36,12 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 - Commits:
   - `77eae01` onboarding: POST /api/user/onboarding with required phone number
   - `2e19129` onboarding: fix edge cases found while writing the Postman collection
-  - also merges `auth` (`d9c7cae`), because the PR is stacked
+  - also merges `auth` (`d9c7cae`), because the PR was stacked; after `auth` merged, updated from `main`
+  - `21fd00d`, `cb51ad6` onboarding: migration renamed to `20261203160000_add_user_phone_number` (after main's newest) and made idempotent (`IF NOT EXISTS`)
+  - onboarding: unusable time zones are ignored instead of failing; records updated
 
 ## Verification
-- `pnpm test` 120/120 (core 62, api 56, db 2). This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.
+- `pnpm test` 157/157 on 2026-12-03, after updating from `main` (core 75, api 80, db 2); first run 120/120. This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.
 - Postman "LaNeta – Onboarding API edge cases": 79 requests / 171 assertions ✅. The auth collection still passes.
 - k6 on a production build:
 
@@ -52,5 +54,4 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 ## Open issues & follow-ups
 - **Open finding:** with 50+ simultaneous submissions each completion takes ~200–260 ms, vs ~30 ms at 10. The Postgres pool (10) is saturated, but that doesn't fully explain it. Investigate before production.
 - The Clerk dev instance is full: the k6 pool uses 96 of its 100 users.
-- Stacked on `auth`. Needs retargeting to `main` under the independent-PR rule.
-- The old client doesn't send `phoneNumber`, so it can't complete onboarding against this API until `apps/client` ships.
+- The old client doesn't send `phoneNumber`. `apps/client` is being built against this API and must send it.

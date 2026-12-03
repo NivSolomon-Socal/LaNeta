@@ -81,6 +81,16 @@ describe("POST /api/user/onboarding", () => {
     expect(row.onboardingCompletedAt).toBeInstanceOf(Date);
   });
 
+  it("200 with an unusable browser time zone ('Etc/Unknown'): keeps the default", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await POST(post({ ...validBody, timeZone: "Etc/Unknown" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.timeZone).toBe("America/Mexico_City");
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).onboardingCompleted).toBe(true);
+  });
+
   it("400 'Onboarding already completed' on a second submission", async () => {
     const user = await createTestUser();
     signInAs(user.clerkId);

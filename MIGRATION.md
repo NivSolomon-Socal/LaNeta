@@ -28,8 +28,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 | Targets `main` (retargeted 2026-12-02 after `db` merged). |
-| Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #5 (stacked on `auth`) | Phone number is now required. The PostHog event is deferred. Stacked: needs to be made independent of `auth` or wait for #3. |
-| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (stacked on `onboarding`) | Stacked: needs to be made independent or wait for #5. |
+| Onboarding | `POST /api/user/onboarding` | branch | `onboarding` (based on `main`; new PR to open, #5 was merged by mistake and undone on 2026-12-03) | Phone number is now required: `apps/client` must send `phoneNumber`. The PostHog event is deferred. |
+| User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (stacked on `onboarding`) | Stacked on `onboarding`: wait for it to merge, then update from `main`. |
 | Rewards (player) | `routes/rewards.js`: 11 routes: tasks, my-points, progress, stations claim, referral, apply-referral, feedback, social-follow, upload-post, telegram-join | todo | | Depends on auth. Probably split into 2 branches. Points are `Decimal(12,2)` (Prisma `Decimal`, not `number`): convert at the API edge. One core function is the only writer of points: it records the `PointTransaction` and updates `UserPoints.totalPoints` in one DB transaction. |
 | Watchlist | `routes/watchlist.js`: 4 routes, `GET/POST /`, `PATCH/DELETE /:eventId/:selectionName` | todo | | Works with the odds watchlist scheduler (worker). |
 | Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
