@@ -95,7 +95,7 @@ If a local `laneta_test` from another checkout that already applied `20261203090
   - `0e4a776` user status, user foreign keys, case-insensitive email
   - `5babf36` keep Campaign and CampaignStep
   - `537b595` build log entry, PR open
-  - keep CampaignRecipient
+  - `379fd8d` keep CampaignRecipient
 
 ## Verification
 The data checks below were one-off runs on temporary databases. They are not saved as tests in the repo, so they don't run again in `pnpm turbo test`.
