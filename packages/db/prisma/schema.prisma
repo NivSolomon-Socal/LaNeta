@@ -27,13 +27,6 @@ enum SubscriptionType {
   premium
 }
 
-// DELETED: the user was deleted in Clerk. The row is kept for history; every row
-// the user owned in other tables is deleted (see deleteUserByClerkId).
-enum UserStatus {
-  ACTIVE
-  DELETED
-}
-
 model User {
   id                    String           @id @default(uuid())
   clerkId               String           @unique
@@ -48,10 +41,6 @@ model User {
   signupMethod          SignupMethod     @default(email)
   lastSignedInAt        DateTime?
   isBanned              Boolean          @default(false)
-  status                UserStatus       @default(ACTIVE)
-  deletedAt             DateTime?
-  /// The email before deletion. `email` is replaced with a placeholder so the address can sign up again.
-  originalEmail         String?
   onboardingCompleted   Boolean          @default(false)
   onboardingCompletedAt DateTime?
   timeZone              String            @default("America/Mexico_City")
@@ -80,7 +69,6 @@ model User {
   updatedAt             DateTime         @updatedAt
 
   @@index([role])
-  @@index([status])
   @@index([clickId])
 }
 

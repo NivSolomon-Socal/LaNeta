@@ -200,17 +200,13 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(res.status).toBe(200);
   });
 
-  it("user.deleted keeps the row as DELETED and deletes the user's preferences", async () => {
+  it("user.deleted removes the user", async () => {
     const user = await createTestUser();
     const res = await POST(
       signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
     );
     expect(res.status).toBe(200);
-    expect(await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
-      status: "DELETED",
-      originalEmail: user.email,
-    });
-    expect(await testDb.userPreferences.count({ where: { userId: user.id } })).toBe(0);
+    expect(await testDb.user.count({ where: { id: user.id } })).toBe(0);
   });
 
   it("acknowledges event types it doesn't handle", async () => {

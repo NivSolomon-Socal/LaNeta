@@ -70,7 +70,7 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Clerk user.updated. Returns null when the user isn't in our database or is deleted.
+ * Clerk user.updated. Returns null when the user isn't in our database.
  * If the new email already belongs to another row, the email is left unchanged
  * and the other fields are still synced, so Clerk doesn't retry forever.
  */
@@ -84,8 +84,7 @@ export async function updateUserFromClerk(
     imageUrl: input.imageUrl,
     ...(input.lastSignedInAt && { lastSignedInAt: input.lastSignedInAt }),
   };
-  // A deleted user keeps its row; Clerk changes to it are ignored.
-  const where = { clerkId: input.clerkId, status: "ACTIVE" as const };
+  const where = { clerkId: input.clerkId };
 
   let count: number;
   try {
@@ -102,80 +101,16 @@ export async function updateUserFromClerk(
   return count === 0 ? null : findAuthUserByClerkId(input.clerkId, db);
 }
 
-/** Placeholder email for a deleted user, so the real address can sign up again. `.invalid` never resolves (RFC 2606). */
-export function deletedUserEmail(userId: string): string {
-  return `deleted+${userId}@deleted.invalid`;
-}
-
-/**
- * Clerk user.deleted. In one transaction:
- * - deletes every row the user owns in other tables;
- * - keeps the User row with status DELETED, deletedAt, and the real email moved
- *   to originalEmail (email gets a placeholder so the address can sign up again).
- *
- * Kept on purpose: audit logs and segments the user created as an admin,
- * Tremendous orders (payout records; their link to the deleted station claim is
- * cleared), and other users' referredBy codes. A linked Telegram user is unlinked,
- * not deleted.
- *
- * Returns the user's id and original email, or null if absent or already deleted.
- */
+/** Clerk user.deleted. Returns the deleted user's id and email, or null if absent. */
 export async function deleteUserByClerkId(
   clerkId: string,
   db: PrismaClient = prisma,
 ): Promise<{ id: string; email: string } | null> {
-  const user = await db.user.findUnique({ where: { clerkId }, select: { id: true, email: true, status: true } });
-  if (!user || user.status === "DELETED") return null;
-  const userId = user.id;
-
-  await db.$transaction(async (tx) => {
-    // Other users' comments whose counters change: ones this user liked or replied to.
-    const liked = await tx.commentLike.findMany({ where: { userId }, select: { commentId: true } });
-    const repliedTo = await tx.comment.findMany({
-      where: { userId, parentId: { not: null } },
-      select: { parentId: true },
-    });
-
-    // Comments: deleting the user's comments also deletes the replies under them.
-    await tx.commentLike.deleteMany({ where: { userId } });
-    await tx.commentReport.deleteMany({ where: { userId } });
-    await tx.commentBan.deleteMany({ where: { userId } });
-    await tx.comment.deleteMany({ where: { userId } });
-
-    await tx.emailLog.deleteMany({ where: { userId } });
-    await tx.watchlistItem.deleteMany({ where: { userId } });
-    await tx.pointTransaction.deleteMany({ where: { userId } });
-    await tx.userPoints.deleteMany({ where: { userId } });
-    await tx.userStation.deleteMany({ where: { userId } });
-    await tx.referralCode.deleteMany({ where: { userId } });
-    await tx.socialFollowClaim.deleteMany({ where: { userId } });
-    await tx.userPostSubmission.deleteMany({ where: { userId } });
-    await tx.userPreferences.deleteMany({ where: { userId } });
-    await tx.telegramUser.updateMany({ where: { userId }, data: { userId: null } });
-
-    // Recount like and reply counters on the surviving comments, with laneta-server's
-    // rules: likesCount = likes, repliesCount = replies that aren't removed.
-    const touched = [...new Set([...liked.map((l) => l.commentId), ...repliedTo.map((r) => r.parentId as string)])];
-    if (touched.length > 0) {
-      await tx.$executeRaw`
-        UPDATE "Comment" c SET
-          "likesCount" = (SELECT count(*) FROM "CommentLike" l WHERE l."commentId" = c.id),
-          "repliesCount" = (SELECT count(*) FROM "Comment" r WHERE r."parentId" = c.id AND r.status <> 'removed')
-        WHERE c.id = ANY(${touched})`;
-    }
-
-    await tx.user.update({
-      where: { id: userId },
-      data: {
-        status: "DELETED",
-        deletedAt: new Date(),
-        originalEmail: user.email,
-        email: deletedUserEmail(userId),
-      },
-    });
-  });
-
-  return { id: userId, email: user.email };
+  const user = await db.user.findUnique({ where: { clerkId }, select: { id: true, email: true } });
+  if (!user) return null;
+  // Preferences cascade; other relations keep laneta-server's delete behaviour.
+  await db.user.delete({ where: { id: user.id } });
+  return user;
 }
 
 /**
