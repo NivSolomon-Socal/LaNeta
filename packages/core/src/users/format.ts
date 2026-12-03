@@ -1,7 +1,7 @@
 import type { AuthUser } from "./select";
 
-// Response shape of GET /api/user/me: laneta-server's formatUserResponse plus
-// phoneNumber (new; additive, so existing frontends keep working).
+// Response shape of GET /api/user/me, kept identical to laneta-server's
+// formatUserResponse so the existing frontends keep working.
 export function formatUserResponse(user: AuthUser) {
   const prefs = user.preferences;
   return {
@@ -11,7 +11,6 @@ export function formatUserResponse(user: AuthUser) {
     firstName: user.firstName,
     lastName: user.lastName,
     imageUrl: user.imageUrl,
-    phoneNumber: user.phoneNumber ?? null,
     timeZone: user.timeZone ?? null,
     language: prefs?.language ?? "spanish",
     amountToBet: prefs?.amountToBet ?? 0,
