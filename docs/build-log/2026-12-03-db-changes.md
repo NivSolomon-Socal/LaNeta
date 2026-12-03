@@ -13,6 +13,8 @@ The schema was copied unchanged from `laneta-server`, including features the mon
 
 Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and floats drift: three 0.1s add up to 0.30000000000000004, which a balance or an unlock threshold can't afford.
 
+The schema also had gaps the old server lived with: a deleted user's row could only be hard-deleted (no status to keep it as `DELETED`), user ids on `TremendousOrder` and `TelegramUser` were plain text with no foreign key, so they could point to users that no longer exist, and `User.email` was unique only in its exact casing, so `ana@x.com` and `ANA@x.com` could be two accounts. Whether the user or Claude chose to fix these in this step is not recorded.
+
 ## Goals
 1. Remove the campaign-recipient, admin-report and support-ticket models and enums from the schema; keep `Campaign`, `CampaignStep` and their enums.
 2. Remove every reference to them from the models that stay (`User`, `EmailLog`).
@@ -28,7 +30,7 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 - The other schema findings from the review (Telegram `RESTRICT` links, table retention, redundant indexes) come later.
 
 ## Anti-goals
-- The migration must not run against a database that `laneta-server` still uses for these features: it deletes their data.
+- The migrations must not run against a database that `laneta-server` still uses: the first one deletes the data of the removed features, and the decimal and citext migrations change the types of columns it writes.
 
 ## Design
 ### Data
@@ -79,16 +81,24 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 2. Before any shared or production database: confirm `laneta-server` no longer needs these tables.
 
 ## Calls made by Claude
-- The migration was generated with `prisma migrate diff` (old schema → new) instead of `prisma migrate dev`, so the local dev DB, which may carry `add_user_phone_number` from other branches, was not touched.
-- The schema was edited without `prisma format`, so the diff contains only deletions.
+- The removal migration was generated with `prisma migrate diff` (old schema → new) instead of `prisma migrate dev`, so the local dev DB, which may carry `add_user_phone_number` from other branches, was not touched.
+- The schema was edited without `prisma format`, so the diff holds only the intended changes (against `main`: 28 lines added, 127 removed).
 - The empty "Reports" and "Support Tickets" section headers were removed with their models.
 
 ## Implementation
 - `packages/db/prisma/schema.prisma`: campaign recipients, reports and support tickets removed; user status; decimals; user foreign keys; `citext` email.
 - Migrations, in order: `20261203090000_remove_campaign_recipients_reports_support`, `20261203120000_add_user_status`, `20261203130000_points_and_price_to_decimal`, `20261203140000_user_links_and_citext_email`.
 - `MIGRATION.md`, `docs/build-log/README.md`: updated.
+- Commits:
+  - `0a52cb9` remove campaigns, admin reports and support tickets
+  - `4d99adf` points and price as exact decimals
+  - `0e4a776` user status, user foreign keys, case-insensitive email
+  - `5babf36` keep Campaign and CampaignStep
+  - `537b595` build log entry, PR open
 
 ## Verification
+The data checks below were one-off runs on temporary databases. They are not saved as tests in the repo, so they don't run again in `pnpm turbo test`.
+
 - After keeping `Campaign` and `CampaignStep`: from empty with no drift; a campaign, its step and an `EmailLog` linked to both survived all four migrations, while `CampaignRecipient` was dropped.
 - User links and citext on temporary databases: clean data migrated (orphan optional links cleared, `ANA@X.COM` finds `ana@x.com`, a case duplicate is rejected, a user with payout orders can't be hard-deleted, no drift); case-duplicate emails and an orphan order each stopped the migration with the offending values named.
 - Decimal migration on a temporary database with float data: transactions 0.1, 0.1, 0.1, 0.01, -0.1 became exact; a drifted total 5.123456 was recalculated to 0.21; a station at 0.30000000000000004 became 0.30; a price of 99.999 became 100.00. A total of 7 with no transactions became 0.00. Then no drift against the schema.
