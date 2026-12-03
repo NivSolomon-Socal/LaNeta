@@ -1,8 +1,48 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Webhook } from "svix";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, testDb } from "@/test/helpers";
-import { POST } from "./route";
+import { ClerkAPIResponseError } from "@clerk/backend/errors";
+
+// Clerk lookup for the old account when user.created finds a row with the same email.
+// Default: the old account is gone (404). A test can make it still exist.
+const clerkAccounts = vi.hoisted(() => ({ alive: new Set<string>() }));
+vi.mock("@clerk/backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@clerk/backend")>()),
+  createClerkClient: () => ({
+    users: {
+      getUser: async (id: string) => {
+        if (clerkAccounts.alive.has(id)) return { id };
+        throw new ClerkAPIResponseError("Not Found", { data: [], status: 404 });
+      },
+    },
+  }),
+}));
+
+const { POST } = await import("./route");
+
+// Real service by default; a test can make the next call fail (e.g. database down).
+const failNext = vi.hoisted(() => ({ updateUser: false, deleteUser: false }));
+vi.mock("@laneta/core/users", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@laneta/core/users")>();
+  return {
+    ...actual,
+    updateUserFromClerk: (...args: Parameters<typeof actual.updateUserFromClerk>) => {
+      if (failNext.updateUser) {
+        failNext.updateUser = false;
+        return Promise.reject(new Error("database unavailable"));
+      }
+      return actual.updateUserFromClerk(...args);
+    },
+    deleteUserByClerkId: (...args: Parameters<typeof actual.deleteUserByClerkId>) => {
+      if (failNext.deleteUser) {
+        failNext.deleteUser = false;
+        return Promise.reject(new Error("database unavailable"));
+      }
+      return actual.deleteUserByClerkId(...args);
+    },
+  };
+});
 
 // A real signing secret, so these tests exercise Clerk's actual signature check.
 const SECRET = `whsec_${randomBytes(24).toString("base64")}`;
@@ -32,7 +72,7 @@ function userData(clerkId: string, overrides: Record<string, unknown> = {}) {
     last_name: "López",
     image_url: "https://img/a.png",
     primary_email_address_id: "em_1",
-    email_addresses: [{ id: "em_1", email_address: `${clerkId}@Example.com` }],
+    email_addresses: [{ id: "em_1", email_address: `${clerkId}@Example.com`, verification: { status: "verified" } }],
     external_accounts: [{ provider: "oauth_facebook" }],
     unsafe_metadata: { referralCode: "FRIEND10" },
     last_sign_in_at: null,
@@ -42,6 +82,8 @@ function userData(clerkId: string, overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   process.env.CLERK_WEBHOOK_SECRET = SECRET;
+  process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  clerkAccounts.alive.clear();
 });
 afterEach(cleanupTestUsers);
 afterAll(() => testDb.$disconnect());
@@ -101,10 +143,121 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Ana");
   });
 
-  it("user.created without any email returns 400 and creates nothing", async () => {
+  it("user.created links a leftover row with the same email (missed user.deleted)", async () => {
+    const old = await createTestUser();
+    const clerkId = newClerkId();
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: old.email, verification: { status: "verified" } }] }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: old.id } });
+    expect(row).toMatchObject({ clerkId, firstName: "Ana" });
+    expect(await testDb.user.count({ where: { email: old.email } })).toBe(1);
+  });
+
+  it("an unexpected handling error is logged and answered 500, so Svix retries; the retry succeeds", async () => {
+    const user = await createTestUser();
+    failNext.updateUser = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const payload = { type: "user.updated", data: userData(user.clerkId, { first_name: "Bea" }) };
+
+    const res = await POST(signedRequest(payload));
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Webhook handling failed" });
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`failed handling user\\.updated for ${user.clerkId} \\(delivery msg_`)),
+      expect.any(Error),
+    );
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("");
+    logged.mockRestore();
+
+    const retry = await POST(signedRequest(payload));
+    expect(retry.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("Bea");
+  });
+
+  it("user.deleted that fails unexpectedly is answered 500 and the user is kept", async () => {
+    const user = await createTestUser();
+    failNext.deleteUser = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(
+      signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
+    );
+
+    expect(res.status).toBe(500);
+    expect(await testDb.user.count({ where: { id: user.id } })).toBe(1);
+    logged.mockRestore();
+  });
+
+  it("user.deleted blocked by rows that still reference the user is logged and answered 200; the user is kept", async () => {
+    const user = await createTestUser({ role: "admin" });
+    const segment = await testDb.segment.create({
+      data: { name: `seg_${randomUUID()}`, audienceType: "filter", audienceConfig: {}, createdById: user.id },
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await POST(
+        signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining(`user ${user.id} is still referenced by other rows`));
+      expect(await testDb.user.count({ where: { id: user.id } })).toBe(1);
+    } finally {
+      logged.mockRestore();
+      await testDb.segment.delete({ where: { id: segment.id } });
+    }
+  });
+
+  it("user.created doesn't link a row whose Clerk account still exists (stale email): 200, nothing changes", async () => {
+    const owner = await createTestUser();
+    clerkAccounts.alive.add(owner.clerkId);
+    const clerkId = newClerkId();
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: owner.email, verification: { status: "verified" } }] }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(warned).toHaveBeenCalledWith(
+      expect.stringContaining(`user.created ${clerkId}: email already belongs to another account`),
+    );
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: owner.id } })).clerkId).toBe(owner.clerkId);
+    expect(await testDb.user.count({ where: { clerkId } })).toBe(0);
+    warned.mockRestore();
+  });
+
+  it("user.created without any email returns 200 and creates nothing", async () => {
     const clerkId = newClerkId();
     const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId, { email_addresses: [] }) }));
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    expect(await testDb.user.count({ where: { clerkId } })).toBe(0);
+  });
+
+  it("user.created with an unverified email does not link an existing row with that email", async () => {
+    const old = await createTestUser();
+    const clerkId = newClerkId();
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, {
+          email_addresses: [{ id: "em_1", email_address: old.email, verification: { status: "unverified" } }],
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: old.id } })).clerkId).toBe(old.clerkId);
     expect(await testDb.user.count({ where: { clerkId } })).toBe(0);
   });
 
@@ -118,7 +271,7 @@ describe("POST /api/webhooks/clerk — events", () => {
         data: userData(user.clerkId, {
           first_name: "Bea",
           last_name: null,
-          email_addresses: [{ id: "em_1", email_address: "NEW-" + user.email }],
+          email_addresses: [{ id: "em_1", email_address: "NEW-" + user.email, verification: { status: "verified" } }],
           last_sign_in_at: signedIn,
         }),
       }),

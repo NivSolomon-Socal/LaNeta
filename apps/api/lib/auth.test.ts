@@ -28,6 +28,7 @@ function signInAs(clerkId: string) {
 
 beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  delete process.env.CLERK_JWT_KEY;
   process.env.INTERNAL_API_KEY = API_KEY;
   verifyToken.mockReset();
   ok.mockClear();
@@ -41,6 +42,89 @@ describe("withAuth", () => {
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ success: false, error: "Unauthorized - authentication required" });
     expect(ok).not.toHaveBeenCalled();
+  });
+
+  it("checks the token's origin against CLERK_AUTHORIZED_PARTIES when it is set", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    process.env.CLERK_AUTHORIZED_PARTIES = "https://app.example.com, https://admin.example.com";
+    try {
+      await withAuth(ok)(req(bearer()), routeCtx);
+      expect(verifyToken).toHaveBeenCalledWith("valid", {
+        secretKey: "sk_test_dummy",
+        authorizedParties: ["https://app.example.com", "https://admin.example.com"],
+      });
+    } finally {
+      delete process.env.CLERK_AUTHORIZED_PARTIES;
+    }
+  });
+
+  it("answers a JSON 500, not a 401, when neither CLERK_JWT_KEY nor CLERK_SECRET_KEY is set", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+    signInAs("user_x");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Authentication is not configured" });
+    expect(logged).toHaveBeenCalledWith("[auth] neither CLERK_JWT_KEY nor CLERK_SECRET_KEY is set");
+    expect(verifyToken).not.toHaveBeenCalled();
+    expect(ok).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  describe("CLERK_JWT_KEY", () => {
+    const PEM = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkq\n-----END PUBLIC KEY-----";
+
+    it("verifies locally with the JWT key instead of the secret key", async () => {
+      const user = await createTestUser();
+      signInAs(user.clerkId);
+      process.env.CLERK_JWT_KEY = PEM;
+
+      const res = await withAuth(ok)(req(bearer()), routeCtx);
+      expect(res.status).toBe(200);
+      expect(verifyToken).toHaveBeenCalledWith("valid", { jwtKey: PEM, authorizedParties: undefined });
+    });
+
+    it("passes CLERK_AUTHORIZED_PARTIES along with the JWT key", async () => {
+      signInAs("user_x");
+      process.env.CLERK_JWT_KEY = PEM;
+      process.env.CLERK_AUTHORIZED_PARTIES = "https://app.example.com";
+      try {
+        await withAuth(ok)(req(bearer()), routeCtx);
+        expect(verifyToken).toHaveBeenCalledWith("valid", {
+          jwtKey: PEM,
+          authorizedParties: ["https://app.example.com"],
+        });
+      } finally {
+        delete process.env.CLERK_AUTHORIZED_PARTIES;
+      }
+    });
+
+    it("works without CLERK_SECRET_KEY", async () => {
+      const user = await createTestUser();
+      signInAs(user.clerkId);
+      delete process.env.CLERK_SECRET_KEY;
+      process.env.CLERK_JWT_KEY = PEM;
+
+      const res = await withAuth(ok)(req(bearer()), routeCtx);
+      expect(res.status).toBe(200);
+    });
+
+    it("an empty or blank CLERK_JWT_KEY falls back to the secret key", async () => {
+      signInAs("user_x");
+      process.env.CLERK_JWT_KEY = "   ";
+      await withAuth(ok)(req(bearer()), routeCtx);
+      expect(verifyToken).toHaveBeenCalledWith("valid", { secretKey: "sk_test_dummy", authorizedParties: undefined });
+    });
+
+    it("401 when the token doesn't verify against the JWT key", async () => {
+      signInAs("user_x");
+      process.env.CLERK_JWT_KEY = PEM;
+      const res = await withAuth(ok)(req(bearer("signed-by-another-key")), routeCtx);
+      expect(res.status).toBe(401);
+      expect(ok).not.toHaveBeenCalled();
+    });
   });
 
   it("401 with an invalid token", async () => {
@@ -85,6 +169,17 @@ describe("withAuth", () => {
     const res = await withAuth(ok)(req(bearer()), routeCtx);
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ success: false, error: "Your account has been suspended" });
+  });
+
+  it("401 for a soft-deleted user, even with a valid token", async () => {
+    const user = await createTestUser();
+    await testDb.user.update({ where: { id: user.id }, data: { status: "DELETED", deletedAt: new Date() } });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ success: false, error: "Unauthorized - account deleted" });
+    expect(ok).not.toHaveBeenCalled();
   });
 
   it("401 for a valid token with no database user", async () => {
