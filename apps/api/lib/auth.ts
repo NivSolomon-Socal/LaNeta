@@ -67,6 +67,8 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     if (!clerkId) return jsonError(401, "Unauthorized - authentication required");
 
     const user = await findAuthUserByClerkId(clerkId);
+    // A deleted user's row is kept for history; it can't sign in again with the old token.
+    if (user?.status === "DELETED") return jsonError(401, "Unauthorized - user not found");
     if (user?.isBanned) return jsonError(403, "Your account has been suspended");
     if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
 
