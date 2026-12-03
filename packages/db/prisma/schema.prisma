@@ -91,7 +91,7 @@ model Subscription {
   name        String
   description String
   type        SubscriptionType @unique
-  price       Float
+  price       Decimal          @db.Decimal(10, 2)
   durationDays Int
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
@@ -426,7 +426,7 @@ model RewardTask {
   name          String
   description   String           @default("")
   rules         String?
-  points        Float
+  points        Decimal          @db.Decimal(12, 2)
   isActive      Boolean          @default(true)
   maxPerUser    Int?
   cooldownHours Int?
@@ -445,7 +445,7 @@ model PointTransaction {
   taskId      String?
   task        RewardTask?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
   type        PointTransactionType @default(earned)
-  points      Float
+  points      Decimal              @db.Decimal(12, 2)
   description String               @default("")
   dedupKey    String?              @unique
   metadata    Json?
@@ -459,7 +459,7 @@ model UserPoints {
   id          String   @id @default(uuid())
   userId      String   @unique
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  totalPoints Float    @default(0)
+  totalPoints Decimal  @default(0) @db.Decimal(12, 2)
   updatedAt   DateTime @updatedAt
 }
 
@@ -467,7 +467,7 @@ model RewardStation {
   id             String        @id @default(uuid())
   name           String
   description    String        @default("")
-  pointsRequired Float         @unique
+  pointsRequired Decimal       @unique @db.Decimal(12, 2)
   prizeName      String        @default("")
   prizeDetails   Json?
   sortOrder      Int           @default(0)
