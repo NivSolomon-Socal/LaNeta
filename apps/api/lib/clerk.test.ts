@@ -15,8 +15,8 @@ function userJSON(overrides: Partial<UserJSON> = {}): UserJSON {
     image_url: "https://img/a.png",
     primary_email_address_id: "em_2",
     email_addresses: [
-      { id: "em_1", email_address: "other@example.com" },
-      { id: "em_2", email_address: "Primary@Example.com" },
+      { id: "em_1", email_address: "other@example.com", verification: { status: "verified" } },
+      { id: "em_2", email_address: "Primary@Example.com", verification: { status: "verified" } },
     ],
     external_accounts: [],
     unsafe_metadata: {},
@@ -57,8 +57,13 @@ describe("clerkUserInputFromJSON", () => {
     });
   });
 
-  it("falls back to the first email when there is no primary", () => {
-    expect(clerkUserInputFromJSON(userJSON({ primary_email_address_id: null }))?.email).toBe("other@example.com");
+  it("returns null when there is no primary email, even if another email is verified", () => {
+    expect(clerkUserInputFromJSON(userJSON({ primary_email_address_id: null }))).toBeNull();
+  });
+
+  it.each(["unverified", "expired", undefined])("returns null when the primary email is %s", (status) => {
+    const emails = [{ id: "em_2", email_address: "p@example.com", verification: status ? { status } : null }];
+    expect(clerkUserInputFromJSON(userJSON({ email_addresses: emails } as Partial<UserJSON>))).toBeNull();
   });
 
   it("returns null when the user has no email", () => {
@@ -71,6 +76,11 @@ describe("clerkUserInputFromJSON", () => {
 });
 
 describe("clerkUserUpdateFromJSON", () => {
+  it("leaves the email out when the primary is not verified, so the stored one is kept", () => {
+    const emails = [{ id: "em_2", email_address: "new@example.com", verification: { status: "unverified" } }];
+    expect(clerkUserUpdateFromJSON(userJSON({ email_addresses: emails } as Partial<UserJSON>)).email).toBeUndefined();
+  });
+
   it("converts last_sign_in_at to a Date", () => {
     const update = clerkUserUpdateFromJSON(userJSON({ last_sign_in_at: 1_764_590_400_000 }));
     expect(update.lastSignedInAt?.toISOString()).toBe(new Date(1_764_590_400_000).toISOString());
@@ -85,7 +95,7 @@ describe("clerkUserInputFromUser", () => {
       lastName: "Ruiz",
       imageUrl: "",
       primaryEmailAddressId: "e1",
-      emailAddresses: [{ id: "e1", emailAddress: "x@example.com" }],
+      emailAddresses: [{ id: "e1", emailAddress: "x@example.com", verification: { status: "verified" } }],
       externalAccounts: [{ provider: "oauth_apple" }],
       unsafeMetadata: {},
     } as unknown as User;

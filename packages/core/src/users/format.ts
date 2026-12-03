@@ -21,6 +21,8 @@ export function formatUserResponse(user: AuthUser) {
     emailPreferences: {
       sportsAlerts: prefs?.sportsAlerts ?? true,
       weeklyDigest: prefs?.weeklyDigest ?? false,
+      // Deliberately false, as in laneta-server: with no preferences row there is no
+      // recorded consent to promotional email. New users get a row with promotions true.
       promotions: prefs?.promotions ?? false,
     },
     subscription: user.subscription,

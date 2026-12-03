@@ -1,8 +1,8 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
-import { formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
+import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
-import { clerkClient, clerkUserInputFromUser } from "@/lib/clerk";
+import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -25,18 +25,19 @@ export const GET = withAuth(
 
     try {
       const input = clerkUserInputFromUser(await clerkClient().users.getUser(auth.clerkId));
-      if (!input) return jsonError(400, "No email found for user");
+      if (!input) return jsonError(400, "No verified email found for user");
 
-      const { user, created } = await linkOrCreateUserFromClerk(input);
-      // Every hit here means Clerk's user.created webhook hadn't reached us yet.
-      // A steady stream of these means the webhook is broken (wrong URL or secret):
-      // alert on the [clerk-webhook-missed] tag. Moves to Sentry once Sentry is set up.
-      console.warn(
-        `[clerk-webhook-missed] /me fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`,
-      );
+      const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
+      console.info(`[user/me] fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`);
+      // withAuth checked the ban before this row was linked to the Clerk id, so check it again.
+      if (user.isBanned) return jsonError(403, "Your account has been suspended");
       // Welcome/testimonial emails for newly created users move with the email feature.
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
+      if (error instanceof EmailInUseError) {
+        console.warn(`[user/me] ${auth.clerkId}: email belongs to another existing account; not linked`);
+        return jsonError(409, "This email is already used by another account");
+      }
       // The token is still valid but the user was deleted in Clerk (and the
       // user.deleted webhook already removed our row). laneta-server answered
       // 500 here; 401 makes the client sign out instead of reporting a server error.

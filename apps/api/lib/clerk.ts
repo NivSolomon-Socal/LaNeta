@@ -1,4 +1,5 @@
 import { createClerkClient, type ClerkClient, type User, type UserJSON } from "@clerk/backend";
+import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { ClerkUserInput, ClerkUserUpdate } from "@laneta/core/users";
 import type { SignupMethod } from "@laneta/db";
 
@@ -8,6 +9,30 @@ let client: ClerkClient | undefined;
 export function clerkClient(): ClerkClient {
   client ??= createClerkClient({ secretKey: requireEnv("CLERK_SECRET_KEY") });
   return client;
+}
+
+/** Whether a Clerk user still exists: false on Clerk's 404, true on success. Other errors are thrown. */
+export async function clerkUserExists(clerkId: string): Promise<boolean> {
+  try {
+    await clerkClient().users.getUser(clerkId);
+    return true;
+  } catch (error) {
+    if (isClerkAPIResponseError(error) && error.status === 404) return false;
+    throw error;
+  }
+}
+
+/**
+ * Origins allowed to use our session tokens (the token's `azp` claim), from
+ * CLERK_AUTHORIZED_PARTIES, comma-separated, e.g. "https://app.laneta.mx,https://admin.laneta.mx".
+ * Empty means not checked (local development); set it in every deployed environment.
+ */
+export function authorizedParties(): string[] | undefined {
+  const parties = (process.env.CLERK_AUTHORIZED_PARTIES ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parties.length > 0 ? parties : undefined;
 }
 
 export function requireEnv(name: string): string {
@@ -31,11 +56,26 @@ function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/**
+ * Only the primary email, and only if Clerk marks it verified. No fallback to
+ * another address: if email verification were ever turned off in Clerk by mistake,
+ * an unverified address could otherwise claim an existing user's row by email.
+ */
+function verifiedPrimaryEmail(
+  primaryId: string | null | undefined,
+  emails: { id: string; address: string; status: string | undefined }[],
+): string | undefined {
+  const primary = emails.find((e) => e.id === primaryId);
+  return primary?.status === "verified" ? primary.address : undefined;
+}
+
 // ---- Webhook payloads (snake_case JSON) ----
 
 function primaryEmailFromJSON(data: UserJSON): string | undefined {
-  const primary = data.email_addresses.find((e) => e.id === data.primary_email_address_id);
-  return (primary ?? data.email_addresses[0])?.email_address;
+  return verifiedPrimaryEmail(
+    data.primary_email_address_id,
+    data.email_addresses.map((e) => ({ id: e.id, address: e.email_address, status: e.verification?.status })),
+  );
 }
 
 export function clerkUserInputFromJSON(data: UserJSON): ClerkUserInput | null {
@@ -66,8 +106,10 @@ export function clerkUserUpdateFromJSON(data: UserJSON): ClerkUserUpdate {
 // ---- Backend SDK user (camelCase), used by the /me fallback ----
 
 export function clerkUserInputFromUser(user: User): ClerkUserInput | null {
-  const primary = user.emailAddresses.find((e) => e.id === user.primaryEmailAddressId);
-  const email = (primary ?? user.emailAddresses[0])?.emailAddress;
+  const email = verifiedPrimaryEmail(
+    user.primaryEmailAddressId,
+    user.emailAddresses.map((e) => ({ id: e.id, address: e.emailAddress, status: e.verification?.status })),
+  );
   if (!email) return null;
   return {
     clerkId: user.id,

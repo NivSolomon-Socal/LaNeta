@@ -10,6 +10,7 @@ export const AUTH_USER_SELECT = {
   imageUrl: true,
   role: true,
   isBanned: true,
+  status: true,
   onboardingCompleted: true,
   phoneNumber: true,
   timeZone: true,
