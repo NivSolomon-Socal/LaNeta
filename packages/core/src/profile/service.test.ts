@@ -71,6 +71,30 @@ describe("updateProfile", () => {
     expect(updated.preferences).toMatchObject({ timeToSpendMinutes: 30, language: "spanish", alerts: true });
   });
 
+  it("creates a missing preferences row without opting the user into promotions", async () => {
+    const user = await newUser();
+    await db.userPreferences.delete({ where: { userId: user.id } });
+
+    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, db);
+    expect(updated.preferences?.promotions).toBe(false);
+  });
+
+  it("stores promotions when the same request that creates the row sets it", async () => {
+    const user = await newUser();
+    await db.userPreferences.delete({ where: { userId: user.id } });
+
+    const updated = await updateProfile(user.id, { emailPreferences: { promotions: true } }, db);
+    expect(updated.preferences?.promotions).toBe(true);
+  });
+
+  it("leaves promotions alone on an existing row", async () => {
+    const user = await newUser();
+    await db.userPreferences.update({ where: { userId: user.id }, data: { promotions: true } });
+
+    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, db);
+    expect(updated.preferences?.promotions).toBe(true);
+  });
+
   it("only touches the user row when no preferences change", async () => {
     const user = await newUser();
     const before = await db.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
@@ -137,7 +161,7 @@ describe("toggleAlerts", () => {
 
     expect(await toggleAlerts(user.id, db)).toBe(false);
     const prefs = await db.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
-    expect(prefs).toMatchObject({ alerts: false, language: "spanish", timeToSpendMinutes: 60 });
+    expect(prefs).toMatchObject({ alerts: false, promotions: false, language: "spanish", timeToSpendMinutes: 60 });
   });
 
   it("counts every one of several simultaneous toggles", async () => {

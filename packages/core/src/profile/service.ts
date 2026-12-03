@@ -12,6 +12,13 @@ export function clerkNameUpdate(input: ProfileUpdate): { firstName?: string; las
 }
 
 /**
+ * Preferences a row created here must start with, so creating it doesn't change what the
+ * user agreed to. With no row, formatUserResponse shows promotions as false (no recorded
+ * consent, as in laneta-server), but the column defaults to true.
+ */
+const NO_CONSENT_DEFAULTS = { promotions: false } as const;
+
+/**
  * Saves a partial profile update (user row + preferences) in one transaction
  * and returns the updated user. Creates the preferences row if it's missing
  * (laneta-server answered 500 in that case).
@@ -47,7 +54,7 @@ export async function updateProfile(
       await tx.userPreferences.upsert({
         where: { userId },
         update: prefData,
-        create: { userId, ...prefData },
+        create: { userId, ...NO_CONSENT_DEFAULTS, ...prefData },
       });
     }
     return tx.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
@@ -75,12 +82,13 @@ export async function saveTracking(userId: string, input: TrackingInput, db: Pri
  * Flips the alerts preference in a single statement and returns the new value.
  * Two quick taps flip it twice (laneta-server read the value, then wrote its
  * opposite, so both taps could write the same value). A missing preferences
- * row is created with alerts off, since the default is on.
+ * row is created with alerts off, since the default is on, and promotions off
+ * (see NO_CONSENT_DEFAULTS).
  */
 export async function toggleAlerts(userId: string, db: PrismaClient = prisma): Promise<boolean> {
   const rows = await db.$queryRaw<{ alerts: boolean }[]>`
-    INSERT INTO "UserPreferences" ("id", "userId", "alerts", "updatedAt")
-    VALUES (gen_random_uuid()::text, ${userId}, false, NOW())
+    INSERT INTO "UserPreferences" ("id", "userId", "alerts", "promotions", "updatedAt")
+    VALUES (gen_random_uuid()::text, ${userId}, false, ${NO_CONSENT_DEFAULTS.promotions}, NOW())
     ON CONFLICT ("userId") DO UPDATE
       SET "alerts" = NOT "UserPreferences"."alerts", "updatedAt" = NOW()
     RETURNING "alerts"`;
