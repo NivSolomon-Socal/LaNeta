@@ -7,7 +7,7 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
-const { withAuth, withRole } = await import("./auth");
+const { withApiKey, withAuth, withRole } = await import("./auth");
 
 const API_KEY = "test-internal-key-0123456789";
 const ok = vi.fn(async (_req: Request, auth: unknown) => Response.json({ auth }));
@@ -147,10 +147,17 @@ describe("withRole", () => {
   });
 });
 
-describe("internal API key", () => {
-  it("is rejected when INTERNAL_API_KEY is not configured", async () => {
+describe("withApiKey", () => {
+  const handler = vi.fn(async () => Response.json({ ok: true }));
+
+  it("200 with the right key, 401 otherwise", async () => {
+    expect((await withApiKey(handler)(req({ "x-api-key": API_KEY }), routeCtx)).status).toBe(200);
+    expect((await withApiKey(handler)(req({ "x-api-key": "nope" }), routeCtx)).status).toBe(401);
+    expect((await withApiKey(handler)(req(), routeCtx)).status).toBe(401);
+  });
+
+  it("401 when INTERNAL_API_KEY is not configured", async () => {
     delete process.env.INTERNAL_API_KEY;
-    const res = await withAuth(ok, { allowApiKey: true })(req({ "x-api-key": "" }), routeCtx);
-    expect(res.status).toBe(401);
+    expect((await withApiKey(handler)(req({ "x-api-key": "" }), routeCtx)).status).toBe(401);
   });
 });

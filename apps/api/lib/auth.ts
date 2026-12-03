@@ -91,3 +91,8 @@ export function withRole(
     return handler(req, auth, ctx);
   }, { allowApiKey: options.allowApiKey });
 }
+
+/** Internal-only endpoints: X-API-Key required, no Clerk session accepted. */
+export function withApiKey(handler: RouteHandler): RouteHandler {
+  return async (req, ctx) => (hasValidApiKey(req) ? handler(req, ctx) : jsonError(401, "Unauthorized"));
+}
