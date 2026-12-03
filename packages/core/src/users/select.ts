@@ -12,6 +12,7 @@ export const AUTH_USER_SELECT = {
   isBanned: true,
   status: true,
   onboardingCompleted: true,
+  phoneNumber: true,
   timeZone: true,
   clickId: true,
   network: true,
