@@ -20,7 +20,7 @@ The schema also had gaps the old server lived with: a deleted user's row could o
 2. Remove every reference to them from the models that stay (`User`).
 3. Store points and money as exact decimals, and fix any existing drift in the cached point totals.
 4. Add a user status, so a deleted user's row can be kept as `DELETED` (the delete logic itself is a later step).
-5. Make user ids that were plain text into real foreign keys, and make `User.email` unique regardless of case, enforced by the database.
+5. Make user ids that were plain text into real foreign keys, and make `User.email` unique regardless of case among active users, enforced by the database, so a deleted user's address can sign up again.
 6. Keep the migration history valid from an empty database, with no drift against the schema.
 
 ## Non-goals
@@ -55,7 +55,7 @@ The schema also had gaps the old server lived with: a deleted user's row could o
 - Prisma returns `Decimal` objects for these columns, not numbers: the API converts them when rewards are ported.
 
 ### User status
-- `enum UserStatus { ACTIVE, DELETED }`; `User.status` (default `ACTIVE`, indexed), `deletedAt`, and `originalEmail` (the real email, once `email` is replaced by a placeholder on deletion).
+- `enum UserStatus { ACTIVE, DELETED }`; `User.status` (default `ACTIVE`, indexed) and `deletedAt`. A deleted user keeps their real email (see "Email unique among active users").
 - Migration `20261203120000_add_user_status`: additive, existing users become `ACTIVE`. It was first committed on `auth` (`1986fc0`) and moved here, byte-for-byte identical, so databases that already applied it see the same migration.
 - The soft-delete logic (`deleteUserByClerkId` keeping the row as `DELETED` and deleting what the user owns) was reverted from `auth` (`d51fd97`). It needs `auth`'s user code and this schema, so it follows in its own step after #3 and this branch merge; the work is kept on the local branch `user-soft-delete`.
 
@@ -67,8 +67,16 @@ The schema also had gaps the old server lived with: a deleted user's row could o
 | `TremendousOrder.approvedByAdminId` | `User` | `SET NULL` |
 | `TelegramUser.userId` | `User` | `SET NULL` |
 
-- `User.email` is `citext` (extension created by the migration), still `@unique`: `ana@x.com` and `ANA@x.com` are the same email for every writer, and lookups by email ignore case. No code change: `findUnique({ where: { email } })` keeps working.
+- `User.email` is `citext` (extension created by the migration): `ana@x.com` and `ANA@x.com` are the same email for every writer, and lookups by email ignore case. Its uniqueness is limited to `ACTIVE` users by migration 5 (see below).
 - Migration `20261203140000_user_links_and_citext_email` stops with an error, changing nothing, when emails differ only in case or a `TremendousOrder` points to a missing user. Optional links to missing users (`approvedByAdminId`, `TelegramUser.userId`) are set to null.
+
+### Email unique among active users
+- Decided by the user: a deleted user keeps their real `email`, and the database allows at most one `ACTIVE` user per email. This replaces the first design, where deletion moved the email to `originalEmail` and wrote a placeholder in `email`.
+- Schema: `email` loses `@unique`; `@@unique([email], where: raw("status = 'ACTIVE'"))` (Prisma preview feature `partialIndexes`, Prisma 7.10.1) and `@@index([email])` for lookups of any status. `originalEmail` is removed.
+- Allowed: any number of `DELETED` rows with the same email, plus one `ACTIVE` row. Rejected: a second `ACTIVE` row, or a `DELETED` row set back to `ACTIVE` while another `ACTIVE` row has the email. Case-insensitive through `citext`.
+- **Rule for every query by email: include `status: "ACTIVE"`** (or ask for `DELETED` on purpose). Prisma still accepts `findUnique({ where: { email } })`, and with several rows it returned the `DELETED` one (checked on a temporary database). With `status: "ACTIVE"` in `where`, `findUnique` returns the active user.
+- Migration `20261203150000_email_unique_for_active_users`: drops the full unique index and `originalEmail`, creates the partial unique index and the plain index. `20261203120000_add_user_status` stays unchanged (it must match `auth`'s copy), so the history adds `originalEmail` and then removes it. Safe on existing data: every row is `ACTIVE` and emails are already unique.
+- Existing code that looks users up by email alone (`linkOrCreateUserFromClerk` on `auth`, the older copies on `onboarding` and `user-profile`) stays correct until a row is `DELETED`, which only the soft-delete step does. That step adds the `status` filter.
 
 ### Tracker
 - `MIGRATION.md`: Custom reports marked `deferred` (not migrating); Campaigns stays `todo`; admin core notes to skip the support-ticket routes and the inbound-email ticket code in `routes/resendWebhook.js`;
@@ -82,12 +90,14 @@ If a local `laneta_test` from another checkout that already applied `20261203090
 
 ## Calls made by Claude
 - The removal migration was generated with `prisma migrate diff` (old schema → new) instead of `prisma migrate dev`, so the local dev DB, which may carry `add_user_phone_number` from other branches, was not touched.
-- The schema was edited without `prisma format`, so the diff holds only the intended changes (against `main`: 28 lines added, 84 removed).
+- The schema was edited without `prisma format`, so the diff holds only the intended changes (against `main`: 33 lines added, 84 removed).
 - The empty "Reports" and "Support Tickets" section headers were removed with their models.
+- The partial unique index keeps Prisma's default name `User_email_key`, so the name doesn't change for anything that refers to it.
+- `@@index([email])` added next to the partial unique index, which only covers `ACTIVE` rows, so finding a deleted user by email doesn't scan the table.
 
 ## Implementation
 - `packages/db/prisma/schema.prisma`: reports and support tickets removed; user status; decimals; user foreign keys; `citext` email.
-- Migrations, in order: `20261203090000_remove_reports_support`, `20261203120000_add_user_status`, `20261203130000_points_and_price_to_decimal`, `20261203140000_user_links_and_citext_email`.
+- Migrations, in order: `20261203090000_remove_reports_support`, `20261203120000_add_user_status`, `20261203130000_points_and_price_to_decimal`, `20261203140000_user_links_and_citext_email`, `20261203150000_email_unique_for_active_users`.
 - `MIGRATION.md`, `docs/build-log/README.md`: updated.
 - Commits:
   - `0a52cb9` remove campaigns, admin reports and support tickets
@@ -96,6 +106,7 @@ If a local `laneta_test` from another checkout that already applied `20261203090
   - `5babf36` keep Campaign and CampaignStep
   - `537b595` build log entry, PR open
   - `379fd8d` keep CampaignRecipient
+  - email unique among active users (this commit)
 
 ## Verification
 The data checks below were one-off runs on temporary databases. They are not saved as tests in the repo, so they don't run again in `pnpm turbo test`.
@@ -103,11 +114,13 @@ The data checks below were one-off runs on temporary databases. They are not sav
 - After keeping `CampaignRecipient`: from empty with no drift; a campaign, its step, an `EmailLog` and a `CampaignRecipient` linked to all three (status `sent`) survived all four migrations, while `Report`, `SupportTicket` and `SupportMessage` were dropped. `git diff main` on the schema shows no campaign changes.
 - User links and citext on temporary databases: clean data migrated (orphan optional links cleared, `ANA@X.COM` finds `ana@x.com`, a case duplicate is rejected, a user with payout orders can't be hard-deleted, no drift); case-duplicate emails and an orphan order each stopped the migration with the offending values named.
 - Decimal migration on a temporary database with float data: transactions 0.1, 0.1, 0.1, 0.01, -0.1 became exact; a drifted total 5.123456 was recalculated to 0.21; a station at 0.30000000000000004 became 0.30; a price of 99.999 became 100.00. A total of 7 with no transactions became 0.00. Then no drift against the schema.
+- Email unique among active users, on a temporary database: all five migrations applied from empty with no drift; two `DELETED` rows and one `ACTIVE` row with `ana@x.com` (one written `ANA@x.com`) accepted; a second `ACTIVE` `ANA@X.COM` rejected; a `DELETED` row set back to `ACTIVE` rejected; a lookup by email uses `User_email_idx`. `findUnique({ where: { email } })` returned the `DELETED` row three times out of three; with `status: "ACTIVE"` it returned the active one. The temporary database was dropped.
+- Throwaway merge with `auth` (never pushed): no conflicts; `pnpm turbo lint test build --force` 8/8 green, core 16, api 62, db 2.
 - `prisma validate`: valid.
 - On a temporary database: all migrations applied from empty, and `prisma migrate diff` from the database to the schema printed an empty migration (no drift). The temporary database was dropped afterwards.
 - `pnpm turbo lint test build --force`: 6/6 tasks green; db tests 2, api tests 3, with the test DB set up through the new migration.
 
 ## Open issues & follow-ups
-- Soft delete for users (logic + tests) after #3 and this branch merge: start from the local branch `user-soft-delete`. Its schema-reading test must list `TremendousOrder` and `TelegramUser` as kept on purpose, now that their user links are foreign keys.
+- Soft delete for users (logic + tests) after #3 and this branch merge: start from the local branch `user-soft-delete`, but drop its placeholder email and `originalEmail`: the row keeps its email. Add `findActiveUserByEmail` in `@laneta/core/users`, the `status: "ACTIVE"` filter on every email lookup, and a lint rule that fails a user query with `email` in `where` and no `status`. Its schema-reading test must list `TremendousOrder` and `TelegramUser` as kept on purpose, now that their user links are foreign keys.
 - Before deploying to a database with real balances: list users whose stored total differs from their transactions, because the migration resets those totals.
 - `amountToBet` to `Decimal` after #3 and #7 merge.
