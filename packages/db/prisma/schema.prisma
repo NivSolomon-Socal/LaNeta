@@ -170,6 +170,17 @@ enum CampaignStepTrigger {
   relative_to_previous  // uses offsetFromStepId + offsetMinutes
 }
 
+enum CampaignRecipientStatus {
+  pending
+  queued
+  sent
+  delivered
+  bounced
+  failed
+  opened
+  clicked
+}
+
 model EmailLog {
   id                String        @id @default(uuid())
   userId            String
@@ -180,6 +191,7 @@ model EmailLog {
   campaign          Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   campaignStepId    String?
   campaignStep      CampaignStep? @relation(fields: [campaignStepId], references: [id], onDelete: SetNull)
+  campaignRecipient CampaignRecipient?
   subject           String
   recipient         String
   status            EmailStatus   @default(queued)
@@ -244,6 +256,7 @@ model Campaign {
   completedAt     DateTime?
   createdById     String
   createdBy       User                @relation("CampaignCreator", fields: [createdById], references: [id])
+  recipients      CampaignRecipient[]
   emailLogs       EmailLog[]
   steps           CampaignStep[]
   createdAt       DateTime            @default(now())
@@ -303,6 +316,7 @@ model CampaignStep {
   startedAt        DateTime?
   completedAt      DateTime?
 
+  recipients       CampaignRecipient[]
   emailLogs        EmailLog[]
 
   createdAt        DateTime            @default(now())
@@ -336,6 +350,35 @@ model Segment {
 
   @@index([isArchived, name])
   @@index([createdById])
+}
+
+model CampaignRecipient {
+  id             String                  @id @default(uuid())
+  campaignId     String
+  campaign       Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  // Nullable in Phase 1 (backfilled by migration); tightened to required in Phase 8.
+  campaignStepId String?
+  campaignStep   CampaignStep?           @relation(fields: [campaignStepId], references: [id], onDelete: Cascade)
+  userId         String?
+  email          String
+  paramsSnapshot Json                    @default("{}")
+  emailLogId     String?                 @unique
+  emailLog       EmailLog?               @relation(fields: [emailLogId], references: [id], onDelete: SetNull)
+  status         CampaignRecipientStatus @default(pending)
+  errorMessage   String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  // Phase 1 keeps (campaignId, email) unique to preserve the existing
+  // single-step flow. A second unique on (campaignStepId, email) is added
+  // alongside; Postgres treats NULL as distinct, so rows still being written
+  // by the legacy path (with campaignStepId = NULL) don't collide. Phase 2
+  // drops (campaignId, email) once createStepRecipients is the only writer.
+  @@unique([campaignId, email])
+  @@unique([campaignStepId, email])
+  @@index([campaignId, status])
+  @@index([campaignStepId, status])
+  @@index([userId])
 }
 
 model AuditLog {
