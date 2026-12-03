@@ -3,6 +3,8 @@ generator client {
   output       = "../src/generated/prisma"
   moduleFormat = "esm"
   runtime      = "nodejs"
+  // partialIndexes: User.email is unique only among ACTIVE users.
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -27,10 +29,21 @@ enum SubscriptionType {
   premium
 }
 
+// DELETED: the user was deleted in Clerk. The row is kept for history, with its real
+// email; every row the user owned in other tables is deleted (see deleteUserByClerkId).
+enum UserStatus {
+  ACTIVE
+  DELETED
+}
+
 model User {
   id                    String           @id @default(uuid())
   clerkId               String           @unique
-  email                 String           @unique
+  /// citext: compared case-insensitively. Unique among ACTIVE users only (see @@unique below),
+  /// so a deleted user's address can sign up again. Every query by email must include
+  /// `status: "ACTIVE"` (or ask for DELETED on purpose): Prisma still accepts
+  /// findUnique({ where: { email } }), which could return a deleted user.
+  email                 String           @db.Citext
   firstName             String           @default("")
   lastName              String           @default("")
   imageUrl              String           @default("")
@@ -41,6 +54,8 @@ model User {
   signupMethod          SignupMethod     @default(email)
   lastSignedInAt        DateTime?
   isBanned              Boolean          @default(false)
+  status                UserStatus       @default(ACTIVE)
+  deletedAt             DateTime?
   onboardingCompleted   Boolean          @default(false)
   onboardingCompletedAt DateTime?
   timeZone              String            @default("America/Mexico_City")
@@ -49,9 +64,6 @@ model User {
   referredBy            String?
   emailLogs             EmailLog[]
   auditLogs             AuditLog[]       @relation("AuditLogsPerformed")
-  reports               Report[]         @relation("ReportsGenerated")
-  supportTickets        SupportTicket[]
-  supportMessages       SupportMessage[] @relation("AdminMessages")
   comments              Comment[]
   commentLikes          CommentLike[]
   commentReports        CommentReport[]
@@ -65,11 +77,18 @@ model User {
   postSubmissions       UserPostSubmission[]
   campaignsCreated      Campaign[]       @relation("CampaignCreator")
   segmentsCreated       Segment[]        @relation("SegmentCreator")
+  tremendousOrders      TremendousOrder[] @relation("TremendousOrderUser")
+  tremendousOrdersCreated TremendousOrder[] @relation("TremendousOrderCreatedBy")
+  tremendousOrdersApproved TremendousOrder[] @relation("TremendousOrderApprovedBy")
+  telegramUser          TelegramUser?
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
 
   @@index([role])
+  @@index([status])
   @@index([clickId])
+  @@index([email])
+  @@unique([email], where: raw("status = 'ACTIVE'"))
 }
 
 model UserPreferences {
@@ -95,7 +114,7 @@ model Subscription {
   name        String
   description String
   type        SubscriptionType @unique
-  price       Float
+  price       Decimal          @db.Decimal(10, 2)
   durationDays Int
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
@@ -403,81 +422,6 @@ model DailyStats {
 }
 
 // =========================================================================
-// Reports
-// =========================================================================
-
-enum ReportType {
-  user_growth
-  email_performance
-  engagement
-  custom
-}
-
-model Report {
-  id          String     @id @default(uuid())
-  type        ReportType
-  title       String
-  periodStart DateTime
-  periodEnd   DateTime
-  data        Json
-  generatedBy String
-  admin       User       @relation("ReportsGenerated", fields: [generatedBy], references: [id])
-  createdAt   DateTime   @default(now())
-
-  @@index([type])
-  @@index([createdAt])
-}
-
-// =========================================================================
-// Support Tickets
-// =========================================================================
-
-enum TicketStatus {
-  open
-  replied
-  closed
-}
-
-model SupportTicket {
-  id          String           @id @default(uuid())
-  userId      String?
-  user        User?            @relation(fields: [userId], references: [id])
-  senderEmail String
-  subject     String
-  status      TicketStatus     @default(open)
-  messages    SupportMessage[]
-  closedAt    DateTime?
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-
-  @@index([status])
-  @@index([userId])
-  @@index([createdAt])
-  @@index([senderEmail])
-}
-
-enum MessageDirection {
-  inbound
-  outbound
-}
-
-model SupportMessage {
-  id              String           @id @default(uuid())
-  ticketId        String
-  ticket          SupportTicket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  direction       MessageDirection
-  senderEmail     String
-  body            String
-  htmlBody        String?
-  adminId         String?
-  admin           User?            @relation("AdminMessages", fields: [adminId], references: [id])
-  resendMessageId String?
-  createdAt       DateTime         @default(now())
-
-  @@index([ticketId])
-}
-
-// =========================================================================
 // Comments System
 // =========================================================================
 
@@ -675,7 +619,7 @@ model RewardTask {
   name          String
   description   String           @default("")
   rules         String?
-  points        Float
+  points        Decimal          @db.Decimal(12, 2)
   isActive      Boolean          @default(true)
   maxPerUser    Int?
   cooldownHours Int?
@@ -694,7 +638,7 @@ model PointTransaction {
   taskId      String?
   task        RewardTask?          @relation(fields: [taskId], references: [id], onDelete: SetNull)
   type        PointTransactionType @default(earned)
-  points      Float
+  points      Decimal              @db.Decimal(12, 2)
   description String               @default("")
   dedupKey    String?              @unique
   metadata    Json?
@@ -708,7 +652,7 @@ model UserPoints {
   id          String   @id @default(uuid())
   userId      String   @unique
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  totalPoints Float    @default(0)
+  totalPoints Decimal  @default(0) @db.Decimal(12, 2)
   updatedAt   DateTime @updatedAt
 }
 
@@ -716,7 +660,7 @@ model RewardStation {
   id             String        @id @default(uuid())
   name           String
   description    String        @default("")
-  pointsRequired Float         @unique
+  pointsRequired Decimal       @unique @db.Decimal(12, 2)
   prizeName      String        @default("")
   prizeDetails   Json?
   sortOrder      Int           @default(0)
@@ -752,6 +696,8 @@ model TremendousOrder {
   userStationId       String?               @unique
   userStation         UserStation?          @relation(fields: [userStationId], references: [id], onDelete: SetNull)
   userId              String
+  // Payout records: a user or admin with orders can't be hard-deleted (users are soft-deleted).
+  user                User                  @relation("TremendousOrderUser", fields: [userId], references: [id], onDelete: Restrict)
   tremendousOrderId   String                @unique
   tremendousRewardId  String?
   approvalId          String?
@@ -768,7 +714,9 @@ model TremendousOrder {
   deliveredAt         DateTime?
   failedReason        String?
   createdByAdminId    String
+  createdByAdmin      User                  @relation("TremendousOrderCreatedBy", fields: [createdByAdminId], references: [id], onDelete: Restrict)
   approvedByAdminId   String?
+  approvedByAdmin     User?                 @relation("TremendousOrderApprovedBy", fields: [approvedByAdminId], references: [id], onDelete: SetNull)
   approvedAt          DateTime?
   rawCreateResponse   Json?
   lastWebhookEvent    String?
@@ -870,6 +818,7 @@ model TelegramUser {
   isBlocked    Boolean  @default(false)
   lastSeenAt   DateTime @default(now())
   userId       String?  @unique
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   watchlist    TelegramWatchlistItem[]
   clicks       BotClick[]
   channelsAdded TelegramChannel[]

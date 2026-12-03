@@ -1,6 +1,6 @@
 ---
 name: build-log
-description: Document each building step of a project as a Markdown file - the specs (goal, requirements, contracts, decisions) and the implementation (what was built, where, how it was verified) - in docs/build-log/, plus an index. Project-agnostic. Use after a step/feature/branch is verified and before asking to open its PR, when the user says "document this step", "update the build log", "write the build log", or "/build-log retro" to rebuild the log for past steps from git history and PRs.
+description: Document each building step of a project as a Markdown file - the design (why, goals, non-goals and anti-goals, approaches, design, ops, calls made by Claude) and the implementation (what was built, where, how it was verified) - in docs/build-log/, plus an index. Project-agnostic. Use after a step/feature/branch is verified and before asking to open its PR, when the user says "document this step", "update the build log", "write the build log", or "/build-log retro" to rebuild the log for past steps from git history and PRs.
 argument-hint: "[step/branch — default: current branch] | retro"
 ---
 
@@ -28,7 +28,7 @@ If the project already has a different docs folder convention (check CLAUDE.md /
    - If a PR exists: `gh pr view --json number,title,state,body,baseRefName,mergedAt,url`. The PR body usually has the best summary of specs and verification.
    - The project's CLAUDE.md / README / architecture notes, for the goal and the decisions this step follows.
    - Tests added (`*.test.*`, `*.spec.*`, e2e, load tests) and any test counts reported in commits or the PR.
-2. **Write the step file** using the template below. If the file already exists (the step was documented earlier and has moved on), update it in place: refresh status, add new commits under Implementation, and add an "Updates" entry rather than rewriting history.
+2. **Write the step file** using the template below. If the file already exists (the step was documented earlier and has moved on), update it in place: refresh status, add new commits under Implementation, and add an "Updates" entry rather than rewriting history. Keep an existing file in the layout it was written in: files from before the current template stay as they are and aren't converted.
 3. **Update the index** (`docs/build-log/README.md`): add or update this step's row.
 4. **Commit it on the same branch**, so the log ships with the step's PR. Use the project's commit-message convention (e.g. `<step>: build log`).
 5. Report the path and a 2-line summary.
@@ -43,8 +43,10 @@ If the project already has a different docs folder convention (check CLAUDE.md /
 
 ## Step file template
 
+Every section after the status table is optional: keep the ones that fit the step and leave out the rest, rather than writing "none". A small step may only need Why, Goals, Design, Implementation and Verification. A step with an external service, a schema change or a real choice between designs uses more of them.
+
 ```markdown
-# <Step title>
+# <Step title>: <what it adds, in a few words>
 
 | | |
 |---|---|
@@ -54,21 +56,47 @@ If the project already has a different docs folder convention (check CLAUDE.md /
 | **Dates** | started <YYYY-MM-DD> · merged/closed <YYYY-MM-DD> |
 | **Depends on** | <earlier steps, or "nothing"> |
 
-## Goal
-One or two sentences: why this step exists and what it unlocks.
+## Why
+The problem in a few sentences: what it costs or blocks today, and what this step changes.
 
-## Specs
-What it had to do, before any code:
-- Requirements and behaviour (endpoints with method/path/status codes, commands, UI flows).
-- Contracts: request/response shapes, events, DB schema/migrations, public package APIs.
-- Configuration: new env vars, services, infrastructure.
-- Decisions and why, including deliberate changes from the old behaviour or from the plan.
-- Out of scope: what was deferred and where it will go.
+## What we verified (<YYYY-MM-DD>)
+Facts checked against the real thing before designing: an external API, the old code, the live data. Say how each was checked, and flag anything the docs don't mention or that hasn't been observed yet.
+
+## Goals
+1. Numbered, each one testable.
+
+## Non-goals
+- What this step deliberately does not do, and where it goes instead.
+
+## Anti-goals
+- What must never happen as a result of this step (data loss, a failed signup, a silent delete…).
+
+## Approaches
+**A. <name>.** What it is, its cost.
+**B. <name> (picked).** What it is, its cost, and why it won.
+Who picked it: the user, or Claude.
+
+## Design
+One subsection per area the step touches, in the order a request flows through them. For example:
+### Data
+Schema, enums, migrations (additive or not, backfill or not).
+### API
+Method, path, auth, request/response shape, status codes.
+### Webhook / jobs / email / admin
+Triggers, idempotency, retries, templates, what the UI shows.
+Name the deliberate changes from the old behaviour, and why.
+
+## Ops, in order
+1. What must happen outside the code, in order: migrations, env vars, dashboards, external accounts, cleanup.
+
+## Calls made by Claude
+Decisions the user didn't make explicitly, listed so they can be corrected:
+- <decision>
 
 ## Implementation
 How it was built:
 - Packages/apps/files added or changed (paths), and the role of each.
-- Key design choices (patterns, libraries + versions, error handling, concurrency).
+- Libraries and versions worth knowing.
 - Commits: `<hash>` <subject>, one line each.
 
 ## Verification
@@ -76,7 +104,7 @@ How it was built:
 - Manual or live checks: API collections, load tests and their numbers, end-to-end runs.
 
 ## Open issues & follow-ups
-Known gaps, findings to investigate, things that must happen before merge or deploy.
+Known gaps, things left to decide, what must happen before merge or deploy.
 ```
 
 ## Index template (`docs/build-log/README.md`)
@@ -96,7 +124,9 @@ Number the rows by date order; numbers can shift when an older step is added in 
 ## Writing rules
 
 - Facts only, each traceable to a commit, diff, PR or doc. If something is unknown, write "unknown" rather than guessing.
-- Specs before implementation: describe what the step had to achieve independent of how it was coded.
+- Design before implementation: Why, Goals and Design describe what the step had to achieve independent of how it was coded.
+- Say who decided: a choice the user made is stated as decided; a choice Claude made goes under "Calls made by Claude".
+- Anti-goals are hard limits, not wishes: each one should be something a test or a review can check.
 - Be concrete: paths, names, versions, status codes, numbers. Skip boilerplate and anything obvious from a file name.
-- Keep each step file short, usually 40–120 lines. Link to the PR for the full discussion.
+- Keep each step file as short as the step allows, usually 60–200 lines. Link to the PR for the full discussion.
 - Never paste secrets, tokens, connection strings with passwords, or real personal data, even if they appear in the diff or PR.
