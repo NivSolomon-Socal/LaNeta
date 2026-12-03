@@ -8,7 +8,12 @@ export const dynamic = "force-dynamic";
  * PATCH /api/user/tracking — first-touch affiliate attribution. Saves clickId,
  * network and area (stored as referredBy), each only while it's still empty.
  *
- * Not ported yet: PostHog "affiliate_tracking_saved" (moves with analytics).
+ * Not ported yet:
+ * - PostHog "affiliate_tracking_saved" (moves with analytics).
+ * - The organic click fallback (laneta-server middleware/clerkAuth.js →
+ *   services/affiliate/clickFallback.js): on any authenticated request from a user
+ *   older than 30s with no clickId and no network, it fetched a billable click from
+ *   ORGANIC_URL and saved it. Deferred; tracked in MIGRATION.md.
  */
 export const PATCH = withAuth(
   async (req, auth) => {
