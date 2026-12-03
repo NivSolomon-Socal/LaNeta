@@ -10,7 +10,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 2 | 2026-12-01 | [Postgres + Prisma](2026-12-01-db.md) | ✅ merged | #2 | `@laneta/db`: Prisma 7, old schema + migrations unchanged, DB health check |
 | 3 | 2026-12-01 | [Auth (Clerk)](2026-12-01-auth.md) | 🟡 PR open | #3 | `withAuth`/`withRole`/`withApiKey`, Clerk webhook, `GET /api/user/me`, `@laneta/core/users` |
 | 4 | 2026-12-01 | [Auth load test](2026-12-01-auth-load-test.md) | ⛔ closed | #4 | k6 baseline for `/me` and the webhook; the approach continued in onboarding |
-| 5 | 2026-12-01 | [Onboarding](2026-12-01-onboarding.md) | 🟡 PR open | #5 | `POST /api/user/onboarding`, required E.164 phone number, atomic completion |
+| 5 | 2026-12-01 | [Onboarding](2026-12-01-onboarding.md) | 🟡 PR open | #20 (replaces #5: merged by mistake, undone) | `POST /api/user/onboarding`, required E.164 phone number, atomic completion |
 | 6 | 2026-12-01 | [Claude workflow](2026-12-01-claude-workflow.md) | 🟡 PR open | #6 | `/migrate`, `/next`, `/verify`, `/pr-check` skills, legacy-mapper agent, `MIGRATION.md` |
 | 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 | Profile/tracking/alerts/subscription routes, robust sync on missed Clerk webhooks |
 | 8 | 2026-12-02 | [Redis](2026-12-02-redis.md) | 🟡 PR open | #8 | `@laneta/redis`, rate limits on `/api/*`, Redis in health, fail-open |
