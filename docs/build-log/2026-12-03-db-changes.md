@@ -1,4 +1,4 @@
-# DB changes: remove campaigns, admin reports and support tickets; points and price as decimals
+# DB changes: remove campaigns, admin reports and support tickets; user status; decimals; user links; case-insensitive email
 
 | | |
 |---|---|
@@ -17,13 +17,15 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 1. Remove the campaign, admin-report and support-ticket models and enums from the schema.
 2. Remove every reference to them from the models that stay (`User`, `EmailLog`).
 3. Store points and money as exact decimals, and fix any existing drift in the cached point totals.
-4. Keep the migration history valid from an empty database, with no drift against the schema.
+4. Add a user status, so a deleted user's row can be kept as `DELETED` (the delete logic itself is a later step).
+5. Make user ids that were plain text into real foreign keys, and make `User.email` unique regardless of case, enforced by the database.
+6. Keep the migration history valid from an empty database, with no drift against the schema.
 
 ## Non-goals
 - `Segment` and `AudienceType` stay (decided by the user), even though campaigns were their main use.
 - `CommentReport` stays: it is a user reporting a comment, not an admin report.
 - `UserPreferences.amountToBet` stays `Float` for now: `/me` reads it on `auth` (#3) and `user-profile` (#7) writes it. Change it after those merge, with a number conversion in the response.
-- The other schema findings from the review (missing foreign keys, case-insensitive email, Telegram `RESTRICT` links, table retention, redundant indexes) come later.
+- The other schema findings from the review (Telegram `RESTRICT` links, table retention, redundant indexes) come later.
 
 ## Anti-goals
 - The migration must not run against a database that `laneta-server` still uses for these features: it deletes their data.
@@ -48,12 +50,30 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 
 - Migration `20261203130000_points_and_price_to_decimal`: the cast rounds every value to 2 decimals, then every `UserPoints.totalPoints` is recalculated as the sum of the user's `PointTransaction` rows (revoked points are stored negative). A total with no transactions behind it becomes 0.
 - The old server already updates the total in the same transaction as each point transaction (earned, bonus, revoked). The rewards port must keep that in one core function, the only writer of points (rule added to `MIGRATION.md`).
+- `TremendousOrder.manuallyMarkedBy` stays plain text (not part of this change).
 - Prisma returns `Decimal` objects for these columns, not numbers: the API converts them when rewards are ported.
+
+### User status
+- `enum UserStatus { ACTIVE, DELETED }`; `User.status` (default `ACTIVE`, indexed), `deletedAt`, and `originalEmail` (the real email, once `email` is replaced by a placeholder on deletion).
+- Migration `20261203120000_add_user_status`: additive, existing users become `ACTIVE`. It was first committed on `auth` (`1986fc0`) and moved here, byte-for-byte identical, so databases that already applied it see the same migration.
+- The soft-delete logic (`deleteUserByClerkId` keeping the row as `DELETED` and deleting what the user owns) was reverted from `auth` (`d51fd97`). It needs `auth`'s user code and this schema, so it follows in its own step after #3 and this branch merge; the work is kept on the local branch `user-soft-delete`.
+
+### User links and email
+| Column | Now points to | On delete |
+|---|---|---|
+| `TremendousOrder.userId` | `User` | `RESTRICT` (payout records keep their user) |
+| `TremendousOrder.createdByAdminId` | `User` | `RESTRICT` |
+| `TremendousOrder.approvedByAdminId` | `User` | `SET NULL` |
+| `TelegramUser.userId` | `User` | `SET NULL` |
+
+- `User.email` is `citext` (extension created by the migration), still `@unique`: `ana@x.com` and `ANA@x.com` are the same email for every writer, and lookups by email ignore case. No code change: `findUnique({ where: { email } })` keeps working.
+- Migration `20261203140000_user_links_and_citext_email` stops with an error, changing nothing, when emails differ only in case or a `TremendousOrder` points to a missing user. Optional links to missing users (`approvedByAdminId`, `TelegramUser.userId`) are set to null.
 
 ### Tracker
 - `MIGRATION.md`: Campaigns and Custom reports marked `deferred` (not migrating); admin core notes to skip the support-ticket routes and the inbound-email ticket code in `routes/resendWebhook.js`; `campaignScheduler` struck from the schedulers row.
 
 ## Ops, in order
+0. If `user_links_and_citext_email` stops on duplicates or orphans: fix the rows it names, run `prisma migrate resolve --rolled-back 20261203140000_user_links_and_citext_email`, then deploy again.
 1. Local dev DB: `pnpm --filter @laneta/db db:deploy` when ready. Branches that still have the old schema (`auth`, `onboarding`, `user-profile`) don't use these tables, so they keep working.
 2. Before any shared or production database: confirm `laneta-server` no longer needs these tables.
 
@@ -63,17 +83,19 @@ Points and prices were `Float`. Rewards are fractional (0.5, 0.1, 0.01), and flo
 - The empty "Reports" and "Support Tickets" section headers were removed with their models.
 
 ## Implementation
-- `packages/db/prisma/schema.prisma`: 249 lines removed, nothing added.
-- `packages/db/prisma/migrations/20261203090000_remove_campaigns_reports_support/migration.sql`: new.
+- `packages/db/prisma/schema.prisma`: campaigns, reports and support tickets removed; user status; decimals; user foreign keys; `citext` email.
+- Migrations, in order: `20261203090000_remove_campaigns_reports_support`, `20261203120000_add_user_status`, `20261203130000_points_and_price_to_decimal`, `20261203140000_user_links_and_citext_email`.
 - `MIGRATION.md`, `docs/build-log/README.md`: updated.
 
 ## Verification
+- User links and citext on temporary databases: clean data migrated (orphan optional links cleared, `ANA@X.COM` finds `ana@x.com`, a case duplicate is rejected, a user with payout orders can't be hard-deleted, no drift); case-duplicate emails and an orphan order each stopped the migration with the offending values named.
 - Decimal migration on a temporary database with float data: transactions 0.1, 0.1, 0.1, 0.01, -0.1 became exact; a drifted total 5.123456 was recalculated to 0.21; a station at 0.30000000000000004 became 0.30; a price of 99.999 became 100.00. A total of 7 with no transactions became 0.00. Then no drift against the schema.
 - `prisma validate`: valid.
 - On a temporary database: all migrations applied from empty, and `prisma migrate diff` from the database to the schema printed an empty migration (no drift). The temporary database was dropped afterwards.
 - `pnpm turbo lint test build --force`: 6/6 tasks green; db tests 2, api tests 3, with the test DB set up through the new migration.
 
 ## Open issues & follow-ups
+- Soft delete for users (logic + tests) after #3 and this branch merge: start from the local branch `user-soft-delete`. Its schema-reading test must list `TremendousOrder` and `TelegramUser` as kept on purpose, now that their user links are foreign keys.
 - `Segment`'s code comment still describes copying into `Campaign`; update it when segments are ported.
 - Before deploying to a database with real balances: list users whose stored total differs from their transactions, because the migration resets those totals.
 - `amountToBet` to `Decimal` after #3 and #7 merge.
