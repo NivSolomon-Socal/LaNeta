@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { createPrismaClient } from "./index";
-import { testDatabaseUrl } from "./test/test-db-url";
+import { testDatabaseUrl } from "./testing";
 
 // globalSetup has already applied the migrations to this database.
 const db = createPrismaClient(testDatabaseUrl());

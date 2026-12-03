@@ -1,0 +1,35 @@
+import type { AuthUser } from "./select";
+
+// Response shape of GET /api/user/me, kept identical to laneta-server's
+// formatUserResponse so the existing frontends keep working.
+export function formatUserResponse(user: AuthUser) {
+  const prefs = user.preferences;
+  return {
+    id: user.id,
+    clerkId: user.clerkId,
+    email: user.email,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    imageUrl: user.imageUrl,
+    timeZone: user.timeZone ?? null,
+    language: prefs?.language ?? "spanish",
+    amountToBet: prefs?.amountToBet ?? 0,
+    timeToSpendMinutes: prefs?.timeToSpendMinutes ?? 60,
+    alerts: prefs?.alerts ?? true,
+    existingAccounts: prefs?.existingAccounts ?? [],
+    emailPreferences: {
+      sportsAlerts: prefs?.sportsAlerts ?? true,
+      weeklyDigest: prefs?.weeklyDigest ?? false,
+      // Deliberately false, as in laneta-server: with no preferences row there is no
+      // recorded consent to promotional email. New users get a row with promotions true.
+      promotions: prefs?.promotions ?? false,
+    },
+    subscription: user.subscription,
+    onboardingCompleted: user.onboardingCompleted,
+    clickId: user.clickId || null,
+    network: user.network || null,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
