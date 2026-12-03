@@ -15,7 +15,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|
 | Monorepo + Next.js api scaffold | merged | `nextjs-server` #1 | Full suite green on `main` (2026-12-02). |
 | Postgres + Prisma 7 (`@laneta/db`) | merged | `db` #2 | Full old schema plus migrations; test DB global setup. Full suite green on `main` (2026-12-02). |
-| Schema changes: remove campaign recipients, admin reports, support tickets; points and price to decimals | branch | `db-changes` | Drops 4 tables and 4 enums; `Campaign` and `CampaignStep` stay. Points `Decimal(12,2)`, price `Decimal(10,2)`; `amountToBet` waits for #3/#7. `User.status` (`ACTIVE`/`DELETED`) for soft delete; the delete logic follows after #3. Foreign keys on `TremendousOrder` user/admin ids and `TelegramUser.userId`; `User.email` is `citext`. |
+| Schema changes: remove campaign recipients, admin reports, support tickets; points and price to decimals | pr | `db-changes` #18 | Drops 4 tables and 4 enums; `Campaign` and `CampaignStep` stay. Points `Decimal(12,2)`, price `Decimal(10,2)`; `amountToBet` waits for #3/#7. `User.status` (`ACTIVE`/`DELETED`) for soft delete; the delete logic follows after #3. Foreign keys on `TremendousOrder` user/admin ids and `TelegramUser.userId`; `User.email` is `citext`. |
 | Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 | |
 | Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
 | Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |

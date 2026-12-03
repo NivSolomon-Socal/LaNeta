@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `db-changes` |
-| **PR** | none yet |
+| **PR** | [#18](https://github.com/NivSolomon-Socal/LaNeta/pull/18) → `main` (squash and merge) |
 | **Dates** | started 2026-12-03 |
 | **Depends on** | Postgres + Prisma (#2) |
 
