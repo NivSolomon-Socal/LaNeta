@@ -67,6 +67,14 @@ export const timeZoneField = () =>
     return tz;
   });
 
+/**
+ * Onboarding's time zone: never fails. A known zone → canonical name; anything else
+ * (unknown, empty, null, not a string) → undefined, so nothing is stored.
+ * PATCH /me keeps the strict timeZoneField, as laneta-server answered 400 there.
+ */
+export const lenientTimeZoneField = () =>
+  z.unknown().transform((value) => (typeof value === "string" ? (canonicalTimeZone(value) ?? undefined) : undefined));
+
 const emailPreference = (key: string) => z.boolean(`emailPreferences.${key} must be a boolean`).optional();
 
 /** Partial email preferences; unknown keys are rejected by name. */

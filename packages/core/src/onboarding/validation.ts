@@ -6,8 +6,8 @@ import {
   existingAccountsField,
   issueMessages,
   phoneNumberField,
+  lenientTimeZoneField,
   timeToSpendMinutesField,
-  timeZoneField,
 } from "../users/fields";
 
 // Unknown top-level fields are ignored (as before); unknown email preferences are rejected.
@@ -17,7 +17,10 @@ const onboardingSchema = z.object(
     amountToBet: amountToBetField("required"),
     timeToSpendMinutes: timeToSpendMinutesField("required"),
     alerts: booleanField("alerts", "required"),
-    timeZone: timeZoneField().optional(),
+    // Lenient like laneta-server's onboarding: the client sends whatever the browser
+    // reports, which can be unusable (e.g. "Etc/Unknown"). Such a value is dropped,
+    // so the stored time zone stays as it is, instead of failing onboarding.
+    timeZone: lenientTimeZoneField().optional(),
     emailPreferences: emailPreferencesField().optional(),
     existingAccounts: existingAccountsField().optional(),
   },

@@ -85,9 +85,7 @@ describe("validateOnboarding", () => {
     [{ timeToSpendMinutes: 90.5 }, "timeToSpendMinutes must be a whole number of minutes"],
     [{ timeToSpendMinutes: 1441 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
     [{ timeToSpendMinutes: 3_000_000_000 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
-    [{ timeZone: "" }, "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)"],
     [{ alerts: "yes" }, "alerts must be a boolean"],
-    [{ timeZone: "Mars/Olympus" }, "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)"],
     [{ emailPreferences: "all" }, "emailPreferences must be an object"],
     [{ emailPreferences: { promotions: "no" } }, "emailPreferences.promotions must be a boolean"],
     [{ emailPreferences: { sms: true } }, "emailPreferences.sms is not a valid preference"],
@@ -112,6 +110,14 @@ describe("validateOnboarding", () => {
     const r = validateOnboarding({ ...valid, timeZone: "america/mexico_city" });
     expect(r.ok && r.data.timeZone).toBe("America/Mexico_City");
   });
+
+  it.each(["", "   ", "Etc/Unknown", "Mars/Olympus", null, 42, { tz: "UTC" }])(
+    "drops an unusable time zone instead of failing: %j",
+    (timeZone) => {
+      const r = validateOnboarding({ ...valid, timeZone });
+      expect(r).toEqual({ ok: true, data: { ...valid, phoneNumber: "+525512345678", timeZone: undefined } });
+    },
+  );
 
   it("removes repeated brands", () => {
     const r = validateOnboarding({ ...valid, existingAccounts: ["caliente", "bet365", "caliente"] });
