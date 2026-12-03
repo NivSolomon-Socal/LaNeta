@@ -135,6 +135,8 @@ export interface LinkOptions {
  * In order:
  * 1. A row with this Clerk id already exists → returned unchanged (safe to repeat).
  * 2. A row with the same email exists:
+ *    - it is an admin or superadmin → EmailInUseError, nothing changes. A new Clerk
+ *      account must never inherit a staff role (e.g. from an admin whose user.deleted failed);
  *    - its Clerk account no longer exists (e.g. a user.deleted that never reached us)
  *      → linked to this Clerk id;
  *    - its Clerk account still exists → EmailInUseError, nothing changes.
@@ -150,9 +152,10 @@ export async function linkOrCreateUserFromClerk(
 
   try {
     const email = normalizeEmail(input.email);
-    const existing = await db.user.findUnique({ where: { email }, select: { id: true, clerkId: true } });
+    const existing = await db.user.findUnique({ where: { email }, select: { id: true, clerkId: true, role: true } });
 
     if (existing) {
+      if (existing.role !== "user") throw new EmailInUseError(email);
       if (await options.clerkUserExists(existing.clerkId)) throw new EmailInUseError(email);
       const user = await db.user.update({
         where: { id: existing.id },

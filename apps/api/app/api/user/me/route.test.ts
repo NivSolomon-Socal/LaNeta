@@ -105,6 +105,20 @@ describe("GET /api/user/me", () => {
     expect((await testDb.user.findUniqueOrThrow({ where: { id: existing.id } })).clerkId).toBe(existing.clerkId);
   });
 
+  it("409 and no link when the row with that email is an admin, even if its Clerk account is gone", async () => {
+    const admin = await createTestUser({ role: "admin" });
+    const newId = newClerkId();
+    signInAs(newId);
+    clerkKnowsOnly(newId, admin.email);
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(409);
+    expect(await testDb.user.findUniqueOrThrow({ where: { id: admin.id } })).toMatchObject({
+      clerkId: admin.clerkId,
+      role: "admin",
+    });
+  });
+
   it("403 when the linked row is banned", async () => {
     const banned = await createTestUser({ isBanned: true });
     const newId = newClerkId();

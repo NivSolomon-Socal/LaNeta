@@ -181,6 +181,21 @@ describe("linkOrCreateUserFromClerk", () => {
     expect(await db.user.count({ where: { clerkId: other.clerkId } })).toBe(0);
   });
 
+  it.each(["admin", "superadmin"] as const)("never links a %s row, even when its Clerk account is gone", async (role) => {
+    const staff = input();
+    const { user: existing } = await createUserFromClerk(staff, db);
+    await db.user.update({ where: { id: existing.id }, data: { role } });
+    const other = input({ email: existing.email });
+    const checked: string[] = [];
+
+    await expect(
+      linkOrCreateUserFromClerk(other, { clerkUserExists: async (id) => (checked.push(id), false) }, db),
+    ).rejects.toBeInstanceOf(EmailInUseError);
+    expect(await db.user.findUniqueOrThrow({ where: { id: existing.id } })).toMatchObject({ clerkId: staff.clerkId, role });
+    expect(await db.user.count({ where: { clerkId: other.clerkId } })).toBe(0);
+    expect(checked).toEqual([]); // refused before asking Clerk
+  });
+
   it("concurrent calls for the same new user (webhook + /me) create one row and all succeed", async () => {
     const data = input();
     const results = await Promise.all(Array.from({ length: 5 }, () => linkOrCreateUserFromClerk(data, oldAccountGone, db)));
