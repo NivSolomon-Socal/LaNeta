@@ -25,6 +25,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | ✅ merged | #21 | 2026-12-06 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding |
 | 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | 🟡 PR open | #22 | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
 | 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | 🟡 PR open | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
+| 18 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🔵 branch only | none yet | 2026-12-06 | `user.updated` syncs Clerk's current user, so late or retried events can't overwrite newer data |
 
 ## Timeline
 
