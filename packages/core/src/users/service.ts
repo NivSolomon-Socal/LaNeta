@@ -1,15 +1,21 @@
 import { Prisma, prisma, type PrismaClient } from "@laneta/db";
 import { AUTH_USER_SELECT, type AuthUser } from "./select";
+import { DEFAULT_AMOUNT_TO_BET } from "./defaults";
 import type { ClerkUserInput, ClerkUserUpdate } from "./types";
 
-// Defaults for a new user's preferences (same as laneta-server).
+// Defaults for a new user's preferences (same as laneta-server, except amountToBet:
+// 100 instead of 0).
 const DEFAULT_PREFERENCES = {
+  amountToBet: DEFAULT_AMOUNT_TO_BET,
   language: "spanish",
   alerts: true,
   sportsAlerts: true,
   weeklyDigest: false,
   promotions: true,
 } as const;
+
+// Same as the User.timeZone default in the Prisma schema.
+const DEFAULT_TIME_ZONE = "America/Mexico_City";
 
 class FreeSubscriptionMissingError extends Error {
   constructor() {
@@ -198,7 +204,8 @@ export interface LinkOptions {
  *    - it is an admin or superadmin → EmailInUseError, nothing changes. A new Clerk
  *      account must never inherit a staff role (e.g. from an admin whose user.deleted failed);
  *    - its Clerk account no longer exists (e.g. a user.deleted that never reached us)
- *      → linked to this Clerk id;
+ *      → linked to this Clerk id, with onboarding reset (not completed, no phone number,
+ *        default time zone);
  *    - its Clerk account still exists → EmailInUseError, nothing changes.
  * 3. Otherwise the user is created.
  */
@@ -228,6 +235,12 @@ export async function linkOrCreateUserFromClerk(
           firstName: input.firstName,
           lastName: input.lastName,
           imageUrl: input.imageUrl,
+          // A new Clerk account means a new person signing up: they go through onboarding
+          // again instead of inheriting the old account's answers.
+          onboardingCompleted: false,
+          onboardingCompletedAt: null,
+          phoneNumber: null,
+          timeZone: DEFAULT_TIME_ZONE,
         },
         select: AUTH_USER_SELECT,
       });
