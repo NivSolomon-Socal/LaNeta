@@ -1,10 +1,12 @@
 import type { User, UserJSON } from "@clerk/backend";
-import { describe, expect, it } from "vitest";
+import { ClerkAPIResponseError } from "@clerk/backend/errors";
+import { describe, expect, it, vi } from "vitest";
 import {
   clerkUserInputFromJSON,
   clerkUserInputFromUser,
   clerkUserUpdateFromUser,
   signupMethodFromProvider,
+  withClerkRetry,
 } from "./clerk";
 
 function userJSON(overrides: Partial<UserJSON> = {}): UserJSON {
@@ -138,5 +140,42 @@ describe("clerkUserInputFromUser", () => {
       signupMethod: "apple",
       referralCode: undefined,
     });
+  });
+});
+
+describe("withClerkRetry", () => {
+  const clerkError = (status: number) => new ClerkAPIResponseError(`HTTP ${status}`, { data: [], status });
+  const noDelay = [0, 0];
+
+  /** A call that throws the given errors in order, then returns "ok". */
+  function failing(...errors: unknown[]) {
+    return vi.fn(async () => {
+      const error = errors.shift();
+      if (error) throw error;
+      return "ok";
+    });
+  }
+
+  it.each([429, 500, 503])("retries a %i and returns the next success", async (status) => {
+    const call = failing(clerkError(status));
+    await expect(withClerkRetry(call, noDelay)).resolves.toBe("ok");
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up after 3 tries and throws the last error", async () => {
+    const last = clerkError(502);
+    const call = failing(clerkError(503), clerkError(429), last, clerkError(503));
+    await expect(withClerkRetry(call, noDelay)).rejects.toBe(last);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["a 404", clerkError(404)],
+    ["a 400", clerkError(400)],
+    ["a non-Clerk error", new TypeError("fetch failed")],
+  ])("does not retry %s", async (_, error) => {
+    const call = failing(error);
+    await expect(withClerkRetry(call, noDelay)).rejects.toBe(error);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });

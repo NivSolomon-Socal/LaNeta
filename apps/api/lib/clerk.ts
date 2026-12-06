@@ -136,9 +136,33 @@ export function clerkUserUpdateFromUser(user: User): ClerkUserUpdate {
  */
 export async function currentClerkUserUpdate(clerkId: string): Promise<ClerkUserUpdate | null> {
   try {
-    return clerkUserUpdateFromUser(await clerkClient().users.getUser(clerkId));
+    return clerkUserUpdateFromUser(await withClerkRetry(() => clerkClient().users.getUser(clerkId)));
   } catch (error) {
     if (isClerkAPIResponseError(error) && error.status === 404) return null;
     throw error;
+  }
+}
+
+const CLERK_RETRY_DELAYS_MS = [200, 1000];
+
+/** Whether Clerk answered with an error that can pass on its own: rate limited (429) or a server error (5xx). */
+function isTransientClerkError(error: unknown): boolean {
+  return isClerkAPIResponseError(error) && (error.status === 429 || error.status >= 500);
+}
+
+/**
+ * Runs a Clerk API call, retrying it after each delay while Clerk answers 429 or 5xx
+ * (by default 3 tries over about 1.2s, short enough for a webhook's response time).
+ * Any other error is thrown at once; when every try fails, the last error is thrown.
+ * A longer outage is left to the caller (the webhook answers 500 and Svix retries).
+ */
+export async function withClerkRetry<T>(call: () => Promise<T>, delaysMs: readonly number[] = CLERK_RETRY_DELAYS_MS): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      if (attempt >= delaysMs.length || !isTransientClerkError(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+    }
   }
 }

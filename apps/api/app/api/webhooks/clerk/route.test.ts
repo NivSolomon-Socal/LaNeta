@@ -7,17 +7,26 @@ import { ClerkAPIResponseError } from "@clerk/backend/errors";
 // Clerk's getUser. Default: the account is gone (404).
 // - alive: the account exists (user.created's check on an old account with the same email).
 // - users: its current data, which user.updated syncs.
-// - down: Clerk can't be reached.
+// - down: Clerk can't be reached (every call answers 503).
+// - failNext: the next n calls answer 503, then Clerk is back.
+// - calls: how many times getUser was called.
 const clerkAccounts = vi.hoisted(() => ({
   alive: new Set<string>(),
   users: new Map<string, Record<string, unknown>>(),
   down: false,
+  failNext: 0,
+  calls: 0,
 }));
 vi.mock("@clerk/backend", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@clerk/backend")>()),
   createClerkClient: () => ({
     users: {
       getUser: async (id: string) => {
+        clerkAccounts.calls++;
+        if (clerkAccounts.failNext > 0) {
+          clerkAccounts.failNext--;
+          throw new ClerkAPIResponseError("Service Unavailable", { data: [], status: 503 });
+        }
         if (clerkAccounts.down) throw new ClerkAPIResponseError("Service Unavailable", { data: [], status: 503 });
         if (clerkAccounts.users.has(id)) return clerkAccounts.users.get(id);
         if (clerkAccounts.alive.has(id)) return { id };
@@ -110,6 +119,8 @@ beforeEach(() => {
   clerkAccounts.alive.clear();
   clerkAccounts.users.clear();
   clerkAccounts.down = false;
+  clerkAccounts.failNext = 0;
+  clerkAccounts.calls = 0;
 });
 afterEach(cleanupTestUsers);
 afterAll(() => testDb.$disconnect());
@@ -322,7 +333,7 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("");
   });
 
-  it("user.updated is answered 500 when Clerk can't be reached, so Svix retries", async () => {
+  it("user.updated is answered 500 when Clerk can't be reached after 3 tries, so Svix retries", async () => {
     const user = await createTestUser();
     clerkAccounts.down = true;
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -330,8 +341,21 @@ describe("POST /api/webhooks/clerk — events", () => {
     const res = await POST(signedRequest({ type: "user.updated", data: userData(user.clerkId, { first_name: "Bea" }) }));
 
     expect(res.status).toBe(500);
+    expect(clerkAccounts.calls).toBe(3);
     expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("");
     logged.mockRestore();
+  });
+
+  it("user.updated retries a brief Clerk error (503) and syncs: 200", async () => {
+    const user = await createTestUser();
+    setClerkUser(user.clerkId, { firstName: "Bea" });
+    clerkAccounts.failNext = 1;
+
+    const res = await POST(signedRequest({ type: "user.updated", data: userData(user.clerkId, { first_name: "Bea" }) }));
+
+    expect(res.status).toBe(200);
+    expect(clerkAccounts.calls).toBe(2);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).firstName).toBe("Bea");
   });
 
   it("user.updated for a Clerk user we don't have is acknowledged", async () => {
