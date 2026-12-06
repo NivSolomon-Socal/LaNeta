@@ -16,7 +16,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-log-check.sh\"",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-log-check.sh\" session",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-log-check.sh\" stop",
             "timeout": 10
           }
         ]

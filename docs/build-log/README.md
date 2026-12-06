@@ -24,6 +24,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 14 | 2026-12-03 | [DB changes](2026-12-03-db-changes.md) | ✅ merged | #18 | 2026-12-03 | Removes admin reports, support tickets (campaigns stay); user status (`DELETED`); exact decimals for points and price; real user foreign keys; case-insensitive unique email |
 | 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | ✅ merged | #21 | 2026-12-06 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding |
 | 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | 🟡 PR open | #22 | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
+| 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | 🟡 PR open | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
 
 ## Timeline
 
