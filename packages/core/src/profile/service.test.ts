@@ -44,6 +44,7 @@ describe("updateProfile", () => {
         amountToBet: 300,
         emailPreferences: { weeklyDigest: true },
       },
+      {},
       db,
     );
 
@@ -67,7 +68,7 @@ describe("updateProfile", () => {
     const user = await newUser();
     await db.userPreferences.delete({ where: { userId: user.id } });
 
-    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, db);
+    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, {}, db);
     expect(updated.preferences).toMatchObject({ timeToSpendMinutes: 30, language: "spanish", alerts: true });
   });
 
@@ -75,7 +76,7 @@ describe("updateProfile", () => {
     const user = await newUser();
     await db.userPreferences.delete({ where: { userId: user.id } });
 
-    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, db);
+    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, {}, db);
     expect(updated.preferences?.promotions).toBe(false);
   });
 
@@ -83,7 +84,7 @@ describe("updateProfile", () => {
     const user = await newUser();
     await db.userPreferences.delete({ where: { userId: user.id } });
 
-    const updated = await updateProfile(user.id, { emailPreferences: { promotions: true } }, db);
+    const updated = await updateProfile(user.id, { emailPreferences: { promotions: true } }, {}, db);
     expect(updated.preferences?.promotions).toBe(true);
   });
 
@@ -91,7 +92,7 @@ describe("updateProfile", () => {
     const user = await newUser();
     await db.userPreferences.update({ where: { userId: user.id }, data: { promotions: true } });
 
-    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, db);
+    const updated = await updateProfile(user.id, { timeToSpendMinutes: 30 }, {}, db);
     expect(updated.preferences?.promotions).toBe(true);
   });
 
@@ -99,10 +100,51 @@ describe("updateProfile", () => {
     const user = await newUser();
     const before = await db.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
 
-    await updateProfile(user.id, { lastName: "" }, db);
+    await updateProfile(user.id, { lastName: "" }, {}, db);
     const after = await db.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
     expect(after.updatedAt).toEqual(before.updatedAt);
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).lastName).toBe("");
+  });
+});
+
+describe("updateProfile with beforeCommit", () => {
+  it("runs it once, after the writes, and commits", async () => {
+    const user = await newUser();
+    const seen: (string | null)[] = [];
+    const updated = await updateProfile(
+      user.id,
+      { firstName: "Lu", amountToBet: 250 },
+      {
+        beforeCommit: async () => {
+          // Outside the transaction the change isn't visible yet.
+          seen.push((await db.user.findUniqueOrThrow({ where: { id: user.id } })).firstName);
+        },
+      },
+      db,
+    );
+    expect(seen).toEqual(["Old"]);
+    expect(updated).toMatchObject({ firstName: "Lu", preferences: { amountToBet: 250 } });
+  });
+
+  it("saves nothing and rethrows when it throws", async () => {
+    const user = await newUser();
+    const failure = new Error("clerk down");
+
+    await expect(
+      updateProfile(user.id, { firstName: "Lu", amountToBet: 999 }, { beforeCommit: () => Promise.reject(failure) }, db),
+    ).rejects.toBe(failure);
+
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row.firstName).toBe("Old");
+    expect(row.preferences?.amountToBet).not.toBe(999);
+  });
+
+  it("doesn't run when a write fails", async () => {
+    let calls = 0;
+    await expect(
+      updateProfile(randomUUID(), { firstName: "Lu" }, { beforeCommit: async () => void calls++ }, db),
+    ).rejects.toThrow();
+    expect(calls).toBe(0);
   });
 });
 

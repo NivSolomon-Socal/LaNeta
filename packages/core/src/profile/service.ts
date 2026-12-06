@@ -2,7 +2,7 @@ import { prisma, type PrismaClient } from "@laneta/db";
 import { AUTH_USER_SELECT, type AuthUser } from "../users/select";
 import type { ProfileUpdate, TrackingInput } from "./validation";
 
-/** Fields of ProfileUpdate that Clerk also stores; the route pushes them to Clerk first. */
+/** Fields of ProfileUpdate that Clerk also stores; the route pushes them to Clerk before updateProfile commits. */
 export function clerkNameUpdate(input: ProfileUpdate): { firstName?: string; lastName?: string } | null {
   const update = {
     ...(input.firstName !== undefined && { firstName: input.firstName }),
@@ -18,6 +18,18 @@ export function clerkNameUpdate(input: ProfileUpdate): { firstName?: string; las
  */
 const NO_CONSENT_DEFAULTS = { promotions: false } as const;
 
+export type UpdateProfileOptions = {
+  /**
+   * Runs inside the transaction, after every write succeeded and before the commit
+   * (e.g. pushing the name to Clerk). If it throws, nothing is saved and its error
+   * is rethrown; if a write fails, it never runs.
+   */
+  beforeCommit?: () => Promise<unknown>;
+};
+
+// Room for beforeCommit's network call; Prisma's default is 5s.
+const TRANSACTION_TIMEOUT_MS = 10_000;
+
 /**
  * Saves a partial profile update (user row + preferences) in one transaction
  * and returns the updated user. Creates the preferences row if it's missing
@@ -26,6 +38,7 @@ const NO_CONSENT_DEFAULTS = { promotions: false } as const;
 export async function updateProfile(
   userId: string,
   input: ProfileUpdate,
+  { beforeCommit }: UpdateProfileOptions = {},
   db: PrismaClient = prisma,
 ): Promise<AuthUser> {
   const userData = {
@@ -57,8 +70,10 @@ export async function updateProfile(
         create: { userId, ...NO_CONSENT_DEFAULTS, ...prefData },
       });
     }
-    return tx.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
-  });
+    const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
+    await beforeCommit?.();
+    return user;
+  }, { timeout: TRANSACTION_TIMEOUT_MS });
 }
 
 /**

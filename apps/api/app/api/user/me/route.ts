@@ -7,6 +7,13 @@ import { jsonError, readJson, validationError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
+/** Clerk rejected the name change inside PATCH's transaction, which is then rolled back. */
+class ClerkUpdateError extends Error {
+  constructor(cause: unknown) {
+    super("Clerk name update failed", { cause });
+  }
+}
+
 /**
  * GET /api/user/me — the signed-in user's profile.
  * If the user.created webhook hasn't reached us yet, creates the user from
@@ -57,9 +64,13 @@ export const GET = withAuth(
  * firstName, lastName, phoneNumber (new), timeZone, language, existingAccounts,
  * amountToBet, timeToSpendMinutes, alerts, emailPreferences.
  *
- * Name changes go to Clerk first: if Clerk fails we answer 502 and save nothing.
- * Clerk's user.updated webhook mirrors the name back, but we also write it here
- * so the response already shows the change.
+ * One database transaction holds the whole update. A name change is pushed to Clerk
+ * as its last step, after every write succeeded and before the commit:
+ * - Clerk fails → the transaction is rolled back and we answer 502: nothing saved anywhere.
+ * - a write fails → Clerk is never called and we answer 500.
+ * - Clerk succeeds but the commit fails (rare) → 500; Clerk's user.updated webhook
+ *   still mirrors the name into the database.
+ * We write the name here too, so the response already shows the change.
  *
  * Not ported yet: sensitiveRateLimit (10/min, needs Redis — comes with withRateLimit)
  * and PostHog "user_profile_updated" (moves with analytics).
@@ -76,19 +87,25 @@ export const PATCH = withAuth(
     if (!validation.ok) return validationError(validation.details);
 
     const nameUpdate = clerkNameUpdate(validation.data);
-    if (nameUpdate) {
-      try {
-        await clerkClient().users.updateUser(auth.clerkId, nameUpdate);
-      } catch (error) {
-        console.error(`[user/me] Clerk name update failed for ${auth.clerkId}:`, error);
-        return jsonError(502, "Failed to update profile with auth provider");
-      }
-    }
+    const clerkId = auth.clerkId;
+    const beforeCommit = nameUpdate
+      ? async () => {
+          try {
+            await clerkClient().users.updateUser(clerkId, nameUpdate);
+          } catch (error) {
+            throw new ClerkUpdateError(error);
+          }
+        }
+      : undefined;
 
     try {
-      const user = await updateProfile(auth.user.id, validation.data);
+      const user = await updateProfile(auth.user.id, validation.data, { beforeCommit });
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
+      if (error instanceof ClerkUpdateError) {
+        console.error(`[user/me] Clerk name update failed for ${clerkId}; nothing saved:`, error.cause);
+        return jsonError(502, "Failed to update profile with auth provider");
+      }
       console.error(`[user/me] update failed for user ${auth.user.id}:`, error);
       return jsonError(500, "Failed to update user");
     }
