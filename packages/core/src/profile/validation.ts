@@ -8,12 +8,20 @@ import {
   phoneCheck,
   phoneCountryField,
   profileTimeZoneField,
-  rawPhoneNumberField,
   timeToSpendMinutesField,
   withNormalizedPhone,
 } from "../users/fields";
 
 const LANGUAGES = ["spanish", "english"] as const;
+
+// Onboarding requires a phone number, so a profile update can replace it but not remove it.
+const PHONE_REMOVAL_ERROR = "phoneNumber can't be removed, only changed to another valid number";
+
+/** null, "" or only spaces → PHONE_REMOVAL_ERROR; any other string is checked by phoneCheck. */
+const phoneNumberUpdateField = () =>
+  z
+    .string({ error: (iss) => (iss.input === null ? PHONE_REMOVAL_ERROR : "phoneNumber must be a string") })
+    .refine((value) => value.trim() !== "", PHONE_REMOVAL_ERROR);
 const NAME_MAX = 50;
 
 const nameField = (field: "firstName" | "lastName", min: number) => {
@@ -32,7 +40,7 @@ const profileSchema = z.object(
     firstName: nameField("firstName", 1).optional(),
     lastName: nameField("lastName", 0).optional(),
     // Checked against phoneCountry (missing → Mexico) by phoneCheck below.
-    phoneNumber: rawPhoneNumberField("optional").optional(),
+    phoneNumber: phoneNumberUpdateField().optional(),
     phoneCountry: phoneCountryField(),
     timeZone: profileTimeZoneField().optional(),
     language: z.enum(LANGUAGES, "language must be spanish or english").optional(),

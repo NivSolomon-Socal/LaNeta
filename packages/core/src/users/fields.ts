@@ -59,26 +59,29 @@ type PhoneFields = { phoneNumber?: string; phoneCountry?: CountryCode };
 /**
  * Object-level check that phoneNumber is valid for phoneCountry (missing → Mexico):
  * `.refine(...phoneCheck)`. It runs even when other fields failed, so every problem is
- * reported at once, but only when phoneNumber is a string and phoneCountry is absent
- * or valid: otherwise those fields already have their own error.
+ * reported at once, but not when phoneNumber or phoneCountry already has its own error
+ * (missing, wrong type, removal, unknown country).
  */
 type PhoneCheck = [
   check: (d: PhoneFields) => boolean,
-  params: { message: string; path: PropertyKey[]; when: (payload: { value: unknown }) => boolean },
+  params: {
+    message: string;
+    path: PropertyKey[];
+    when: (payload: { value: unknown; issues: { path?: PropertyKey[] }[] }) => boolean;
+  },
 ];
+
+const PHONE_INPUTS: PropertyKey[] = ["phoneNumber", "phoneCountry"];
 
 export const phoneCheck: PhoneCheck = [
   (d: PhoneFields) => d.phoneNumber === undefined || normalizePhoneNumber(d.phoneNumber, d.phoneCountry) !== null,
   {
     message: PHONE_NUMBER_ERROR,
     path: ["phoneNumber"],
-    when: ({ value }: { value: unknown }) => {
-      if (typeof value !== "object" || value === null) return false;
-      const { phoneNumber, phoneCountry } = value as { phoneNumber?: unknown; phoneCountry?: unknown };
-      const countryOk =
-        phoneCountry == null || (typeof phoneCountry === "string" && toPhoneCountry(phoneCountry) !== null);
-      return typeof phoneNumber === "string" && countryOk;
-    },
+    when: ({ value, issues }) =>
+      typeof value === "object" &&
+      value !== null &&
+      !issues.some((issue) => PHONE_INPUTS.includes(issue.path?.[0] as PropertyKey)),
   },
 ];
 

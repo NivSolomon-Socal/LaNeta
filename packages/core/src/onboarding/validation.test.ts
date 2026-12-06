@@ -136,6 +136,7 @@ describe("validateOnboarding", () => {
   it.each([
     [{ phoneNumber: "12345" }, "phoneNumber must be a valid phone number"],
     [{ phoneNumber: 5512345678 }, "phoneNumber must be a string"],
+    [{ phoneNumber: "" }, "phoneNumber must be a valid phone number"],
     [{ amountToBet: -1 }, "amountToBet must be a non-negative number"],
     [{ amountToBet: "500" }, "amountToBet must be a non-negative number"],
     [{ timeToSpendMinutes: -5 }, "timeToSpendMinutes must be a non-negative number"],
