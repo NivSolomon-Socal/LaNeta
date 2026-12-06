@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `claude-workflow` |
 | **PR** | [#6](https://github.com/NivSolomon-Socal/LaNeta/pull/6) → `main` |
-| **Dates** | started 2026-12-01 |
+| **Dates** | started 2026-12-01 · merged 2026-12-02 (14:36 UTC, merge commit `153108a`) |
 | **Depends on** | Monorepo scaffold (#1) |
 
 ## Goal
