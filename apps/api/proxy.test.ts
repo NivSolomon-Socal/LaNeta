@@ -1,6 +1,6 @@
 import { MemoryRateLimiter } from "@laneta/redis";
 import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setRateLimiter } from "@/lib/rate-limit";
 import { config, isRateLimitExempt, proxy } from "./proxy";
 
@@ -40,6 +40,8 @@ describe("proxy: general rate limit", () => {
     expect((await call("/api/user/me", "198.51.100.2")).status).toBe(200); // another IP
   });
 
+  // In production, like the worker on Railway's private network. (Outside production,
+  // requests without an IP aren't counted at all; see rate-limit.test.ts.)
   describe("internal calls with X-API-Key (no X-Real-IP, like the worker on the private network)", () => {
     const KEY = "internal-test-key-0123456789";
     const internal = (key: string) =>
@@ -47,9 +49,11 @@ describe("proxy: general rate limit", () => {
 
     beforeEach(() => {
       process.env.INTERNAL_API_KEY = KEY;
+      vi.stubEnv("NODE_ENV", "production");
     });
     afterEach(() => {
       delete process.env.INTERNAL_API_KEY;
+      vi.unstubAllEnvs();
     });
 
     it("never limits a valid key, and doesn't count it", async () => {
