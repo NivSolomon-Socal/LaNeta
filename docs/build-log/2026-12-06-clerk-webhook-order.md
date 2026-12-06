@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `clerk-webhook-order` |
-| **PR** | none yet |
+| **PR** | [#24](https://github.com/NivSolomon-Socal/LaNeta/pull/24) → `main` |
 | **Dates** | started 2026-12-06 |
 | **Last updated** | 2026-12-06 |
 | **Last logged commit** | `11e2766` clerk-webhook-order: user.updated syncs Clerk's current user, not the event payload |
@@ -54,6 +54,10 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 
 ## Changelog
 
+### 2026-12-06: PR opened
+- **Why:** ready for review. **Asked by:** the user.
+- **Changed:** PR #24 opened into `main`; status and `MIGRATION.md` row updated. No code change.
+
 ### 2026-12-06: first version
 - **Why:** out-of-order or retried `user.updated` deliveries could overwrite newer user data. **Asked by:** the user (approach A from the user-profile review).
 - **Changed:** `user.updated` syncs Clerk's current user instead of the payload; 404 → 200 and no change; Clerk unreachable → 500.
@@ -71,6 +75,7 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 
 - Commits, oldest first:
   - `11e2766` 2026-12-06 clerk-webhook-order: user.updated syncs Clerk's current user, not the event payload
+  - `e3d0061` 2026-12-06 clerk-webhook-order: build log and MIGRATION.md
 
 ## Verification
 `pnpm lint`, `tsc --noEmit`, `pnpm test` (db 2, core 122, api 88) and `pnpm build` green on 2026-12-06. Not checked against live Clerk: the tests mock `users.getUser`.
