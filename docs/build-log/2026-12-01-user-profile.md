@@ -4,9 +4,12 @@
 |---|---|
 | **Status** | 🟡 PR open |
 | **Branch** | `user-profile` |
-| **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `onboarding` (retarget to `main` once #20 merges) |
+| **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
-| **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, open) |
+| **Last updated** | 2026-12-06 |
+| **Last logged commit** | `4f59c6e` user-profile: PATCH /me takes phoneCountry; timeZone and emailPreferences as in laneta-server |
+| **Tests** | db 2, core 186, api 107 (2026-12-06) |
+| **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06) |
 
 ## Goal
 Port the rest of `laneta-server/routes/user.js`, and make user sync survive a broken Clerk webhook.
@@ -61,4 +64,32 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - **Fix:** a created preferences row no longer opts the user into promotional email (`NO_CONSENT_DEFAULTS` in `profile/service.ts`). Three new tests in `profile/service.test.ts`; the toggle test checks `promotions` too.
 - **Review:** a legacy parity check of all four routes and an independent bug review. The click fallback was found unported and deferred (see Open issues).
 - **Verification (2026-12-03):** `pnpm lint`, `pnpm test`, `pnpm build` green. 233 tests: db 2, core 128, api 103. Leftover scan clean.
+
+## Changelog
+
+Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
+
+### 2026-12-06: `PATCH /me` phone country, time zone and email preferences
+- **Why:** a review of the branch after the merge below found that `PATCH /me` read every phone number as Mexican, and rejected `timeZone` and `emailPreferences` values that laneta-server accepted. **Asked by:** the user.
+- **Changed:**
+  - `phoneNumber` is checked against the new optional `phoneCountry` (missing → Mexico); a `+` country code in the number wins. Shared with onboarding as `phoneCheck` / `withNormalizedPhone` in `users/fields.ts`. Before: `phoneCountry` ignored, so `202 555 0123` from a US user was saved as `+522025550123`.
+  - `timeZone`: 400 `timeZone must be a string up to 64 characters` for a non-string, empty or over-64 value (laneta-server's check and message). A known zone is stored canonically; an unknown one (`Etc/Unknown`) is dropped and the rest of the update saves. Before: 400 for any non-IANA value. laneta-server stored unknown strings as sent.
+  - `emailPreferences`: null, non-objects and unknown keys ignored; a non-boolean value is `<key> must be a boolean` (laneta-server's message). Before: 400 with `emailPreferences.`-prefixed messages. Onboarding keeps the strict field.
+  - Removed the now-unused `phoneNumberField` and strict `timeZoneField`.
+  - `MIGRATION.md`: the row no longer describes a PR stacked on `onboarding`.
+- **Commits:** `4f59c6e` user-profile: PATCH /me takes phoneCountry; timeZone and emailPreferences as in laneta-server
+- **Files:** `packages/core/src/users/fields.ts` (phone check, `profileTimeZoneField`, `lenientEmailPreferencesField`), `packages/core/src/profile/validation.ts`, `packages/core/src/onboarding/validation.ts` (uses the shared phone check), `packages/core/src/profile/validation.test.ts`, `MIGRATION.md`.
+- **Tests:** core 175 → 186: phone with `phoneCountry`, country code winning, invalid country, the time zone 400 cases and unknown zone dropped, ignored `emailPreferences` values and keys.
+- **Checked:** `pnpm lint`, `tsc --noEmit` in core and api, `pnpm test` green: db 2, core 186, api 107.
+- **Still open from the review:** `phoneNumber` can't be cleared with `null`; a name sent to Clerk stays changed if the DB write then fails; `timeToSpendMinutes` ≤ 1440 is stricter than laneta-server.
+
+### 2026-12-06: updated from `main` (onboarding merged)
+- **Why:** onboarding (#20) merged into `main`; this branch was stacked on it. **Asked by:** the user.
+- **Changed:** merged `origin/main` (onboarding, user soft delete, build-log changes). Conflicts:
+  - `onboarding/validation.ts`: kept the shared `users/fields.ts` helpers and added main's `phoneCountry`, optional `amountToBet` (default 100) and the phone check against the picked country.
+  - `onboarding/validation.test.ts`: phone helpers imported from `users/phone`.
+  - `MIGRATION.md` and the build-log index: main's rows and timeline, this branch's notes.
+  - `apps/api/app/api/user/me/route.test.ts`: the "nothing saved when Clerk rejects" test checks that `999` wasn't stored instead of the old database default `0` (main changed it to 100).
+- **Commits:** merge `2dcbc94` Merge origin/main into user-profile
+- **Checked:** types, lint and tests green: core 175, api 107.
 

@@ -14,7 +14,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 4 | 2026-12-01 | [Auth load test](2026-12-01-auth-load-test.md) | ⛔ closed | #4 | 2026-12-01 | k6 baseline for `/me` and the webhook; the approach continued in onboarding |
 | 5 | 2026-12-01 | [Onboarding](2026-12-01-onboarding.md) | 🟡 PR open | #20 (#5 merged 2026-12-03, then removed from `main` by a force-push) | 2026-12-06 | `POST /api/user/onboarding`, required E.164 phone number, atomic completion |
 | 6 | 2026-12-01 | [Claude workflow](2026-12-01-claude-workflow.md) | ✅ merged | #6 | 2026-12-02 | `/migrate`, `/next`, `/verify`, `/pr-check` skills, legacy-mapper agent, `MIGRATION.md` |
-| 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 (→ `onboarding`) | 2026-12-03 | Profile/tracking/alerts/subscription routes; preferences created without promotional consent |
+| 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 | 2026-12-06 | Profile/tracking/alerts/subscription routes; preferences created without promotional consent |
 | 8 | 2026-12-02 | [Redis](2026-12-02-redis.md) | 🟡 PR open | #8 | 2026-12-06 | `@laneta/redis`, rate limits on `/api/*`, Redis in health, fail-open |
 | 9 | 2026-12-02 | [Sports](2026-12-02-sports.md) | 🟡 PR open | #10 (replaces closed #9) | 2026-12-06 | `/api/sports/*` + `/api/top-events` via a vendor-agnostic provider layer |
 | 10 | 2026-12-02 | [Merge flow](2026-12-02-merge-flow.md) | 🗑️ removed | #11, #12; removed in #13 | 2026-12-02 | `pnpm merge-flow` → live `MERGE-FLOW.md` with the PR merge order and history; removed the same day as not relevant |
