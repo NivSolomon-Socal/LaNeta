@@ -53,7 +53,7 @@ Questions: <old bugs to keep or fix, ambiguous behaviour>
 
 1. Run the **verify** skill. Everything must be green.
 2. Run the **pr-check** skill: the leftover scan (part A) and the dependency check (part B). If the dependency check fails, stop and report the blocker; don't push a PR that can't merge on its own.
-3. Run the **build-log** skill: it writes `docs/build-log/<date>-<branch>.md` (specs, implementation, verification) and updates the index.
+3. Run the **build-log** skill: it writes `docs/build-log/<date>-<branch>.md` (design, changelog, implementation, verification) and updates the index. Run it again after every later change to the branch (review fixes, `main` merged in), so each change gets a Changelog entry.
 4. Commit, with messages prefixed by the functionality (e.g. `rewards: ...`), and push with `git push -u origin <branch>`.
 5. Update `MIGRATION.md`: set the status to `branch` and list the new routes. Commit it on the same branch.
 6. Report briefly: what was ported, what was deferred, and test counts.

@@ -93,7 +93,7 @@ Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` s
 | `/verify` | Before commits and PRs, after merges, or for "did all tests pass?" |
 | `/pr-check` | Before a PR: leftover scan and dependency check; `/pr-check update` brings the branch up to date with `main` |
 | `/api-checks <functionality>` | Postman collection and/or k6 load test (only on request) |
-| `/build-log` | After verify, before asking for a PR: write the step's specs + implementation to `docs/build-log/`; `/build-log retro` rebuilds past steps. A SessionStart hook (`.claude/hooks/build-log-check.sh`) warns when a branch has commits but no entry, and `/verify` marks the entry merged after a merge |
+| `/build-log` | After verify, before asking for a PR, and again after every later change to the branch: write the step's design, a Changelog entry for each change, and the full commit list to `docs/build-log/`. `/build-log sync` refreshes every step's status and the index timeline; `/build-log retro` rebuilds past steps. Runs automatically: a Stop hook (`.claude/hooks/build-log-check.sh stop`) keeps Claude from ending a turn while a feature branch has commits but no entry (a new feature), or commits after the entry's last logged commit, until `/build-log` has created or updated the entry and it is committed. The same script warns at SessionStart. `/verify` marks the entry merged after a merge |
 | `/manual-test` | Start the API, expose it with ngrok, get a Clerk token, give curl examples |
 | `legacy-mapper` agent | Reads `../La Neta- Old/` and returns a parity map, so the main session doesn't read old files |
 
