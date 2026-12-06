@@ -6,6 +6,9 @@
 | **Branch** | `onboarding` |
 | **PR** | [#20](https://github.com/NivSolomon-Socal/LaNeta/pull/20) → `main`. [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) was merged by mistake on 2026-12-03 and undone by resetting `main`; GitHub can't reopen it |
 | **Dates** | started 2026-12-01 |
+| **Last updated** | 2026-12-06 |
+| **Last logged commit** | `eaa8489` onboarding: default amount to bet of 100 |
+| **Tests** | db 2, core 122, api 84 (2026-12-06) |
 | **Depends on** | auth (#3, merged 2026-12-03) |
 
 ## Goal
@@ -73,3 +76,20 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 - `libphonenumber-js` is pinned (`1.13.17`); numbering plans change, so bump it regularly (Renovate/Dependabot) or new number ranges will be rejected.
 - The old client doesn't send `phoneNumber`. `apps/client` is being built against this API and must send it.
 - The local `user-soft-delete` branch (not pushed) keeps deleted users as `DELETED` rows. If it comes back, its `deleteUserByClerkId` must also clear `onboardingCompleted`, `onboardingCompletedAt` and `phoneNumber`.
+
+## Changelog
+Every change to this step, newest first. Earlier changes are in Specs, Implementation and Verification above (written before the changelog format).
+
+### 2026-12-06: default amount to bet of 100
+- **Why:** players who skip the amount should start from a sensible budget, not 0. **Asked by:** the user.
+- **Changed:** `amountToBet` in `POST /api/user/onboarding` was required ("amountToBet is required") → optional: missing or `null` stores 100. A value that is sent is validated as before (non-negative, 0 allowed). New users' default preferences and the `GET /api/user/me` fallback (no preferences row) were 0 → 100. The column default `UserPreferences.amountToBet` was 0 → 100; existing rows keep their value, since 0 may be a real answer. The value is a plain number; the client shows it in the market's currency (MXN today).
+- **Commits:** `eaa8489` onboarding: default amount to bet of 100
+- **Files:** `packages/core/src/users/defaults.ts` (new: `DEFAULT_AMOUNT_TO_BET`, exported from `@laneta/core/users`, the one place the value lives), `packages/core/src/onboarding/validation.ts` (optional with default), `packages/core/src/users/service.ts` and `format.ts` (use the constant), `packages/db/prisma/schema.prisma` + migration `20261206120000_amount_to_bet_default_100` (`SET DEFAULT 100` only), `MIGRATION.md`.
+- **Tests:** db 2 → 2, core 114 → 122, api 83 → 84. New: missing/`null` amount → 100 and sent values (0, 99.99, 500) kept; onboarding without an amount stores 100; `/me` fallback; new users get 100; the database default equals `DEFAULT_AMOUNT_TO_BET` (catches schema/constant drift); the route returns and stores 100 when the amount is left out.
+- **Checked:** lint ✅ · build ✅ · `pnpm test --force` 208/208. `prisma migrate diff` from the migrated test database to `schema.prisma` is empty.
+- **Calls made by Claude:** one shared constant instead of repeating 100; the database default changed too, so rows created outside onboarding agree; existing rows not backfilled.
+
+### 2026-12-06: `main` merged in twice
+- **Why:** keep the PR mergeable. **Asked by:** the user.
+- **Changed:** `c64dd6b` merged `main` with user soft delete (#21); the only conflict was the MIGRATION.md table (kept main's soft-delete row and this branch's onboarding and user-profile rows). `26d4aff` merged `main` with the build-log changelog (#22), no conflicts. No onboarding behaviour changed.
+- **Commits:** `c64dd6b` merge, `26d4aff` merge
