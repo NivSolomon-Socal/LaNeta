@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `build-log-trigger` |
-| **PR** | none |
+| **PR** | [#23](https://github.com/NivSolomon-Socal/LaNeta/pull/23) → `main` |
 | **Dates** | started 2026-12-06 |
 | **Last updated** | 2026-12-06 |
 | **Last logged commit** | `35f769f` build-log-trigger: create the build log automatically when a feature has commits |
@@ -35,6 +35,10 @@
 
 ## Changelog
 
+### 2026-12-06: PR #23 opened
+- **Why:** the user approved opening the PR. **Asked by:** the user.
+- **Changed:** status 🔵 branch only → 🟡 PR open, base `main`.
+
 ### 2026-12-06: Stop hook creates/updates the build log
 - **Why:** the build log should be created after each feature is built, without relying on memory. **Asked by:** the user.
 - **Changed:** before, only a SessionStart reminder; after, Claude can't end a turn on a feature branch with unlogged commits until `/build-log` has run and the entry is committed.
@@ -50,6 +54,7 @@
 | `.claude/settings.json` | Runs it at SessionStart and Stop |
 
 - `35f769f` 2026-12-06 build-log-trigger: create the build log automatically when a feature has commits
+- `0311186` 2026-12-06 build-log-trigger: build log
 
 ## Verification
 Run on 2026-12-06 in throwaway worktrees/clones of real branches:
