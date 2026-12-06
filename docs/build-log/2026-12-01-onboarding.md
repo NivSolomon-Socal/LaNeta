@@ -31,6 +31,7 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - `timeToSpendMinutes` must be a whole number from 0 to 1440. Decimals or huge values now give 400 instead of 500.
   - Duplicate brands are stored once.
   - Non-object JSON bodies get a validation error.
+  - A deleted user who signs up again doesn't keep their old onboarding. If `user.deleted` never removed the row (the webhook didn't arrive, or other rows still reference the user), a new Clerk account with the same email gets linked to the old row. That link now sets `onboardingCompleted: false`, clears `onboardingCompletedAt` and `phoneNumber`, and puts `timeZone` back to its default. Before, the user skipped onboarding. laneta-server's upsert had the same bug.
 - `GET /api/user/me` also returns `phoneNumber` (additive).
 - Out of scope: the onboarding page with phone input (moves with `apps/client`), SMS verification + uniqueness, the PostHog `onboarding_completed` event.
 
@@ -45,8 +46,10 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - `21fd00d`, `cb51ad6` onboarding: migration renamed to `20261203160000_add_user_phone_number` (after main's newest) and made idempotent (`IF NOT EXISTS`)
   - onboarding: unusable time zones are ignored instead of failing; records updated
   - onboarding: validate phone numbers from any country, with an optional `phoneCountry` for local formats
+  - onboarding: reset onboarding when a deleted user's row is linked to a new Clerk account (`linkOrCreateUserFromClerk` in `@laneta/core/users`)
 
 ## Verification
+- `pnpm --filter @laneta/core test` 108/108 on 2026-12-06 after the onboarding reset on re-signup; `tsc` ✅ for core and api.
 - `pnpm test` 191/191 on 2026-12-06 after adding international phone validation (core 107, api 82, db 2); lint ✅ · build ✅.
 - Earlier: `pnpm test` 157/157 on 2026-12-03, after updating from `main` (core 75, api 80, db 2); first run 120/120. This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.
 - Postman "LaNeta – Onboarding API edge cases": 79 requests / 171 assertions ✅. The auth collection still passes.
@@ -64,3 +67,4 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 - The default phone country is the constant `MX`. When a second market exists, take it from the user's market (`packages/markets`).
 - `libphonenumber-js` is pinned (`1.13.17`); numbering plans change, so bump it regularly (Renovate/Dependabot) or new number ranges will be rejected.
 - The old client doesn't send `phoneNumber`. `apps/client` is being built against this API and must send it.
+- The local `user-soft-delete` branch (not pushed) keeps deleted users as `DELETED` rows. If it comes back, its `deleteUserByClerkId` must also clear `onboardingCompleted`, `onboardingCompletedAt` and `phoneNumber`.

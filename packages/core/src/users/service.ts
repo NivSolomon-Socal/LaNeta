@@ -11,6 +11,9 @@ const DEFAULT_PREFERENCES = {
   promotions: true,
 } as const;
 
+// Same as the User.timeZone default in the Prisma schema.
+const DEFAULT_TIME_ZONE = "America/Mexico_City";
+
 class FreeSubscriptionMissingError extends Error {
   constructor() {
     super("Free subscription not found; run the db seed (pnpm --filter @laneta/db db:seed)");
@@ -159,7 +162,8 @@ export interface LinkOptions {
  *    - it is an admin or superadmin → EmailInUseError, nothing changes. A new Clerk
  *      account must never inherit a staff role (e.g. from an admin whose user.deleted failed);
  *    - its Clerk account no longer exists (e.g. a user.deleted that never reached us)
- *      → linked to this Clerk id;
+ *      → linked to this Clerk id, with onboarding reset (not completed, no phone number,
+ *        default time zone);
  *    - its Clerk account still exists → EmailInUseError, nothing changes.
  * 3. Otherwise the user is created.
  */
@@ -189,6 +193,12 @@ export async function linkOrCreateUserFromClerk(
           firstName: input.firstName,
           lastName: input.lastName,
           imageUrl: input.imageUrl,
+          // A new Clerk account means a new person signing up: they go through onboarding
+          // again instead of inheriting the old account's answers.
+          onboardingCompleted: false,
+          onboardingCompletedAt: null,
+          phoneNumber: null,
+          timeZone: DEFAULT_TIME_ZONE,
         },
         select: AUTH_USER_SELECT,
       });

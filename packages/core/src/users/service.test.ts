@@ -183,6 +183,28 @@ describe("linkOrCreateUserFromClerk", () => {
     expect(user.firstName).toBe("Nuevo");
   });
 
+  it("resets onboarding when it links a row to a new Clerk account", async () => {
+    const old = input();
+    const { user: existing } = await createUserFromClerk(old, db);
+    await db.user.update({
+      where: { id: existing.id },
+      data: {
+        onboardingCompleted: true,
+        onboardingCompletedAt: new Date(),
+        phoneNumber: "+525512345678",
+        timeZone: "America/Tijuana",
+      },
+    });
+
+    await linkOrCreateUserFromClerk(input({ email: existing.email }), oldAccountGone, db);
+    expect(await db.user.findUniqueOrThrow({ where: { id: existing.id } })).toMatchObject({
+      onboardingCompleted: false,
+      onboardingCompletedAt: null,
+      phoneNumber: null,
+      timeZone: "America/Mexico_City",
+    });
+  });
+
   it("never links a DELETED row with the same email: creates a new user and leaves the deleted row as it was", async () => {
     const old = input();
     const { user: existing } = await createUserFromClerk(old, db);
