@@ -1,4 +1,4 @@
-export { SportsError } from "./errors";
+export { SportsError, type SportsErrorDetails } from "./errors";
 export type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from "./provider";
 export {
   createSportsRegistry,

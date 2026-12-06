@@ -67,15 +67,15 @@ describe("forwards to the default vendor's provider and returns its body unchang
     expect(method()).toHaveBeenCalledWith(...args);
   });
 
-  it("GET /api/top-events passes its options through", async () => {
+  it("GET /api/top-events passes its options through (ai=0 is on, as in laneta-server)", async () => {
     const res = await topEvents(req("/api/top-events?days=3&timezone=Europe/Bucharest&odds=false&ai=0"));
     expect(res.status).toBe(200);
-    expect(api.topEvents).toHaveBeenCalledWith({ days: "3", timezone: "Europe/Bucharest", odds: "false", ai: "0" });
+    expect(api.topEvents).toHaveBeenCalledWith({ days: "3", timezone: "Europe/Bucharest", odds: "false", ai: "true" });
   });
 
   it("GET /api/top-events without options", async () => {
     await topEvents(req("/api/top-events"));
-    expect(api.topEvents).toHaveBeenCalledWith({ days: undefined, timezone: undefined, odds: undefined, ai: undefined });
+    expect(api.topEvents).toHaveBeenCalledWith({});
   });
 });
 
@@ -134,25 +134,44 @@ describe("rejected input (400, nothing called)", () => {
 });
 
 describe("provider errors", () => {
-  it("pass status, message and source (as a string error)", async () => {
-    quiet();
-    api.feed.eventsForSport.mockRejectedValue(new SportsError(400, "No sport data in response", "Vendor A feed", 400));
+  it("answer with our status and message only: no upstream message or source", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    api.feed.eventsForSport.mockRejectedValue(
+      new SportsError(502, "Sports service rejected the request", { source: "Vendor A feed", upstreamStatus: 400, upstreamMessage: "No Vendor A data" }),
+    );
     const res = await eventsForSport(req("/x"), ctx({ sportCode: "ZZZZ" }));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ success: false, error: "No sport data in response", source: "Vendor A feed" });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body).toEqual({ success: false, error: "Sports service rejected the request" });
+    expect(JSON.stringify(body)).not.toMatch(/Vendor A/);
+    // The details are logged for us.
+    expect(error).toHaveBeenCalledWith(
+      "[sports] events-for-sport: Sports service rejected the request",
+      expect.objectContaining({ source: "Vendor A feed", upstreamStatus: 400, upstreamMessage: "No Vendor A data" }),
+    );
   });
 
   it.each([
-    [new SportsError(404, "No event found for id 9", null, 404), 404],
-    [new SportsError(501, 'This endpoint is not available for vendor "vendor-a"', null, 501), 501],
-    [new SportsError(502, "Sports service rejected the API key", null, 401), 502],
+    [new SportsError(404, "Not found", { upstreamStatus: 404 }), 404],
+    [new SportsError(501, "This endpoint is not available for this vendor", { upstreamStatus: 501 }), 501],
+    [new SportsError(502, "Sports service rejected the API key", { upstreamStatus: 401 }), 502],
     [new SportsError(503, "Sports service is not responding"), 503],
   ])("%s", async (err, status) => {
     quiet();
     api.feed.sports.mockRejectedValue(err);
     const res = await list(req("/api/sports/list"));
     expect(res.status).toBe(status);
+    expect(res.headers.get("retry-after")).toBeNull();
     expect(await res.json()).toEqual({ success: false, error: err.message });
+  });
+
+  it("503 with Retry-After when the sports service is busy", async () => {
+    quiet();
+    api.topEvents.mockRejectedValue(new SportsError(503, "Sports service is busy, try again shortly", { upstreamStatus: 429, retryAfter: 12 }));
+    const res = await topEvents(req("/api/top-events"));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("12");
+    expect(await res.json()).toEqual({ success: false, error: "Sports service is busy, try again shortly", retryAfter: 12 });
   });
 
   it("500 for unexpected errors, without internals", async () => {
@@ -162,6 +181,32 @@ describe("provider errors", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ success: false, error: "Internal server error" });
   });
+});
+
+describe("GET /api/top-events options (read like laneta-server)", () => {
+  it.each<[string, string, Record<string, string>]>([
+    ["none", "", {}],
+    ["all valid", "?days=3&timezone=America/Mexico_City&odds=false&ai=false", { days: "3", timezone: "America/Mexico_City", odds: "false", ai: "false" }],
+    ["days above 7 clamped", "?days=30", { days: "7" }],
+    ["days below 1 clamped", "?days=0", { days: "1" }],
+    ["days not a number ignored", "?days=abc", {}],
+    ["odds / ai on unless \"false\"", "?odds=1&ai=yes", { odds: "true", ai: "true" }],
+    ["UTC", "?timezone=UTC", { timezone: "UTC" }],
+  ])("%s", async (_name, query, options) => {
+    const res = await topEvents(req(`/api/top-events${query}`));
+    expect(res.status).toBe(200);
+    expect(api.topEvents).toHaveBeenCalledWith(options);
+  });
+
+  it.each([["unknown zone", "Mars/Olympus"], ["not a zone", "../../etc"], ["too long", `America/${"x".repeat(70)}`]])(
+    "400 for an invalid timezone (%s), nothing called",
+    async (_name, timezone) => {
+      const res = await topEvents(req(`/api/top-events?timezone=${encodeURIComponent(timezone)}`));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ success: false, error: "Invalid timezone: must be an IANA time zone, e.g. America/Mexico_City" });
+      expect(api.topEvents).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("configuration from env", () => {
@@ -195,6 +240,15 @@ describe("configuration from env", () => {
     const res = await list(req("/api/sports/list"));
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ success: false, error: "Sports service is not configured" });
+  });
+
+  it("logs a configuration error once, not on every request", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    error.mockClear();
+    delete process.env.SPORTS_API_KEY;
+    for (let i = 0; i < 3; i++) expect((await list(req("/api/sports/list"))).status).toBe(503);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith("[sports] not configured: SPORTS_API_URL or SPORTS_API_KEY is not set");
   });
 
   it("calls the configured service with the configured default vendor and our key", async () => {

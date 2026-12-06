@@ -8,6 +8,7 @@ import {
   type SportsFeed,
   type SportsProvider,
   type SportsRegistry,
+  type TopEventsOptions,
 } from "@laneta/sports";
 
 /**
@@ -22,9 +23,15 @@ import {
  */
 
 let registry: SportsRegistry | undefined;
+// A configuration error is kept (env only changes with a restart) and logged once,
+// not rebuilt and logged on every request.
+let configError: SportsConfigError | undefined;
+let configErrorLogged = false;
 
 function sportsRegistry(): SportsRegistry {
-  if (!registry) {
+  if (registry) return registry;
+  if (configError) throw configError;
+  try {
     const baseUrl = process.env.SPORTS_API_URL?.trim();
     const apiKey = process.env.SPORTS_API_KEY?.trim();
     const vendors = parseVendors(process.env.SPORTS_VENDORS);
@@ -36,17 +43,26 @@ function sportsRegistry(): SportsRegistry {
       defaultVendor: process.env.SPORTS_DEFAULT_VENDOR,
       providerFor: (vendor) => createSportsServiceProvider(client, vendor),
     });
+    return registry;
+  } catch (err) {
+    if (err instanceof SportsConfigError) configError = err;
+    throw err;
   }
-  return registry;
 }
 
 /** Replaces the registry (tests). Pass undefined to rebuild it from env. */
 export function setSportsRegistry(next: SportsRegistry | undefined): void {
   registry = next;
+  configError = undefined;
+  configErrorLogged = false;
 }
 
-function error(status: number, message: string, extra: Record<string, unknown> = {}): Response {
-  return Response.json({ success: false, error: message, ...extra }, { status });
+function error(status: number, message: string, retryAfter?: number | null): Response {
+  if (!retryAfter) return Response.json({ success: false, error: message }, { status });
+  return Response.json(
+    { success: false, error: message, retryAfter },
+    { status, headers: { "Retry-After": String(retryAfter) } },
+  );
 }
 
 // Values go into upstream URLs, so only accept what they can be.
@@ -83,25 +99,70 @@ export function optionalQuery(req: Request, name: string, maxLength = 64): strin
   return value ? value.slice(0, maxLength) : undefined;
 }
 
+function validTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Options for /api/top-events, read like laneta-server did: `days` is clamped
+ * to 1-7 (ignored when not a number), and `odds` / `ai` are on unless "false".
+ * Only an unknown `timezone` is rejected (400). Checked here so that a 400 from
+ * the sports service always means our request was wrong, never the caller's.
+ */
+export function topEventsOptions(req: Request): { options: TopEventsOptions } | { response: Response } {
+  const query = new URL(req.url).searchParams;
+  const options: TopEventsOptions = {};
+
+  const days = Number.parseInt(query.get("days") ?? "", 10);
+  if (Number.isFinite(days)) options.days = String(Math.min(7, Math.max(1, days)));
+
+  const timezone = query.get("timezone")?.trim();
+  if (timezone) {
+    if (timezone.length > 64 || !validTimeZone(timezone)) {
+      return { response: error(400, "Invalid timezone: must be an IANA time zone, e.g. America/Mexico_City") };
+    }
+    options.timezone = timezone;
+  }
+
+  for (const name of ["odds", "ai"] as const) {
+    const value = query.get(name);
+    if (value !== null) options[name] = value === "false" ? "false" : "true";
+  }
+  return { options };
+}
+
 const vendorOf = (req: Request) => new URL(req.url).searchParams.get("vendor");
 
 /**
  * Runs `run` and returns its body as JSON. Errors become
- * `{ success: false, error: "<message>" }` (plus `source` when an upstream
- * feed failed); upstream details are never passed on.
+ * `{ success: false, error: "<message>" }` with our own message; the
+ * upstream's message and source are logged, never passed on.
  */
 async function respond(name: string, run: () => Promise<unknown>): Promise<Response> {
   try {
     return Response.json(await run());
   } catch (err) {
     if (err instanceof SportsConfigError) {
-      console.error(`[sports] not configured: ${err.message}`);
+      if (!configErrorLogged) {
+        configErrorLogged = true;
+        console.error(`[sports] not configured: ${err.message}`);
+      }
       return error(503, "Sports service is not configured");
     }
     if (err instanceof SportsError) {
       const log = err.status >= 500 ? console.error : console.warn;
-      log(`[sports] ${name}: ${err.message}`, { status: err.status, upstreamStatus: err.upstreamStatus });
-      return error(err.status, err.message, err.source ? { source: err.source } : {});
+      log(`[sports] ${name}: ${err.message}`, {
+        status: err.status,
+        upstreamStatus: err.upstreamStatus,
+        upstreamMessage: err.upstreamMessage,
+        source: err.source,
+      });
+      return error(err.status, err.message, err.retryAfter);
     }
     console.error(`[sports] ${name} failed:`, err);
     return error(500, "Internal server error");

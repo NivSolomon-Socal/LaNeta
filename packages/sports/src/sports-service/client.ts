@@ -65,21 +65,53 @@ export function createSportsServiceClient(options: SportsServiceClientOptions): 
       try {
         body = JSON.parse(text);
       } catch {
-        throw new SportsError(502, "Invalid response from sports service", null, res.status);
+        throw new SportsError(502, "Invalid response from sports service", { upstreamStatus: res.status });
       }
 
       if (res.ok && (body as { success?: unknown } | null)?.success === true) return body as SportsBody;
 
+      // The upstream's message and source go to our logs only: they can name a vendor.
       const { message, source } = readError(body);
-      // Our key or our traffic, not the caller's request: don't pass these through as-is.
-      if (res.status === 401 || res.status === 403) {
-        throw new SportsError(502, "Sports service rejected the API key", null, res.status);
-      }
-      if (res.status === 429) {
-        throw new SportsError(503, "Sports service is busy, try again shortly", null, res.status);
-      }
-      if (res.ok) throw new SportsError(502, message ?? "Invalid response from sports service", source ?? null, res.status);
-      throw new SportsError(res.status, message ?? `Sports service error (${res.status})`, source ?? null, res.status);
+      const [status, publicMessage, extra] = publicError(res);
+      throw new SportsError(status, publicMessage, { source, upstreamStatus: res.status, upstreamMessage: message, ...extra });
     },
   };
+}
+
+const DEFAULT_RETRY_AFTER_SECONDS = 30;
+
+/** Retry-After in seconds (the header may also be an HTTP date). */
+function retryAfterOf(res: Response): number {
+  const header = res.headers.get("retry-after")?.trim();
+  if (header) {
+    const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1000);
+    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds, 3_600);
+  }
+  return DEFAULT_RETRY_AFTER_SECONDS;
+}
+
+/**
+ * Status and message our API answers with for a failed upstream response.
+ * Our routes validate every input before calling the service, so a 4xx other
+ * than 404/501 means our request or our configuration was wrong (502), not the
+ * caller's. Upstream 5xx are reported as 502/503 (our server didn't fail).
+ */
+function publicError(res: Response): [number, string, { retryAfter?: number }?] {
+  switch (res.status) {
+    case 401:
+    case 403:
+      // Our key, not the caller's request.
+      return [502, "Sports service rejected the API key"];
+    case 404:
+      return [404, "Not found"];
+    case 429:
+      // Our traffic as a whole hit the service's limit.
+      return [503, "Sports service is busy, try again shortly", { retryAfter: retryAfterOf(res) }];
+    case 501:
+      return [501, "This endpoint is not available for this vendor"];
+    case 503:
+      return [503, "Sports service is unavailable, try again shortly", { retryAfter: retryAfterOf(res) }];
+  }
+  if (res.ok || res.status >= 500) return [502, "Invalid response from sports service"];
+  return [502, "Sports service rejected the request"];
 }

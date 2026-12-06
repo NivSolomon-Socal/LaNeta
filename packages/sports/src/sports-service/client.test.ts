@@ -36,24 +36,44 @@ describe("createSportsServiceClient", () => {
   });
 
   it.each([
-    ["object error with source (details dropped)", json({ success: false, error: { message: "No sport data in response", source: "Vendor A feed", details: { params: { q: 1 } } } }, 400), 400, "No sport data in response", "Vendor A feed"],
-    ["string error", json({ success: false, error: "mktSort query parameter is required" }, 400), 400, "mktSort query parameter is required", null],
-    ["404 unknown event", json({ success: false, error: { message: "No event found for id 9" } }, 404), 404, "No event found for id 9", null],
-    ["501 vendor not available", json({ success: false, error: { message: 'This endpoint is not available for vendor "vendor-b"' } }, 501), 501, 'This endpoint is not available for vendor "vendor-b"', null],
-    ["an error without a message", json({}, 500), 500, "Sports service error (500)", null],
-  ])("passes through %s", async (_name, response, status, message, source) => {
+    // [case, upstream response, our status, our message, logged source, logged upstream message]
+    ["404 unknown event", json({ success: false, error: { message: "No event found for id 9" } }, 404), 404, "Not found", null, "No event found for id 9"],
+    ["501 vendor not available", json({ success: false, error: { message: 'Not available for vendor "vendor-b"' } }, 501), 501, "This endpoint is not available for this vendor", null, 'Not available for vendor "vendor-b"'],
+    ["400 with source (details dropped)", json({ success: false, error: { message: "No sport data in response", source: "Vendor A feed", details: { params: { q: 1 } } } }, 400), 502, "Sports service rejected the request", "Vendor A feed", "No sport data in response"],
+    ["400 string error", json({ success: false, error: "mktSort query parameter is required" }, 400), 502, "Sports service rejected the request", null, "mktSort query parameter is required"],
+    ["401 (our key was rejected)", json({ success: false, error: { message: "Invalid or missing API key" } }, 401), 502, "Sports service rejected the API key", null, "Invalid or missing API key"],
+    ["403", json({ success: false, error: "Forbidden" }, 403), 502, "Sports service rejected the API key", null, "Forbidden"],
+    ["500", json({ success: false, error: { message: "Vendor A timed out", source: "Vendor A feed" } }, 500), 502, "Invalid response from sports service", "Vendor A feed", "Vendor A timed out"],
+    ["an error without a message", json({}, 500), 502, "Invalid response from sports service", null, null],
+    ["200 without success: true", json({ data: 1, error: "Vendor A said no" }), 502, "Invalid response from sports service", null, "Vendor A said no"],
+  ])("maps %s to our own status and message; upstream details stay in the error for logs", async (_name, response, status, message, source, upstreamMessage) => {
     const error = await caught(client(() => response).api.get("/x"));
-    expect(error).toMatchObject({ status, message, source });
+    expect(error).toMatchObject({ status, message, source, upstreamMessage, upstreamStatus: response.status });
+  });
+
+  it("maps a non-JSON body to 502", async () => {
+    const error = await caught(client(() => new Response("<html>bad gateway</html>", { status: 502 })).api.get("/x"));
+    expect(error).toMatchObject({ status: 502, message: "Invalid response from sports service", upstreamStatus: 502 });
   });
 
   it.each([
-    ["401 (our key was rejected)", json({ success: false, error: { message: "Invalid or missing API key" } }, 401), 502, "Sports service rejected the API key"],
-    ["429 (our server hit the service's limit)", json({ success: false, error: { message: "Too many" } }, 429), 503, "Sports service is busy, try again shortly"],
-    ["a non-JSON body", new Response("<html>bad gateway</html>", { status: 502 }), 502, "Invalid response from sports service"],
-    ["200 without success: true", json({ data: 1 }), 502, "Invalid response from sports service"],
-  ])("maps %s", async (_name, response, status, message) => {
+    ["429 with Retry-After seconds", 429, { "retry-after": "12" }, 503, "Sports service is busy, try again shortly", 12],
+    ["429 without Retry-After", 429, {}, 503, "Sports service is busy, try again shortly", 30],
+    ["429 with an absurd Retry-After (capped)", 429, { "retry-after": "999999" }, 503, "Sports service is busy, try again shortly", 3600],
+    ["429 with an unreadable Retry-After", 429, { "retry-after": "soon" }, 503, "Sports service is busy, try again shortly", 30],
+    ["503 with Retry-After", 503, { "retry-after": "5" }, 503, "Sports service is unavailable, try again shortly", 5],
+  ])("%s → 503 with retryAfter", async (_name, upstream, headers, status, message, retryAfter) => {
+    const response = new Response(JSON.stringify({ success: false, error: "Too many" }), { status: upstream, headers });
     const error = await caught(client(() => response).api.get("/x"));
-    expect(error).toMatchObject({ status, message });
+    expect(error).toMatchObject({ status, message, retryAfter });
+  });
+
+  it("429 with Retry-After as an HTTP date", async () => {
+    const date = new Date(Date.now() + 20_000).toUTCString();
+    const response = new Response("{}", { status: 429, headers: { "retry-after": date } });
+    const error = await caught(client(() => response).api.get("/x"));
+    expect(error.retryAfter).toBeGreaterThanOrEqual(19);
+    expect(error.retryAfter).toBeLessThanOrEqual(21);
   });
 
   it("503 when the service can't be reached", async () => {
