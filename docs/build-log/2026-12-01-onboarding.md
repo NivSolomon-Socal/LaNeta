@@ -19,7 +19,12 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - `{ success, message, user }` on success
 - `User.phoneNumber`: nullable column + index, stored as E.164. The migration `add_user_phone_number` is additive.
   - **Not unique** yet: without SMS verification, uniqueness would let someone block another person's number.
-- Phone parsing: numbers without `+` are read as Mexican; the pre-2019 Mexican mobile `+52 1 …` is normalized.
+- Phone numbers from **any country** are checked against libphonenumber's numbering plans (not just length) and stored as E.164.
+  - A number with a country code (`+44 …`, `0044 …`, or the picked country's own prefix such as the US `011`) is read as that country.
+  - A number without one is read as the optional `phoneCountry` (ISO 3166-1 alpha-2, any case, e.g. `US`, `ES`), the client's country picker. Missing or `null` → Mexico, so the default stays backward compatible. An unknown code → 400 `phoneCountry must be a valid country code (e.g. MX, US, ES)`.
+  - Preferred client contract: a phone input with a country picker (e.g. `react-phone-number-input`, same metadata) that sends E.164; `phoneCountry` is the fallback for numbers typed without `+`.
+  - The pre-2019 Mexican mobile `+52 1 …` is normalized.
+  - No mobile-only check: libphonenumber can't reliably tell mobile from landline (US/CA and MX share formats). Mobile/ownership comes with SMS verification.
 - Deliberate fixes over the old server:
   - Completion is atomic: simultaneous submissions can't both succeed.
   - Time zones are stored in canonical spelling. An unusable one (unknown, empty, `null`, e.g. the browser's `Etc/Unknown`) is ignored and the stored time zone is kept, as in the old server, so it never blocks onboarding.
@@ -39,9 +44,11 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - also merges `auth` (`d9c7cae`), because the PR was stacked; after `auth` merged, updated from `main`
   - `21fd00d`, `cb51ad6` onboarding: migration renamed to `20261203160000_add_user_phone_number` (after main's newest) and made idempotent (`IF NOT EXISTS`)
   - onboarding: unusable time zones are ignored instead of failing; records updated
+  - onboarding: validate phone numbers from any country, with an optional `phoneCountry` for local formats
 
 ## Verification
-- `pnpm test` 157/157 on 2026-12-03, after updating from `main` (core 75, api 80, db 2); first run 120/120. This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.
+- `pnpm test` 191/191 on 2026-12-06 after adding international phone validation (core 107, api 82, db 2); lint ✅ · build ✅.
+- Earlier: `pnpm test` 157/157 on 2026-12-03, after updating from `main` (core 75, api 80, db 2); first run 120/120. This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.
 - Postman "LaNeta – Onboarding API edge cases": 79 requests / 171 assertions ✅. The auth collection still passes.
 - k6 on a production build:
 
@@ -54,4 +61,6 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 ## Open issues & follow-ups
 - **Open finding:** with 50+ simultaneous submissions each completion takes ~200–260 ms, vs ~30 ms at 10. The Postgres pool (10) is saturated, but that doesn't fully explain it. Investigate before production.
 - The Clerk dev instance is full: the k6 pool uses 96 of its 100 users.
+- The default phone country is the constant `MX`. When a second market exists, take it from the user's market (`packages/markets`).
+- `libphonenumber-js` is pinned (`1.13.17`); numbering plans change, so bump it regularly (Renovate/Dependabot) or new number ranges will be rejected.
 - The old client doesn't send `phoneNumber`. `apps/client` is being built against this API and must send it.

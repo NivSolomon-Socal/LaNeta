@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { VALID_BETTING_BRANDS } from "./brands";
-import { normalizePhoneNumber } from "./phone";
+import { normalizePhoneNumber, toPhoneCountry } from "./phone";
 
 // Error messages match laneta-server's so existing clients can show them unchanged.
 const requiredNumber = (field: string) =>
@@ -11,6 +11,9 @@ const requiredNumber = (field: string) =>
 const BRANDS_ERROR = `existingAccounts must contain valid brand names: ${VALID_BETTING_BRANDS.join(", ")}`;
 
 const emailPreference = (key: string) => z.boolean(`emailPreferences.${key} must be a boolean`).optional();
+
+const PHONE_COUNTRY_ERROR = "phoneCountry must be a valid country code (e.g. MX, US, ES)";
+const PHONE_ERROR = "phoneNumber must be a valid phone number";
 
 // The database column is an Int; a full day is the most anyone can spend.
 const MAX_MINUTES_PER_DAY = 1440;
@@ -28,16 +31,23 @@ function canonicalTimeZone(tz: string): string | null {
 // Unknown top-level fields are ignored (as before); unknown email preferences are rejected.
 const onboardingSchema = z.object(
   {
-  phoneNumber: z
-    .string({ error: (iss) => (iss.input == null ? "phoneNumber is required" : "phoneNumber must be a string") })
-    .transform((value, ctx) => {
-      const e164 = normalizePhoneNumber(value);
-      if (!e164) {
-        ctx.addIssue({ code: "custom", message: "phoneNumber must be a valid phone number" });
+  // Checked against phoneCountry below, once both fields are known.
+  phoneNumber: z.string({
+    error: (iss) => (iss.input == null ? "phoneNumber is required" : "phoneNumber must be a string"),
+  }),
+  // Country for a number typed without "+" (ISO 3166-1 alpha-2, any case). Missing or null → Mexico.
+  phoneCountry: z
+    .string(PHONE_COUNTRY_ERROR)
+    .transform((code, ctx) => {
+      const country = toPhoneCountry(code);
+      if (!country) {
+        ctx.addIssue({ code: "custom", message: PHONE_COUNTRY_ERROR });
         return z.NEVER;
       }
-      return e164;
-    }),
+      return country;
+    })
+    .nullish()
+    .transform((country) => country ?? undefined),
   amountToBet: requiredNumber("amountToBet"),
   timeToSpendMinutes: requiredNumber("timeToSpendMinutes")
     .int("timeToSpendMinutes must be a whole number of minutes")
@@ -68,7 +78,25 @@ const onboardingSchema = z.object(
     .optional(),
   },
   { error: "Request body must be a JSON object" },
-);
+)
+  // Runs even when other fields failed (so every problem is reported at once), but only
+  // when phoneNumber is a string and phoneCountry is absent or valid: otherwise those
+  // fields already have their own error.
+  .refine((d) => normalizePhoneNumber(d.phoneNumber, d.phoneCountry) !== null, {
+    message: PHONE_ERROR,
+    path: ["phoneNumber"],
+    when: ({ value }) => {
+      if (typeof value !== "object" || value === null) return false;
+      const { phoneNumber, phoneCountry } = value as { phoneNumber?: unknown; phoneCountry?: unknown };
+      const countryOk = phoneCountry == null || (typeof phoneCountry === "string" && toPhoneCountry(phoneCountry) !== null);
+      return typeof phoneNumber === "string" && countryOk;
+    },
+  })
+  // Stored as E.164. phoneCountry is only an input hint: the number itself carries the country.
+  .transform(({ phoneCountry, ...data }) => ({
+    ...data,
+    phoneNumber: normalizePhoneNumber(data.phoneNumber, phoneCountry) as string,
+  }));
 
 export type OnboardingInput = z.output<typeof onboardingSchema>;
 
