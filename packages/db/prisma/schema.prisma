@@ -29,8 +29,9 @@ enum SubscriptionType {
   premium
 }
 
-// DELETED: the user was deleted in Clerk. The row is kept for history, with its real
-// email; every row the user owned in other tables is deleted (see deleteUserByClerkId).
+// DELETED: the user was deleted in Clerk. The row is kept for history with its core
+// details (name, real email, attribution) and onboardingCompleted false; every row the
+// user owned in other tables is deleted (see deleteUserByClerkId in @laneta/core/users).
 enum UserStatus {
   ACTIVE
   DELETED

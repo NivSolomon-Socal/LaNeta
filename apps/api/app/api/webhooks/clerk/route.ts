@@ -4,7 +4,6 @@ import {
   EmailInUseError,
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
-  UserDeleteBlockedError,
 } from "@laneta/core/users";
 import { clerkUserExists, clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
@@ -60,7 +59,7 @@ export async function POST(req: Request): Promise<Response> {
       }
       case "user.deleted": {
         const deleted = event.data.id ? await deleteUserByClerkId(event.data.id) : null;
-        console.info(`[clerk-webhook] user.deleted ${event.data.id} (${deleted ? "deleted" : "not found"})`);
+        console.info(`[clerk-webhook] user.deleted ${event.data.id} (${deleted ? "soft-deleted" : "not found or already deleted"})`);
         break;
       }
       default:
@@ -71,12 +70,6 @@ export async function POST(req: Request): Promise<Response> {
       // Known case, 200: the email belongs to an admin or to a Clerk account that still exists.
       // A retry would hit the same row; /me answers this user with 409.
       console.warn(`[clerk-webhook] ${event.type} ${event.data.id}: email already belongs to another account; user not linked`);
-      return Response.json({ received: true });
-    }
-    if (error instanceof UserDeleteBlockedError) {
-      // Known case, 200: other rows (e.g. campaigns an admin created) still reference the user,
-      // so every retry would fail the same way. Logged as an error: it needs someone to act.
-      console.error(`[clerk-webhook] user.deleted ${event.data.id}: user ${error.userId} is still referenced by other rows; not deleted`);
       return Response.json({ received: true });
     }
     // Unexpected (database or Clerk API down, missing seed, a bug): 500 so Svix retries.

@@ -70,7 +70,7 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Clerk user.updated. Returns null when the user isn't in our database.
+ * Clerk user.updated. Returns null when the user isn't in our database or is deleted.
  * If the new email already belongs to another row, the email is left unchanged
  * and the other fields are still synced, so Clerk doesn't retry forever.
  */
@@ -84,7 +84,8 @@ export async function updateUserFromClerk(
     imageUrl: input.imageUrl,
     ...(input.lastSignedInAt && { lastSignedInAt: input.lastSignedInAt }),
   };
-  const where = { clerkId: input.clerkId };
+  // A deleted user keeps its row as history; Clerk changes to it are ignored.
+  const where = { clerkId: input.clerkId, status: "ACTIVE" as const };
 
   let count: number;
   try {
@@ -102,36 +103,72 @@ export async function updateUserFromClerk(
 }
 
 /**
- * Rows in other tables (e.g. campaigns, segments or Tremendous orders an admin created)
- * still point at the user, so the database refuses the delete. A retry can't fix it.
- */
-export class UserDeleteBlockedError extends Error {
-  constructor(readonly userId: string) {
-    super("User is still referenced by other rows and can't be deleted");
-    this.name = "UserDeleteBlockedError";
-  }
-}
-
-/**
- * Clerk user.deleted. Returns the deleted user's id and email, or null if absent.
- * Throws UserDeleteBlockedError when other rows still reference the user.
+ * Clerk user.deleted: soft delete. In one transaction:
+ * - the User row is kept with its core details (name, email, phone, attribution) for
+ *   history, and gets status DELETED, deletedAt, and onboardingCompleted false;
+ * - every row the user owns in other tables is deleted (same data laneta-server's
+ *   hard delete removed through cascades), and like/reply counters on other users'
+ *   comments are recounted;
+ * - a linked Telegram user is unlinked, not deleted.
+ *
+ * Kept on purpose: Tremendous orders (payout records; their link to the deleted
+ * station claim is cleared by the database), audit logs, campaigns and segments the
+ * user created as an admin, and other users' referredBy codes.
+ *
+ * Safe to repeat: the DELETED claim is the first write, so a second or simultaneous
+ * delivery finds no ACTIVE row and changes nothing.
+ *
+ * Returns the user's id and email, or null if absent or already deleted.
  */
 export async function deleteUserByClerkId(
   clerkId: string,
   db: PrismaClient = prisma,
 ): Promise<{ id: string; email: string } | null> {
-  const user = await db.user.findUnique({ where: { clerkId }, select: { id: true, email: true } });
-  if (!user) return null;
-  // Preferences cascade; other relations keep laneta-server's delete behaviour.
-  try {
-    await db.user.delete({ where: { id: user.id } });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
-      throw new UserDeleteBlockedError(user.id);
+  return db.$transaction(async (tx) => {
+    const [user] = await tx.user.updateManyAndReturn({
+      where: { clerkId, status: "ACTIVE" },
+      data: { status: "DELETED", deletedAt: new Date(), onboardingCompleted: false },
+      select: { id: true, email: true },
+    });
+    if (!user) return null;
+    const userId = user.id;
+
+    // Other users' comments whose counters change: ones this user liked or replied to.
+    const liked = await tx.commentLike.findMany({ where: { userId }, select: { commentId: true } });
+    const repliedTo = await tx.comment.findMany({
+      where: { userId, parentId: { not: null } },
+      select: { parentId: true },
+    });
+
+    // Deleting the user's comments also deletes the replies, likes and reports under them.
+    await tx.commentLike.deleteMany({ where: { userId } });
+    await tx.commentReport.deleteMany({ where: { userId } });
+    await tx.commentBan.deleteMany({ where: { userId } });
+    await tx.comment.deleteMany({ where: { userId } });
+
+    await tx.userPreferences.deleteMany({ where: { userId } });
+    await tx.emailLog.deleteMany({ where: { userId } });
+    await tx.watchlistItem.deleteMany({ where: { userId } });
+    await tx.pointTransaction.deleteMany({ where: { userId } });
+    await tx.userPoints.deleteMany({ where: { userId } });
+    await tx.userStation.deleteMany({ where: { userId } });
+    await tx.referralCode.deleteMany({ where: { userId } });
+    await tx.socialFollowClaim.deleteMany({ where: { userId } });
+    await tx.userPostSubmission.deleteMany({ where: { userId } });
+    await tx.telegramUser.updateMany({ where: { userId }, data: { userId: null } });
+
+    // Same rules as laneta-server: likesCount = likes, repliesCount = replies that aren't removed.
+    const touched = [...new Set([...liked.map((l) => l.commentId), ...repliedTo.map((r) => r.parentId as string)])];
+    if (touched.length > 0) {
+      await tx.$executeRaw`
+        UPDATE "Comment" c SET
+          "likesCount" = (SELECT count(*) FROM "CommentLike" l WHERE l."commentId" = c.id),
+          "repliesCount" = (SELECT count(*) FROM "Comment" r WHERE r."parentId" = c.id AND r.status <> 'removed')
+        WHERE c.id = ANY(${touched})`;
     }
-    throw error;
-  }
-  return user;
+
+    return user;
+  });
 }
 
 /** The email belongs to a row whose Clerk account still exists, so it can't be linked to another one. */
