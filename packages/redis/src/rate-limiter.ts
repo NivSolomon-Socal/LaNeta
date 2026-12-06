@@ -7,14 +7,17 @@ export interface RateLimitResult {
   remaining: number;
   /** Seconds until the current window ends. */
   retryAfter: number;
-  /** True when the store was unavailable and the request was let through. */
-  failedOpen?: boolean;
+  /**
+   * True when Redis was unavailable and the in-process fallback counted the
+   * request instead (limits then apply per instance, not across instances).
+   */
+  fallback?: boolean;
 }
 
 /**
  * Fixed-window rate limiter: at most `limit` hits per `windowSeconds` for a key.
- * Implementations never throw; if the store is unavailable they allow the
- * request (fail open), like laneta-server.
+ * Implementations never throw. When Redis is unavailable, RedisRateLimiter
+ * counts in process instead (laneta-server let every request through).
  */
 export interface RateLimiter {
   hit(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult>;
@@ -38,14 +41,21 @@ if current == 1 then
 end
 return current`;
 
-/** Rate limiter backed by Redis, shared by every server instance. */
+/**
+ * Rate limiter backed by Redis, shared by every server instance.
+ * While Redis is unavailable it falls back to an in-process limiter, so limits
+ * still hold per instance (an outage never leaves the API unprotected).
+ */
 export class RedisRateLimiter implements RateLimiter {
   private lastWarning = 0;
+  private readonly fallback: RateLimiter;
 
   constructor(
     private readonly client: RedisClient,
-    private readonly options: { keyPrefix?: string; now?: () => number } = {},
-  ) {}
+    private readonly options: { keyPrefix?: string; now?: () => number; fallback?: RateLimiter } = {},
+  ) {
+    this.fallback = options.fallback ?? new MemoryRateLimiter(options.now);
+  }
 
   async hit(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
     const { index, retryAfter } = windowOf((this.options.now ?? Date.now)(), windowSeconds);
@@ -58,9 +68,9 @@ export class RedisRateLimiter implements RateLimiter {
       const now = Date.now();
       if (now - this.lastWarning >= 60_000) {
         this.lastWarning = now;
-        console.warn(`[rate-limit] Redis unavailable, allowing requests: ${(error as Error).message}`);
+        console.warn(`[rate-limit] Redis unavailable, counting per instance: ${(error as Error).message}`);
       }
-      return { allowed: true, limit, remaining: limit, retryAfter, failedOpen: true };
+      return { ...(await this.fallback.hit(key, limit, windowSeconds)), fallback: true };
     }
   }
 }

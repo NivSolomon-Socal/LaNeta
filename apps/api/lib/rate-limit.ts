@@ -28,7 +28,8 @@ let limiter: RateLimiter | undefined;
 
 /**
  * Redis-backed (shared by all instances) when REDIS_URL is set; otherwise an
- * in-process limiter, which only counts per instance.
+ * in-process limiter, which only counts per instance. While Redis is down the
+ * Redis limiter also counts in process, so limits never switch off.
  */
 function rateLimiter(): RateLimiter {
   if (!limiter) {

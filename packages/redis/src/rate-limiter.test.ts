@@ -108,11 +108,28 @@ describe("RedisRateLimiter keys", () => {
 });
 
 describe("RedisRateLimiter when Redis is down", () => {
-  it("lets requests through quickly (fail open)", async () => {
+  it("answers quickly from the in-process fallback", async () => {
     const limiter = new RedisRateLimiter(downClient);
     const started = Date.now();
-    const results = await Promise.all(Array.from({ length: 20 }, () => limiter.hit("k", 1, 60)));
-    expect(results.every((r) => r.allowed && r.failedOpen)).toBe(true);
+    const results = await Promise.all(Array.from({ length: 20 }, () => limiter.hit("k", 100, 60)));
+    expect(results.every((r) => r.allowed && r.fallback)).toBe(true);
     expect(Date.now() - started).toBeLessThan(200);
+  });
+
+  it("still enforces the limit (per instance)", async () => {
+    const { now } = clock();
+    const limiter = new RedisRateLimiter(downClient, { now });
+    const results = [];
+    for (let i = 0; i < 3; i++) results.push(await limiter.hit("ip:1.2.3.4", 2, 60));
+    expect(results.map((r) => r.allowed)).toEqual([true, true, false]);
+    expect(results[2]).toMatchObject({ remaining: 0, retryAfter: 50, fallback: true });
+  });
+
+  it("counts keys separately in the fallback", async () => {
+    const { now } = clock();
+    const limiter = new RedisRateLimiter(downClient, { now });
+    expect((await limiter.hit("user:a", 1, 60)).allowed).toBe(true);
+    expect((await limiter.hit("user:a", 1, 60)).allowed).toBe(false);
+    expect((await limiter.hit("user:b", 1, 60)).allowed).toBe(true);
   });
 });

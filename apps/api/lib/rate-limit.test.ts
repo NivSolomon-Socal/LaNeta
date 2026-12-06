@@ -1,5 +1,5 @@
-import { MemoryRateLimiter, type RateLimiter } from "@laneta/redis";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRedisClient, MemoryRateLimiter, RedisRateLimiter } from "@laneta/redis";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkRateLimit, clientIp, RATE_LIMITS, setRateLimiter, TOO_MANY_REQUESTS, withRateLimit } from "./rate-limit";
 
 const ctx = { params: Promise.resolve({}) };
@@ -82,10 +82,19 @@ describe("withRateLimit (sensitive: 10 per minute)", () => {
 });
 
 describe("checkRateLimit", () => {
-  it("lets the request through when the store fails open", async () => {
-    const failing: RateLimiter = { hit: async (_k, limit) => ({ allowed: true, limit, remaining: limit, retryAfter: 60, failedOpen: true }) };
-    setRateLimiter(failing);
-    expect((await checkRateLimit(request(), RATE_LIMITS.strict)).blocked).toBeNull();
+  describe("when Redis is down", () => {
+    // Nothing listens on this port, so every command fails.
+    const downClient = createRedisClient("redis://localhost:6390/15", { name: "redis:down-test" });
+    afterAll(() => downClient.disconnect());
+
+    it("still enforces the limit, per instance", async () => {
+      setRateLimiter(new RedisRateLimiter(downClient, { keyPrefix: "rl:" }));
+      expect((await checkRateLimit(request(), RATE_LIMITS.strict)).blocked).toBeNull();
+      expect((await checkRateLimit(request(), RATE_LIMITS.strict)).blocked).toBeNull();
+      const third = await checkRateLimit(request(), RATE_LIMITS.strict);
+      expect(third.blocked?.status).toBe(429);
+      expect(third.headers).toMatchObject({ "X-RateLimit-Limit": "2", "X-RateLimit-Remaining": "0" });
+    });
   });
 
   describe("without IP headers", () => {
