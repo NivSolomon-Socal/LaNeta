@@ -22,7 +22,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 12 | 2026-12-02 | [Approval rules](2026-12-02-approval-rules.md) | ✅ merged | #16 | 2026-12-02 | Open PRs and merge (incl. `git merge` between branches) only after explicit approval; enforced with `ask` rules |
 | 13 | 2026-12-02 | [Build log format](2026-12-02-build-log-format.md) | ✅ merged | #17 | 2026-12-02 | Design-doc layout for new step files: why, goals / non-goals / anti-goals, approaches, design, ops, calls made by Claude |
 | 14 | 2026-12-03 | [DB changes](2026-12-03-db-changes.md) | ✅ merged | #18 | 2026-12-03 | Removes admin reports, support tickets (campaigns stay); user status (`DELETED`); exact decimals for points and price; real user foreign keys; case-insensitive unique email |
-| 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | 🟡 PR open | #21 | 2026-12-06 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding. The step file is on its branch until #21 merges |
+| 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | ✅ merged | #21 | 2026-12-06 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding |
 | 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | 🔵 branch only | none | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
 
 ## Timeline
@@ -49,3 +49,4 @@ Every merge, close, revert and direct change on `main`, oldest first (times in U
 | 2026-12-03 16:02 | ✅ merged | #5 | [Onboarding](2026-12-01-onboarding.md) | `POST /api/user/onboarding` merged (merge commit `2cf1b46`) |
 | 2026-12-03 16:08 | ⛔ closed | #19 | [Onboarding](2026-12-01-onboarding.md) | PR to revert #5 closed unmerged |
 | 2026-12-03 16:12 | ↩️ force-push | none | [Onboarding](2026-12-01-onboarding.md) | `main` reset from `2cf1b46` to `33d2985` (#3's merge), removing #5 from `main`'s history; onboarding reopened as #20 |
+| 2026-12-06 13:17 | ✅ merged | #21 | [User soft delete](2026-12-06-user-soft-delete.md) | `user.deleted` keeps the row as `DELETED`, deletes what the user owns, resets onboarding |
