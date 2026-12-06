@@ -4,7 +4,8 @@ import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createUserFromClerk } from "../users/service";
 import { completeOnboarding } from "./service";
-import type { OnboardingInput } from "./validation";
+import { DEFAULT_AMOUNT_TO_BET } from "../users/defaults";
+import { validateOnboarding, type OnboardingInput } from "./validation";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
@@ -32,6 +33,16 @@ afterEach(async () => {
 afterAll(() => db.$disconnect());
 
 describe("completeOnboarding", () => {
+  it("stores the default amount to bet (100) when the request has none", async () => {
+    const user = await newUser();
+    const { amountToBet: _omitted, ...withoutAmount } = input;
+    const validated = validateOnboarding(withoutAmount);
+    if (!validated.ok) throw new Error(validated.details.join("; "));
+
+    const result = await completeOnboarding(user.id, validated.data, db);
+    expect(result.status === "completed" && result.user.preferences?.amountToBet).toBe(DEFAULT_AMOUNT_TO_BET);
+  });
+
   it("saves answers, phone and time zone, and marks onboarding complete", async () => {
     const user = await newUser();
     const result = await completeOnboarding(

@@ -1,9 +1,12 @@
 import { Prisma, prisma, type PrismaClient } from "@laneta/db";
 import { AUTH_USER_SELECT, type AuthUser } from "./select";
+import { DEFAULT_AMOUNT_TO_BET } from "./defaults";
 import type { ClerkUserInput, ClerkUserUpdate } from "./types";
 
-// Defaults for a new user's preferences (same as laneta-server).
+// Defaults for a new user's preferences (same as laneta-server, except amountToBet:
+// 100 instead of 0).
 const DEFAULT_PREFERENCES = {
+  amountToBet: DEFAULT_AMOUNT_TO_BET,
   language: "spanish",
   alerts: true,
   sportsAlerts: true,

@@ -100,7 +100,8 @@ model UserPreferences {
   id                    String    @id @default(uuid())
   userId                String    @unique
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  amountToBet           Float     @default(0)
+  // Same as DEFAULT_AMOUNT_TO_BET in @laneta/core/users.
+  amountToBet           Float     @default(100)
   timeToSpendMinutes    Int       @default(60)
   language              String    @default("spanish")
   alerts                Boolean   @default(true)

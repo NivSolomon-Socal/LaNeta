@@ -81,6 +81,18 @@ describe("POST /api/user/onboarding", () => {
     expect(row.onboardingCompletedAt).toBeInstanceOf(Date);
   });
 
+  it("200 without amountToBet: stores and returns the default (100)", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const { amountToBet: _omitted, ...body } = validBody;
+    const res = await POST(post(body), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.amountToBet).toBe(100);
+    const prefs = await testDb.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
+    expect(prefs.amountToBet).toBe(100);
+  });
+
   it("200 with an unusable browser time zone ('Etc/Unknown'): keeps the default", async () => {
     const user = await createTestUser();
     signInAs(user.clerkId);

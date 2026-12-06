@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createPrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { DEFAULT_AMOUNT_TO_BET } from "./defaults";
 import { formatUserResponse } from "./format";
 import {
   createUserFromClerk,
@@ -47,6 +48,7 @@ describe("createUserFromClerk", () => {
     expect(user.role).toBe("user");
     expect(user.subscription).toEqual({ name: "Free", type: "free" });
     expect(user.preferences).toMatchObject({
+      amountToBet: DEFAULT_AMOUNT_TO_BET,
       language: "spanish",
       alerts: true,
       sportsAlerts: true,
@@ -507,11 +509,25 @@ describe("formatUserResponse", () => {
     );
     expect(res).toMatchObject({
       language: "spanish",
-      amountToBet: 0,
+      amountToBet: DEFAULT_AMOUNT_TO_BET,
       timeToSpendMinutes: 60,
       emailPreferences: { sportsAlerts: true, weeklyDigest: false, promotions: true },
       clickId: null,
       network: null,
     });
+  });
+
+  it("falls back to the default amount to bet when the user has no preferences row", async () => {
+    const { user } = await createUserFromClerk(input(), db);
+    expect(formatUserResponse({ ...user, preferences: null }).amountToBet).toBe(DEFAULT_AMOUNT_TO_BET);
+  });
+});
+
+describe("UserPreferences.amountToBet database default", () => {
+  it("matches DEFAULT_AMOUNT_TO_BET (schema.prisma and the migrations stay in sync with core)", async () => {
+    const { user } = await createUserFromClerk(input(), db);
+    await db.userPreferences.delete({ where: { userId: user.id } });
+    const row = await db.userPreferences.create({ data: { userId: user.id } });
+    expect(row.amountToBet).toBe(DEFAULT_AMOUNT_TO_BET);
   });
 });

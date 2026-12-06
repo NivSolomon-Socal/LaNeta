@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizePhoneNumber, toPhoneCountry } from "./phone";
 import { validateOnboarding } from "./validation";
+import { DEFAULT_AMOUNT_TO_BET } from "../users/defaults";
 
 const valid = {
   phoneNumber: "55 1234 5678",
@@ -103,7 +104,6 @@ describe("validateOnboarding", () => {
   it("requires every required field, with laneta-server's messages", () => {
     expect(details({})).toEqual([
       "phoneNumber is required",
-      "amountToBet is required",
       "timeToSpendMinutes is required",
       "alerts is required",
     ]);
@@ -114,7 +114,23 @@ describe("validateOnboarding", () => {
   });
 
   it("treats null like missing", () => {
-    expect(details({ ...valid, amountToBet: null })).toEqual(["amountToBet is required"]);
+    expect(details({ ...valid, timeToSpendMinutes: null })).toEqual(["timeToSpendMinutes is required"]);
+  });
+
+  describe("amountToBet default", () => {
+    it.each([
+      ["missing", undefined],
+      ["null", null],
+    ])("uses DEFAULT_AMOUNT_TO_BET (100) when amountToBet is %s", (_, amountToBet) => {
+      const r = validateOnboarding({ ...valid, amountToBet });
+      expect(DEFAULT_AMOUNT_TO_BET).toBe(100);
+      expect(r.ok && r.data.amountToBet).toBe(DEFAULT_AMOUNT_TO_BET);
+    });
+
+    it.each([0, 99.99, 500])("keeps a value that is sent: %j", (amountToBet) => {
+      const r = validateOnboarding({ ...valid, amountToBet });
+      expect(r.ok && r.data.amountToBet).toBe(amountToBet);
+    });
   });
 
   it.each([

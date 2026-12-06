@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_AMOUNT_TO_BET } from "../users/defaults";
 import { VALID_BETTING_BRANDS } from "./brands";
 import { normalizePhoneNumber, toPhoneCountry } from "./phone";
 
@@ -48,7 +49,10 @@ const onboardingSchema = z.object(
     })
     .nullish()
     .transform((country) => country ?? undefined),
-  amountToBet: requiredNumber("amountToBet"),
+  // Optional: missing or null → DEFAULT_AMOUNT_TO_BET. A value that is sent must be valid (0 is allowed).
+  amountToBet: requiredNumber("amountToBet")
+    .nullish()
+    .transform((amount) => amount ?? DEFAULT_AMOUNT_TO_BET),
   timeToSpendMinutes: requiredNumber("timeToSpendMinutes")
     .int("timeToSpendMinutes must be a whole number of minutes")
     .max(MAX_MINUTES_PER_DAY, `timeToSpendMinutes must be at most ${MAX_MINUTES_PER_DAY} (24 hours)`),
