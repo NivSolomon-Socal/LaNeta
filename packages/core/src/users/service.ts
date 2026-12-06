@@ -1,15 +1,21 @@
 import { Prisma, prisma, type PrismaClient } from "@laneta/db";
 import { AUTH_USER_SELECT, type AuthUser } from "./select";
+import { DEFAULT_AMOUNT_TO_BET } from "./defaults";
 import type { ClerkUserInput, ClerkUserUpdate } from "./types";
 
-// Defaults for a new user's preferences (same as laneta-server).
+// Defaults for a new user's preferences (same as laneta-server, except amountToBet:
+// 100 instead of 0).
 const DEFAULT_PREFERENCES = {
+  amountToBet: DEFAULT_AMOUNT_TO_BET,
   language: "spanish",
   alerts: true,
   sportsAlerts: true,
   weeklyDigest: false,
   promotions: true,
 } as const;
+
+// Same as the User.timeZone default in the Prisma schema.
+const DEFAULT_TIME_ZONE = "America/Mexico_City";
 
 class FreeSubscriptionMissingError extends Error {
   constructor() {
@@ -70,7 +76,7 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Clerk user.updated. Returns null when the user isn't in our database.
+ * Clerk user.updated. Returns null when the user isn't in our database or is deleted.
  * If the new email already belongs to another row, the email is left unchanged
  * and the other fields are still synced, so Clerk doesn't retry forever.
  */
@@ -84,7 +90,8 @@ export async function updateUserFromClerk(
     imageUrl: input.imageUrl,
     ...(input.lastSignedInAt && { lastSignedInAt: input.lastSignedInAt }),
   };
-  const where = { clerkId: input.clerkId };
+  // A deleted user keeps its row as history; Clerk changes to it are ignored.
+  const where = { clerkId: input.clerkId, status: "ACTIVE" as const };
 
   let count: number;
   try {
@@ -102,36 +109,74 @@ export async function updateUserFromClerk(
 }
 
 /**
- * Rows in other tables (e.g. campaigns, segments or Tremendous orders an admin created)
- * still point at the user, so the database refuses the delete. A retry can't fix it.
- */
-export class UserDeleteBlockedError extends Error {
-  constructor(readonly userId: string) {
-    super("User is still referenced by other rows and can't be deleted");
-    this.name = "UserDeleteBlockedError";
-  }
-}
-
-/**
- * Clerk user.deleted. Returns the deleted user's id and email, or null if absent.
- * Throws UserDeleteBlockedError when other rows still reference the user.
+ * Clerk user.deleted: soft delete. In one transaction:
+ * - the User row is kept for history with its core details (name, email, phone number,
+ *   time zone, attribution), and gets status DELETED, deletedAt, and onboardingCompleted false;
+ * - the user's comments are kept and marked removed (like a user removing their own
+ *   comment), so other users' replies, likes and reports under them stay;
+ * - every other row the user owns in other tables is deleted, and like/reply counters
+ *   on other users' comments are recounted;
+ * - a linked Telegram user is unlinked, not deleted.
+ *
+ * Kept on purpose: Tremendous orders (payout records; their link to the deleted
+ * station claim is cleared by the database), audit logs, campaigns and segments the
+ * user created as an admin, and other users' referredBy codes.
+ *
+ * Safe to repeat: the DELETED claim is the first write, so a second or simultaneous
+ * delivery finds no ACTIVE row and changes nothing.
+ *
+ * Returns the user's id and email, or null if absent or already deleted.
  */
 export async function deleteUserByClerkId(
   clerkId: string,
   db: PrismaClient = prisma,
 ): Promise<{ id: string; email: string } | null> {
-  const user = await db.user.findUnique({ where: { clerkId }, select: { id: true, email: true } });
-  if (!user) return null;
-  // Preferences cascade; other relations keep laneta-server's delete behaviour.
-  try {
-    await db.user.delete({ where: { id: user.id } });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
-      throw new UserDeleteBlockedError(user.id);
+  return db.$transaction(async (tx) => {
+    const [user] = await tx.user.updateManyAndReturn({
+      where: { clerkId, status: "ACTIVE" },
+      data: { status: "DELETED", deletedAt: new Date(), onboardingCompleted: false },
+      select: { id: true, email: true },
+    });
+    if (!user) return null;
+    const userId = user.id;
+
+    // Other users' comments whose counters change: ones this user liked or replied to.
+    const liked = await tx.commentLike.findMany({ where: { userId }, select: { commentId: true } });
+    const repliedTo = await tx.comment.findMany({
+      where: { userId, parentId: { not: null } },
+      select: { parentId: true },
+    });
+
+    // The user's comments stay as removed: deleting them would also delete other users'
+    // replies (and their likes and reports) under them.
+    await tx.comment.updateMany({ where: { userId, status: { not: "removed" } }, data: { status: "removed" } });
+    await tx.commentLike.deleteMany({ where: { userId } });
+    await tx.commentReport.deleteMany({ where: { userId } });
+    await tx.commentBan.deleteMany({ where: { userId } });
+
+    await tx.userPreferences.deleteMany({ where: { userId } });
+    await tx.emailLog.deleteMany({ where: { userId } });
+    await tx.watchlistItem.deleteMany({ where: { userId } });
+    await tx.pointTransaction.deleteMany({ where: { userId } });
+    await tx.userPoints.deleteMany({ where: { userId } });
+    await tx.userStation.deleteMany({ where: { userId } });
+    await tx.referralCode.deleteMany({ where: { userId } });
+    await tx.socialFollowClaim.deleteMany({ where: { userId } });
+    await tx.userPostSubmission.deleteMany({ where: { userId } });
+    await tx.telegramUser.updateMany({ where: { userId }, data: { userId: null } });
+
+    // Same rules as laneta-server: likesCount = likes, repliesCount = replies that aren't removed.
+    const touched = [...new Set([...liked.map((l) => l.commentId), ...repliedTo.map((r) => r.parentId as string)])];
+    if (touched.length > 0) {
+      await tx.$executeRaw`
+        UPDATE "Comment" c SET
+          "likesCount" = (SELECT count(*) FROM "CommentLike" l WHERE l."commentId" = c.id),
+          "repliesCount" = (SELECT count(*) FROM "Comment" r WHERE r."parentId" = c.id AND r.status <> 'removed')
+        WHERE c.id = ANY(${touched})`;
     }
-    throw error;
-  }
-  return user;
+
+    return user;
+  });
 }
 
 /** The email belongs to a row whose Clerk account still exists, so it can't be linked to another one. */
@@ -159,7 +204,8 @@ export interface LinkOptions {
  *    - it is an admin or superadmin → EmailInUseError, nothing changes. A new Clerk
  *      account must never inherit a staff role (e.g. from an admin whose user.deleted failed);
  *    - its Clerk account no longer exists (e.g. a user.deleted that never reached us)
- *      → linked to this Clerk id;
+ *      → linked to this Clerk id, with onboarding reset (not completed, no phone number,
+ *        default time zone);
  *    - its Clerk account still exists → EmailInUseError, nothing changes.
  * 3. Otherwise the user is created.
  */
@@ -189,6 +235,12 @@ export async function linkOrCreateUserFromClerk(
           firstName: input.firstName,
           lastName: input.lastName,
           imageUrl: input.imageUrl,
+          // A new Clerk account means a new person signing up: they go through onboarding
+          // again instead of inheriting the old account's answers.
+          onboardingCompleted: false,
+          onboardingCompletedAt: null,
+          phoneNumber: null,
+          timeZone: DEFAULT_TIME_ZONE,
         },
         select: AUTH_USER_SELECT,
       });

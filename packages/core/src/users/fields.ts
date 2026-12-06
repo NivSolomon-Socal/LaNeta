@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { VALID_BETTING_BRANDS } from "./brands";
-import { normalizePhoneNumber } from "./phone";
+import { normalizePhoneNumber, toPhoneCountry } from "./phone";
 
 // Field rules shared by onboarding (POST /api/user/onboarding) and profile
 // editing (PATCH /api/user/me), so both accept and reject the same values.
@@ -31,16 +31,37 @@ function canonicalTimeZone(tz: string): string | null {
   }
 }
 
+export const PHONE_NUMBER_ERROR = "phoneNumber must be a valid phone number";
+const PHONE_COUNTRY_ERROR = "phoneCountry must be a valid country code (e.g. MX, US, ES)";
+
+/** The phone number as typed, not yet checked: for schemas that read it with a phoneCountry. */
+export const rawPhoneNumberField = (mode: FieldMode) => z.string({ error: typeError("phoneNumber", "a string", mode) });
+
 /** Any phone format a user might type → E.164 (Mexico is the default country). */
 export const phoneNumberField = (mode: FieldMode) =>
-  z.string({ error: typeError("phoneNumber", "a string", mode) }).transform((value, ctx) => {
+  rawPhoneNumberField(mode).transform((value, ctx) => {
     const e164 = normalizePhoneNumber(value);
     if (!e164) {
-      ctx.addIssue({ code: "custom", message: "phoneNumber must be a valid phone number" });
+      ctx.addIssue({ code: "custom", message: PHONE_NUMBER_ERROR });
       return z.NEVER;
     }
     return e164;
   });
+
+/** Country for a number typed without "+" (ISO 3166-1 alpha-2, any case). Missing or null → undefined (Mexico). */
+export const phoneCountryField = () =>
+  z
+    .string(PHONE_COUNTRY_ERROR)
+    .transform((code, ctx) => {
+      const country = toPhoneCountry(code);
+      if (!country) {
+        ctx.addIssue({ code: "custom", message: PHONE_COUNTRY_ERROR });
+        return z.NEVER;
+      }
+      return country;
+    })
+    .nullish()
+    .transform((country) => country ?? undefined);
 
 export const nonNegativeNumberField = (field: string, mode: FieldMode) =>
   z

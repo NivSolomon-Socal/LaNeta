@@ -1,3 +1,4 @@
+import { DEFAULT_AMOUNT_TO_BET } from "./defaults";
 import type { AuthUser } from "./select";
 
 // Response shape of GET /api/user/me: laneta-server's formatUserResponse plus
@@ -14,7 +15,7 @@ export function formatUserResponse(user: AuthUser) {
     phoneNumber: user.phoneNumber ?? null,
     timeZone: user.timeZone ?? null,
     language: prefs?.language ?? "spanish",
-    amountToBet: prefs?.amountToBet ?? 0,
+    amountToBet: prefs?.amountToBet ?? DEFAULT_AMOUNT_TO_BET,
     timeToSpendMinutes: prefs?.timeToSpendMinutes ?? 60,
     alerts: prefs?.alerts ?? true,
     existingAccounts: prefs?.existingAccounts ?? [],

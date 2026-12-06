@@ -81,6 +81,18 @@ describe("POST /api/user/onboarding", () => {
     expect(row.onboardingCompletedAt).toBeInstanceOf(Date);
   });
 
+  it("200 without amountToBet: stores and returns the default (100)", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const { amountToBet: _omitted, ...body } = validBody;
+    const res = await POST(post(body), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.amountToBet).toBe(100);
+    const prefs = await testDb.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
+    expect(prefs.amountToBet).toBe(100);
+  });
+
   it("200 with an unusable browser time zone ('Etc/Unknown'): keeps the default", async () => {
     const user = await createTestUser();
     signInAs(user.clerkId);
@@ -123,6 +135,30 @@ describe("POST /api/user/onboarding", () => {
     // Nothing was saved.
     const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(row).toMatchObject({ onboardingCompleted: false, phoneNumber: null });
+  });
+
+  it("200 for a non-Mexican number typed locally with phoneCountry", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await POST(post({ ...validBody, phoneNumber: "612 34 56 78", phoneCountry: "ES" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.phoneNumber).toBe("+34612345678");
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(row.phoneNumber).toBe("+34612345678");
+  });
+
+  it("400 for an unknown phoneCountry", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await POST(post({ ...validBody, phoneNumber: "612 34 56 78", phoneCountry: "XX" }), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      success: false,
+      error: "Validation failed",
+      details: ["phoneCountry must be a valid country code (e.g. MX, US, ES)"],
+    });
   });
 
   it("400 when the body isn't JSON", async () => {

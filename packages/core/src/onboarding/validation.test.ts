@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { normalizePhoneNumber } from "../users/phone";
+import { normalizePhoneNumber, toPhoneCountry } from "../users/phone";
 import { validateOnboarding } from "./validation";
+import { DEFAULT_AMOUNT_TO_BET } from "../users/defaults";
 
 const valid = {
   phoneNumber: "55 1234 5678",
@@ -23,11 +24,43 @@ describe("normalizePhoneNumber", () => {
     ["+52 1 55 1234 5678", "+525512345678"], // legacy Mexican mobile "1"
     ["+5215512345678", "+525512345678"],
     ["0052 55 1234 5678", "+525512345678"],
+    ["0052 1 55 1234 5678", "+525512345678"],
     ["(55) 1234-5678", "+525512345678"],
-    ["+1 415 555 2671", "+14155552671"], // other countries need the +code
+    ["+1 415 555 2671", "+14155552671"],
     ["+44 20 7946 0958", "+442079460958"],
-  ])("%s -> %s", (input, expected) => {
+  ])("defaults to Mexico: %s -> %s", (input, expected) => {
     expect(normalizePhoneNumber(input)).toBe(expected);
+  });
+
+  // Local formats, read with the country the client picked.
+  it.each([
+    ["415 555 2671", "US", "+14155552671"],
+    ["(613) 555-0123", "CA", "+16135550123"],
+    ["612 34 56 78", "ES", "+34612345678"],
+    ["321 1234567", "CO", "+573211234567"],
+    ["11 15 1234 5678", "AR", "+5491112345678"], // national mobile "15" → international "9"
+    ["011 15 1234-5678", "AR", "+5491112345678"],
+    ["(11) 91234-5678", "BR", "+5511912345678"],
+    ["07400 123456", "GB", "+447400123456"],
+  ] as const)("%s in %s -> %s", (input, country, expected) => {
+    expect(normalizePhoneNumber(input, country)).toBe(expected);
+  });
+
+  it.each([
+    ["+44 20 7946 0958", "US"],
+    ["0044 20 7946 0958", "US"],
+    ["011 44 20 7946 0958", "US"], // the US international prefix
+  ] as const)("a country code in the number wins over the picked country: %s (%s)", (input, country) => {
+    expect(normalizePhoneNumber(input, country)).toBe("+442079460958");
+  });
+
+  it("checks the number against the picked country's numbering plan", () => {
+    expect(normalizePhoneNumber("81 1234 5678", "MX")).toBe("+528112345678");
+    expect(normalizePhoneNumber("81 1234 5678", "US")).toBeNull(); // 811 isn't a US area code
+  });
+
+  it("without a country, a foreign local number is read as Mexican (why clients should send phoneCountry or +)", () => {
+    expect(normalizePhoneNumber("415 555 2671")).toBe("+524155552671");
   });
 
   it.each(["", "   ", "12345", "abc", "+52 55 1234", "+999 1234567", "55 1234 5678 9999"])(
@@ -36,6 +69,15 @@ describe("normalizePhoneNumber", () => {
       expect(normalizePhoneNumber(input)).toBeNull();
     },
   );
+});
+
+describe("toPhoneCountry", () => {
+  it.each([["us", "US"], [" mx ", "MX"], ["ES", "ES"]])("%j -> %s", (input, expected) => {
+    expect(toPhoneCountry(input)).toBe(expected);
+  });
+  it.each(["", "XX", "USA", "Mexico"])("rejects %j", (input) => {
+    expect(toPhoneCountry(input)).toBeNull();
+  });
 });
 
 describe("validateOnboarding", () => {
@@ -62,7 +104,6 @@ describe("validateOnboarding", () => {
   it("requires every required field, with laneta-server's messages", () => {
     expect(details({})).toEqual([
       "phoneNumber is required",
-      "amountToBet is required",
       "timeToSpendMinutes is required",
       "alerts is required",
     ]);
@@ -73,7 +114,23 @@ describe("validateOnboarding", () => {
   });
 
   it("treats null like missing", () => {
-    expect(details({ ...valid, amountToBet: null })).toEqual(["amountToBet is required"]);
+    expect(details({ ...valid, timeToSpendMinutes: null })).toEqual(["timeToSpendMinutes is required"]);
+  });
+
+  describe("amountToBet default", () => {
+    it.each([
+      ["missing", undefined],
+      ["null", null],
+    ])("uses DEFAULT_AMOUNT_TO_BET (100) when amountToBet is %s", (_, amountToBet) => {
+      const r = validateOnboarding({ ...valid, amountToBet });
+      expect(DEFAULT_AMOUNT_TO_BET).toBe(100);
+      expect(r.ok && r.data.amountToBet).toBe(DEFAULT_AMOUNT_TO_BET);
+    });
+
+    it.each([0, 99.99, 500])("keeps a value that is sent: %j", (amountToBet) => {
+      const r = validateOnboarding({ ...valid, amountToBet });
+      expect(r.ok && r.data.amountToBet).toBe(amountToBet);
+    });
   });
 
   it.each([
@@ -126,8 +183,45 @@ describe("validateOnboarding", () => {
 
   it("reports several problems at once", () => {
     expect(details({ ...valid, phoneNumber: "x", alerts: 1 })).toEqual([
-      "phoneNumber must be a valid phone number",
       "alerts must be a boolean",
+      "phoneNumber must be a valid phone number",
     ]);
+  });
+
+  describe("phoneCountry", () => {
+    it("reads a local number with the picked country and doesn't return phoneCountry", () => {
+      const r = validateOnboarding({ ...valid, phoneNumber: "415 555 2671", phoneCountry: "us" });
+      expect(r).toEqual({ ok: true, data: { ...valid, phoneNumber: "+14155552671" } });
+    });
+
+    it("is ignored when the number has a country code", () => {
+      const r = validateOnboarding({ ...valid, phoneNumber: "+52 55 1234 5678", phoneCountry: "US" });
+      expect(r.ok && r.data.phoneNumber).toBe("+525512345678");
+    });
+
+    it.each([undefined, null])("defaults to Mexico when %j", (phoneCountry) => {
+      const r = validateOnboarding({ ...valid, phoneCountry });
+      expect(r.ok && r.data.phoneNumber).toBe("+525512345678");
+    });
+
+    it("rejects a number that isn't valid in the picked country", () => {
+      expect(details({ ...valid, phoneNumber: "81 1234 5678", phoneCountry: "US" })).toEqual([
+        "phoneNumber must be a valid phone number",
+      ]);
+    });
+
+    it.each(["XX", "USA", "", 52, true])("rejects an invalid country code %j, without a second phone error", (phoneCountry) => {
+      expect(details({ ...valid, phoneCountry })).toEqual([
+        "phoneCountry must be a valid country code (e.g. MX, US, ES)",
+      ]);
+    });
+
+    it("still reports phoneNumber is required alongside a bad country", () => {
+      const { phoneNumber: _omit, ...rest } = valid;
+      expect(details({ ...rest, phoneCountry: "XX" })).toEqual([
+        "phoneNumber is required",
+        "phoneCountry must be a valid country code (e.g. MX, US, ES)",
+      ]);
+    });
   });
 });

@@ -38,6 +38,8 @@ export const POST = withAuth(
       const result = await completeOnboarding(auth.user.id, validation.data);
       // Another request finished onboarding between our check and the write.
       if (result.status === "already_completed") return jsonError(400, "Onboarding already completed");
+      // The user was deleted between our check and the write.
+      if (result.status === "not_found") return jsonError(404, "User not found");
 
       return Response.json({
         success: true,

@@ -243,7 +243,7 @@ describe("PATCH /api/user/me", () => {
 
     const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
     expect(row.firstName).not.toBe("Lu");
-    expect(row.preferences?.amountToBet).toBe(0);
+    expect(row.preferences?.amountToBet).not.toBe(999);
   });
 
   it("400 with the first problem as error and all of them in details", async () => {
