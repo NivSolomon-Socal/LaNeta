@@ -12,7 +12,7 @@
 `db-changes` added `User.status` (`ACTIVE`/`DELETED`) and `deletedAt` for soft delete, and its `MIGRATION.md` row says the delete logic follows after auth. On `main`, Clerk `user.deleted` still hard-deleted the row; when other rows referenced the user (a segment, a Tremendous order) the delete failed and the row stayed as it was, still `ACTIVE` with onboarding completed. The onboarding PR review asked that a deleted user no longer has onboarding completed.
 
 ## Goals
-1. On `user.deleted` the User row is kept, with its core details (name, email, attribution), as `status: DELETED` with `deletedAt` and `onboardingCompleted: false`.
+1. On `user.deleted` the User row is kept, with its core details (name, email, phone number, time zone, attribution), as `status: DELETED` with `deletedAt` and `onboardingCompleted: false`.
 2. Every row the user owns in other tables is deleted: the same data laneta-server's hard delete removed through cascades.
 3. Like and reply counters on other users' comments stay correct.
 4. A repeated or simultaneous delivery changes nothing.
@@ -21,7 +21,7 @@
 ## Non-goals
 - Clearing the user's personal details on the row: decided by the user, the row keeps them for history.
 - An admin "restore user" action.
-- `phoneNumber`: it exists only on `onboarding` for now and is kept like the other details, so neither PR needs a follow-up.
+- Clearing `email`, `phoneNumber` or `timeZone` on delete: decided by the user, they stay on the row. `phoneNumber` exists only on `onboarding` for now; the delete never writes it, so it is kept there too.
 
 ## Anti-goals
 - A delete that leaves rows the user owned in other tables (checked by tests, including one that reads the database's foreign keys).
@@ -62,9 +62,9 @@ No migration: `status`, `deletedAt` and the partial unique index on `email` (`AC
 
 ## Verification
 - `pnpm test --force` 95/95 on 2026-12-06 (core 23, api 70, db 2); lint ✅ · build ✅ · `tsc` ✅ for core and api.
-- Core tests on the real test DB: core details kept and onboarding reset; one row in every owned table deleted, counters recounted, Telegram unlinked, Tremendous order / segment / campaign / audit log kept; repeat and 5 simultaneous deliveries delete once; `user.updated` ignores a deleted user; the same email signs up again as a new `ACTIVE` row; every foreign key to `User` is listed as deleted, unlinked or kept.
+- Core tests on the real test DB: core details kept (name, email, avatar, time zone, attribution) and onboarding reset; one row in every owned table deleted, counters recounted, Telegram unlinked, Tremendous order / segment / campaign / audit log kept; repeat and 5 simultaneous deliveries delete once; `user.updated` ignores a deleted user; the same email signs up again as a new `ACTIVE` row; every foreign key to `User` is listed as deleted, unlinked or kept.
 - API tests: `user.deleted` keeps the row as `DELETED` and removes preferences; a user referenced by a segment is soft-deleted (200) and the segment kept; a repeated delivery is acknowledged and changes nothing.
 
 ## Open issues & follow-ups
 - Any future query that lists users (admin, campaigns, segments) must filter on `status` or show deleted users on purpose.
-- `onboarding` adds `phoneNumber`; it is kept on delete, so nothing to add when both are merged.
+- `onboarding` adds `phoneNumber`; it is kept on delete (no code change needed). Once both PRs are on `main`, add `phoneNumber` to the "keeps the row with its core details" test (marked with a comment there).

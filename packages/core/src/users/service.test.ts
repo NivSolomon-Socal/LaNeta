@@ -163,13 +163,20 @@ describe("deleteUserByClerkId", () => {
     expect(rows.map((r) => r.ref).sort()).toEqual([...DELETED, ...UNLINKED, ...KEPT].sort());
   });
 
+  // phoneNumber is added by the onboarding PR: once both are on main, set and check it here too.
   it("keeps the row with its core details as DELETED and resets onboarding", async () => {
     const data = input();
     const { user } = await createUserFromClerk(data, db);
     const completedAt = new Date("2026-11-01T10:00:00Z");
     await db.user.update({
       where: { id: user.id },
-      data: { onboardingCompleted: true, onboardingCompletedAt: completedAt, clickId: "clk_1", network: "meta" },
+      data: {
+        onboardingCompleted: true,
+        onboardingCompletedAt: completedAt,
+        timeZone: "America/Tijuana",
+        clickId: "clk_1",
+        network: "meta",
+      },
     });
 
     expect(await deleteUserByClerkId(data.clerkId, db)).toEqual({ id: user.id, email: user.email });
@@ -181,6 +188,7 @@ describe("deleteUserByClerkId", () => {
       firstName: "Ana",
       lastName: "López",
       imageUrl: "https://img.example/a.png",
+      timeZone: "America/Tijuana",
       clickId: "clk_1",
       network: "meta",
       status: "DELETED",

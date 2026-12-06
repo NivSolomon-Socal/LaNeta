@@ -104,8 +104,8 @@ export async function updateUserFromClerk(
 
 /**
  * Clerk user.deleted: soft delete. In one transaction:
- * - the User row is kept with its core details (name, email, phone, attribution) for
- *   history, and gets status DELETED, deletedAt, and onboardingCompleted false;
+ * - the User row is kept for history with its core details (name, email, phone number,
+ *   time zone, attribution), and gets status DELETED, deletedAt, and onboardingCompleted false;
  * - every row the user owns in other tables is deleted (same data laneta-server's
  *   hard delete removed through cascades), and like/reply counters on other users'
  *   comments are recounted;
