@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `build-log-format` |
 | **PR** | [#17](https://github.com/NivSolomon-Socal/LaNeta/pull/17) → `main` |
-| **Dates** | started 2026-12-02 |
+| **Dates** | started 2026-12-02 · merged 2026-12-02 (17:36 UTC, merge commit `bdebb4b`) |
 | **Depends on** | Build log (#14) |
 
 ## Why
