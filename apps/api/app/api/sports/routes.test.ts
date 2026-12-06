@@ -265,3 +265,119 @@ describe("configuration from env", () => {
     }
   });
 });
+
+describe("input limits", () => {
+  const x = (n: number) => "a".repeat(n);
+
+  it.each<[string, Call, () => ReturnType<typeof vi.fn>]>([
+    ["sportCode of 20 characters", () => eventsForSport(req("/x"), ctx({ sportCode: x(20) })), () => api.feed.eventsForSport],
+    ["leagueId of 40 characters", () => eventsForLeague(req("/x"), ctx({ sportCode: "FOOT", leagueId: x(40) })), () => api.feed.eventsForLeague],
+    ["eventId of 40 characters", () => eventMarkets(req("/x"), ctx({ eventId: x(40) })), () => api.eventMarkets],
+    ["marketType of 20 characters", () => eventOdds(req(`/x?marketType=${x(20)}`), ctx({ eventId: "1" })), () => api.feed.eventOdds],
+    ["ids with _ and -", () => eventsForLeague(req("/x"), ctx({ sportCode: "E_SPORT", leagueId: "lec_2026-spring" })), () => api.feed.eventsForLeague],
+  ])("accepts a %s", async (_name, call, method) => {
+    expect((await call()).status).toBe(200);
+    expect(method()).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, Call, string]>([
+    ["sportCode of 21 characters", () => eventsForSport(req("/x"), ctx({ sportCode: x(21) })), "Invalid sportCode: must be letters, digits or _ (max 20)"],
+    ["sportCode with -", () => marketTypes(req("/x"), ctx({ sportCode: "FO-OT" })), "Invalid sportCode: must be letters, digits or _ (max 20)"],
+    ["leagueId of 41 characters", () => eventsForLeague(req("/x"), ctx({ sportCode: "FOOT", leagueId: x(41) })), "Invalid leagueId: must be letters, digits, _ or - (max 40)"],
+    ["eventId of 41 characters", () => eventOdds(req("/x?marketType=MRES"), ctx({ eventId: x(41) })), "Invalid eventId: must be letters, digits, _ or - (max 40)"],
+    ["marketType of 21 characters", () => matchMarkets(req(`/x?marketType=${x(21)}`), ctx({ sportCode: "FOOT" })), "Invalid marketType: must be letters, digits or _ (max 20)"],
+    ["empty marketType", () => eventOdds(req("/x?marketType="), ctx({ eventId: "1" })), "marketType query parameter is required"],
+    ["sportCode on the old odds-types alias", () => oddsTypes(req("/x"), ctx({ sportCode: "FOOT;" })), "Invalid sportCode: must be letters, digits or _ (max 20)"],
+    ["a bad id is reported before an unknown vendor", () => eventsForSport(req("/x?vendor=nope"), ctx({ sportCode: "FO OT" })), "Invalid sportCode: must be letters, digits or _ (max 20)"],
+  ])("400 for a %s, nothing called", async (_name, call, message) => {
+    const res = await call();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: message });
+    for (const fn of allMocks()) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("an empty marketType falls back to the old mktSort", async () => {
+    await eventOdds(req("/x?marketType=&mktSort=MRES"), ctx({ eventId: "1" }));
+    expect(api.feed.eventOdds).toHaveBeenCalledWith("1", "MRES");
+  });
+
+  it("search is capped at 100 characters; an empty one is not sent", async () => {
+    await eventMarkets(req(`/x?search=${"s".repeat(150)}`), ctx({ eventId: "1" }));
+    await eventMarkets(req("/x?search="), ctx({ eventId: "2" }));
+    expect(api.eventMarkets).toHaveBeenNthCalledWith(1, "1", "s".repeat(100));
+    expect(api.eventMarkets).toHaveBeenNthCalledWith(2, "2", undefined);
+  });
+
+  it("an unknown vendor on a raw-feed route is a 400, not a 501", async () => {
+    quiet();
+    const res = await list(req("/x?vendor=other"));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: 'Unknown vendor "other". Allowed values: vendor-a, vendor-b' });
+  });
+});
+
+describe("more GET /api/top-events options", () => {
+  it.each<[string, string, Record<string, string>]>([
+    ["days with a fraction", "?days=2.9", { days: "2" }],
+    ["negative days", "?days=-3", { days: "1" }],
+    ["days 7 kept", "?days=7", { days: "7" }],
+    ["empty days ignored", "?days=", {}],
+    ["timezone trimmed", "?timezone=%20UTC%20", { timezone: "UTC" }],
+    ["blank timezone ignored", "?timezone=%20", {}],
+    ["empty odds / ai are on", "?odds=&ai=", { odds: "true", ai: "true" }],
+  ])("%s", async (_name, query, options) => {
+    expect((await topEvents(req(`/api/top-events${query}`))).status).toBe(200);
+    expect(api.topEvents).toHaveBeenCalledWith(options);
+  });
+
+  it("an invalid timezone is a 400 even for an unknown vendor (checked first)", async () => {
+    const res = await topEvents(req("/api/top-events?timezone=Nowhere/City&vendor=nope"));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "Invalid timezone: must be an IANA time zone, e.g. America/Mexico_City" });
+  });
+});
+
+describe("errors on every kind of route", () => {
+  it.each<[string, () => ReturnType<typeof vi.fn>, Call]>([
+    ["a raw-feed route", () => api.feed.matchMarkets, () => matchMarkets(req("/x?marketType=MRES"), ctx({ sportCode: "FOOT" }))],
+    ["event markets", () => api.eventMarkets, () => eventMarkets(req("/x"), ctx({ eventId: "1" }))],
+  ])("500 without internals for an unexpected error on %s", async (_name, method, call) => {
+    quiet();
+    method().mockRejectedValue(new Error("db password=hunter2"));
+    const res = await call();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Internal server error" });
+  });
+
+  it("404 from the provider passes through with our message", async () => {
+    quiet();
+    api.eventMarkets.mockRejectedValue(new SportsError(404, "Not found", { upstreamStatus: 404, upstreamMessage: "No event 999 at Vendor A" }));
+    const res = await eventMarkets(req("/x"), ctx({ eventId: "999" }));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ success: false, error: "Not found" });
+  });
+
+  it("a 503 without retryAfter sends no Retry-After header", async () => {
+    quiet();
+    api.feed.marketTypes.mockRejectedValue(new SportsError(503, "Sports service is not responding"));
+    const res = await marketTypes(req("/x"), ctx({ sportCode: "FOOT" }));
+    expect(res.headers.get("retry-after")).toBeNull();
+    expect(await res.json()).toEqual({ success: false, error: "Sports service is not responding" });
+  });
+
+  it("503 when not configured, on the neutral routes too", async () => {
+    quiet();
+    const saved = process.env.SPORTS_API_KEY;
+    setSportsRegistry(undefined);
+    delete process.env.SPORTS_API_KEY;
+    try {
+      for (const res of [await topEvents(req("/api/top-events")), await eventMarkets(req("/x"), ctx({ eventId: "1" }))]) {
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual({ success: false, error: "Sports service is not configured" });
+      }
+    } finally {
+      if (saved === undefined) delete process.env.SPORTS_API_KEY;
+      else process.env.SPORTS_API_KEY = saved;
+    }
+  });
+});

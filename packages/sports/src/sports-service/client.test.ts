@@ -96,3 +96,59 @@ describe("createSportsServiceClient", () => {
     expect(fetch.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
   });
 });
+
+describe("createSportsServiceClient: more upstream cases", () => {
+  it("strips every trailing slash from the base URL and asks for JSON", async () => {
+    const fetch = vi.fn(async () => json({ success: true }));
+    await createSportsServiceClient({ baseUrl: "https://sports.example///", apiKey: "k", fetch }).get("/api/sports/list");
+    const [url, init] = fetch.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(url).toBe("https://sports.example/api/sports/list");
+    expect(new Headers(init.headers).get("accept")).toBe("application/json");
+  });
+
+  it("sends no query string when every value is undefined", async () => {
+    const { fetch, api } = client(() => json({ success: true }));
+    await api.get("/x", { vendor: undefined });
+    expect(fetch.mock.calls[0]![0]).toBe("https://sports.example/x");
+  });
+
+  it.each([
+    ["422", 422, 502, "Sports service rejected the request"],
+    ["409", 409, 502, "Sports service rejected the request"],
+    ["502", 502, 502, "Invalid response from sports service"],
+    ["504", 504, 502, "Invalid response from sports service"],
+  ])("maps upstream %s to our %s", async (_name, upstream, status, message) => {
+    const error = await caught(client(() => json({ success: false, error: { message: "Vendor A broke" } }, upstream)).api.get("/x"));
+    expect(error).toMatchObject({ status, message, upstreamStatus: upstream, upstreamMessage: "Vendor A broke", retryAfter: null });
+  });
+
+  it("only 429 and 503 carry retryAfter (a 404 with Retry-After doesn't)", async () => {
+    const response = new Response(JSON.stringify({ success: false, error: "gone" }), { status: 404, headers: { "retry-after": "10" } });
+    const error = await caught(client(() => response).api.get("/x"));
+    expect(error).toMatchObject({ status: 404, retryAfter: null });
+  });
+
+  it.each([
+    ["0 seconds", "0"],
+    ["an HTTP date in the past", new Date(Date.now() - 60_000).toUTCString()],
+    ["a negative number", "-5"],
+  ])("Retry-After of %s falls back to 30", async (_name, header) => {
+    const response = new Response("{}", { status: 503, headers: { "retry-after": header } });
+    expect((await caught(client(() => response).api.get("/x"))).retryAfter).toBe(30);
+  });
+
+  it("an empty body is an invalid response (502)", async () => {
+    const error = await caught(client(() => new Response("", { status: 200 })).api.get("/x"));
+    expect(error).toMatchObject({ status: 502, message: "Invalid response from sports service", upstreamStatus: 200 });
+  });
+
+  it("a JSON null body is an invalid response (502)", async () => {
+    const error = await caught(client(() => json(null)).api.get("/x"));
+    expect(error).toMatchObject({ status: 502, message: "Invalid response from sports service", upstreamMessage: null });
+  });
+
+  it("an error object with non-string fields logs nothing from them", async () => {
+    const error = await caught(client(() => json({ success: false, error: { message: 42, source: { a: 1 } } }, 400)).api.get("/x"));
+    expect(error).toMatchObject({ status: 502, message: "Sports service rejected the request", source: null, upstreamMessage: null });
+  });
+});
