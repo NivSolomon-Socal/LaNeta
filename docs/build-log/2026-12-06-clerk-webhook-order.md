@@ -7,8 +7,8 @@
 | **PR** | [#24](https://github.com/NivSolomon-Socal/LaNeta/pull/24) → `main` |
 | **Dates** | started 2026-12-06 |
 | **Last updated** | 2026-12-06 |
-| **Last logged commit** | `11e2766` clerk-webhook-order: user.updated syncs Clerk's current user, not the event payload |
-| **Tests** | db 2, core 122, api 88 (2026-12-06) |
+| **Last logged commit** | `66e39eb` clerk-webhook-order: retry user.updated's Clerk call on 429 and 5xx |
+| **Tests** | db 2, core 122, api 96 (2026-12-06) |
 | **Depends on** | auth (Clerk webhook, `updateUserFromClerk`), user soft delete (`updateUserFromClerk` only updates `ACTIVE` rows); both on `main` |
 
 ## Why
@@ -18,6 +18,7 @@ Clerk sends webhooks through Svix, which doesn't deliver them in order and retri
 1. However `user.updated` events are ordered or retried, the row ends up with Clerk's current name, image, verified primary email and last sign-in.
 2. An event for a user deleted in Clerk since is acknowledged (200) and changes nothing.
 3. If Clerk can't be reached, nothing is written and Svix retries (500).
+4. A brief Clerk error (429 or 5xx) is retried in the request, so the update isn't delayed until Svix's next attempt.
 
 ## Non-goals
 - Ordering for `user.created` and `user.deleted`: `user.created` already links or creates idempotently, and `user.deleted` is final (a deleted row is never updated again).
@@ -37,12 +38,13 @@ Who picked it: the user, from Claude's recommendation.
 ### Webhook (`POST /api/webhooks/clerk`, `user.updated`)
 1. `currentClerkUserUpdate(event.data.id)`: `clerkClient().users.getUser(id)` mapped by `clerkUserUpdateFromUser`. The payload's fields aren't used.
 2. Clerk answers 404 → `null` → logged `gone from Clerk; ignored`, 200.
-3. Any other Clerk error → thrown → the handler's existing 500 path (logged with the Svix delivery id); Svix retries.
+3. Clerk answers 429 or 5xx → retried by `withClerkRetry` after 200ms, then 1s (3 tries). Still failing, or any other error → thrown → the handler's existing 500 path (logged with the Svix delivery id); Svix retries.
 4. Otherwise `updateUserFromClerk(update)` as before: only `ACTIVE` rows, email skipped on a unique conflict.
 
 ### `apps/api/lib/clerk.ts`
 - `clerkUserUpdateFromUser(user)`: name and image (missing → `""`), verified primary email only (unverified → left out, the stored one is kept), `lastSignInAt` → `Date`.
-- `currentClerkUserUpdate(clerkId)`: the fetch above.
+- `currentClerkUserUpdate(clerkId)`: the fetch above, through `withClerkRetry`.
+- `withClerkRetry(call, delaysMs = [200, 1000])`: retries only Clerk API errors with status 429 or 5xx; 404, other 4xx and non-Clerk errors (e.g. a network failure) are thrown at once; after the last try, the last error is thrown. About 1.2s at worst, well inside Svix's response timeout. `clerkUserExists` (user.created, `/me`) doesn't use it.
 - `clerkUserUpdateFromJSON` removed (no other user).
 
 ### Config
@@ -53,6 +55,14 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 - The fix lives in `apps/api/lib/clerk.ts` next to the other Clerk mappers, not in `@laneta/core` (2026-12-06).
 
 ## Changelog
+
+### 2026-12-06: quick retry on 429 and 5xx
+- **Why:** a brief Clerk error made the update wait for Svix's next attempt (seconds to hours). **Asked by:** the user.
+- **Changed:** `withClerkRetry` in `apps/api/lib/clerk.ts`; `currentClerkUserUpdate` uses it. A longer outage still ends in 500 and a Svix retry.
+- **Commits:** `66e39eb` clerk-webhook-order: retry user.updated's Clerk call on 429 and 5xx
+- **Files:** `apps/api/lib/clerk.ts`, `apps/api/lib/clerk.test.ts`, `apps/api/app/api/webhooks/clerk/route.test.ts`.
+- **Tests:** api 88 → 96. New: `withClerkRetry` retries 429/500/503, gives up after 3 tries with the last error, doesn't retry 404, 400 or a non-Clerk error; webhook: one 503 then 200 and synced. The Clerk-unreachable test now checks 3 calls.
+- **Checked:** `pnpm lint`, `pnpm test`, `pnpm build` green.
 
 ### 2026-12-06: PR opened
 - **Why:** ready for review. **Asked by:** the user.
@@ -70,15 +80,17 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 | Path | Role |
 |---|---|
 | `apps/api/app/api/webhooks/clerk/route.ts` | `user.updated` fetches the current user before syncing |
-| `apps/api/lib/clerk.ts` | `currentClerkUserUpdate`, `clerkUserUpdateFromUser` |
+| `apps/api/lib/clerk.ts` | `currentClerkUserUpdate`, `clerkUserUpdateFromUser`, `withClerkRetry` |
 | `apps/api/app/api/webhooks/clerk/route.test.ts` | Clerk mock holds each user's current state; order, 404 and outage tests |
 
 - Commits, oldest first:
   - `11e2766` 2026-12-06 clerk-webhook-order: user.updated syncs Clerk's current user, not the event payload
   - `e3d0061` 2026-12-06 clerk-webhook-order: build log and MIGRATION.md
+  - `2de2df7` 2026-12-06 clerk-webhook-order: build log - PR opened
+  - `66e39eb` 2026-12-06 clerk-webhook-order: retry user.updated's Clerk call on 429 and 5xx
 
 ## Verification
-`pnpm lint`, `tsc --noEmit`, `pnpm test` (db 2, core 122, api 88) and `pnpm build` green on 2026-12-06. Not checked against live Clerk: the tests mock `users.getUser`.
+`pnpm lint`, `tsc --noEmit`, `pnpm test` (db 2, core 122, api 96) and `pnpm build` green on 2026-12-06. Not checked against live Clerk: the tests mock `users.getUser`.
 
 ## Open issues & follow-ups
 - A live check with a real Clerk webhook (e.g. via `/manual-test`) before or after deploy.
