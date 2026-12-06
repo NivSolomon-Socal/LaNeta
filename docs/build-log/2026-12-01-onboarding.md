@@ -26,7 +26,7 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - The pre-2019 Mexican mobile `+52 1 …` is normalized.
   - No mobile-only check: libphonenumber can't reliably tell mobile from landline (US/CA and MX share formats). Mobile/ownership comes with SMS verification.
 - Deliberate fixes over the old server:
-  - Completion is atomic: simultaneous submissions can't both succeed.
+  - Completion is atomic: simultaneous submissions can't both succeed. The transaction holds only the two writes (the claim and the preferences upsert); the user is read back after it commits, so the row lock is held as briefly as possible.
   - Time zones are stored in canonical spelling. An unusable one (unknown, empty, `null`, e.g. the browser's `Etc/Unknown`) is ignored and the stored time zone is kept, as in the old server, so it never blocks onboarding.
   - `timeToSpendMinutes` must be a whole number from 0 to 1440. Decimals or huge values now give 400 instead of 500.
   - Duplicate brands are stored once.
@@ -47,8 +47,10 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - onboarding: unusable time zones are ignored instead of failing; records updated
   - onboarding: validate phone numbers from any country, with an optional `phoneCountry` for local formats
   - onboarding: reset onboarding when a deleted user's row is linked to a new Clerk account (`linkOrCreateUserFromClerk` in `@laneta/core/users`)
+  - onboarding: shorter completion transaction (read the user back after commit)
 
 ## Verification
+- `pnpm test --force` 192/192 on 2026-12-06 after shortening the completion transaction (core 108, api 82, db 2); `tsc` ✅ for core and api.
 - `pnpm --filter @laneta/core test` 108/108 on 2026-12-06 after the onboarding reset on re-signup; `tsc` ✅ for core and api.
 - `pnpm test` 191/191 on 2026-12-06 after adding international phone validation (core 107, api 82, db 2); lint ✅ · build ✅.
 - Earlier: `pnpm test` 157/157 on 2026-12-03, after updating from `main` (core 75, api 80, db 2); first run 120/120. This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.
