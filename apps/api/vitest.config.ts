@@ -9,5 +9,9 @@ export default defineConfig({
     environment: "node",
     include: ["**/*.test.ts"],
     exclude: ["node_modules", ".next"],
+    // Migrates + seeds laneta_test and points DATABASE_URL at it.
+    globalSetup: ["@laneta/db/testing/global-setup"],
+    // Integration tests share one database; run files one at a time.
+    fileParallelism: false,
   },
 });

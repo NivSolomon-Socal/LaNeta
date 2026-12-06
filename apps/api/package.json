@@ -11,6 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@clerk/backend": "3.34.0",
+    "@laneta/core": "workspace:*",
     "@laneta/db": "workspace:*",
     "@laneta/sports": "workspace:*",
     "next": "16.4.6",
@@ -20,6 +22,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
+    "svix": "2.11.2",
     "typescript": "6.0.3",
     "vitest": "^5.1.2"
   }
