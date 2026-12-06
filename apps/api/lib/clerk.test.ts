@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   clerkUserInputFromJSON,
   clerkUserInputFromUser,
-  clerkUserUpdateFromJSON,
+  clerkUserUpdateFromUser,
   signupMethodFromProvider,
 } from "./clerk";
 
@@ -75,14 +75,43 @@ describe("clerkUserInputFromJSON", () => {
   });
 });
 
-describe("clerkUserUpdateFromJSON", () => {
-  it("leaves the email out when the primary is not verified, so the stored one is kept", () => {
-    const emails = [{ id: "em_2", email_address: "new@example.com", verification: { status: "unverified" } }];
-    expect(clerkUserUpdateFromJSON(userJSON({ email_addresses: emails } as Partial<UserJSON>)).email).toBeUndefined();
+function sdkUser(overrides: Record<string, unknown> = {}): User {
+  return {
+    id: "user_1",
+    firstName: "Ana",
+    lastName: null,
+    imageUrl: "https://img/a.png",
+    primaryEmailAddressId: "em_2",
+    emailAddresses: [
+      { id: "em_1", emailAddress: "other@example.com", verification: { status: "verified" } },
+      { id: "em_2", emailAddress: "Primary@Example.com", verification: { status: "verified" } },
+    ],
+    externalAccounts: [],
+    unsafeMetadata: {},
+    lastSignInAt: null,
+    ...overrides,
+  } as unknown as User;
+}
+
+describe("clerkUserUpdateFromUser", () => {
+  it("maps the backend SDK user, with empty strings for missing names", () => {
+    expect(clerkUserUpdateFromUser(sdkUser())).toEqual({
+      clerkId: "user_1",
+      email: "Primary@Example.com",
+      firstName: "Ana",
+      lastName: "",
+      imageUrl: "https://img/a.png",
+      lastSignedInAt: undefined,
+    });
   });
 
-  it("converts last_sign_in_at to a Date", () => {
-    const update = clerkUserUpdateFromJSON(userJSON({ last_sign_in_at: 1_764_590_400_000 }));
+  it("leaves the email out when the primary is not verified, so the stored one is kept", () => {
+    const emails = [{ id: "em_2", emailAddress: "new@example.com", verification: { status: "unverified" } }];
+    expect(clerkUserUpdateFromUser(sdkUser({ emailAddresses: emails })).email).toBeUndefined();
+  });
+
+  it("converts lastSignInAt to a Date", () => {
+    const update = clerkUserUpdateFromUser(sdkUser({ lastSignInAt: 1_764_590_400_000 }));
     expect(update.lastSignedInAt?.toISOString()).toBe(new Date(1_764_590_400_000).toISOString());
   });
 });

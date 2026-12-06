@@ -5,7 +5,7 @@ import {
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
-import { clerkUserExists, clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
+import { clerkUserExists, clerkUserInputFromJSON, currentClerkUserUpdate } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +53,15 @@ export async function POST(req: Request): Promise<Response> {
         break;
       }
       case "user.updated": {
-        const user = await updateUserFromClerk(clerkUserUpdateFromJSON(event.data));
+        // The payload can be older than what we stored (deliveries aren't ordered and a
+        // failed one is retried later), so sync Clerk's current state instead of it.
+        const update = await currentClerkUserUpdate(event.data.id);
+        if (!update) {
+          // Known case, 200: deleted in Clerk since; its user.deleted event handles our row.
+          console.info(`[clerk-webhook] user.updated ${event.data.id} (gone from Clerk; ignored)`);
+          break;
+        }
+        const user = await updateUserFromClerk(update);
         console.info(`[clerk-webhook] user.updated ${event.data.id} (${user ? "synced" : "not found"})`);
         break;
       }
