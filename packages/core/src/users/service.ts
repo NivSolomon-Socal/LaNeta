@@ -106,9 +106,10 @@ export async function updateUserFromClerk(
  * Clerk user.deleted: soft delete. In one transaction:
  * - the User row is kept for history with its core details (name, email, phone number,
  *   time zone, attribution), and gets status DELETED, deletedAt, and onboardingCompleted false;
- * - every row the user owns in other tables is deleted (same data laneta-server's
- *   hard delete removed through cascades), and like/reply counters on other users'
- *   comments are recounted;
+ * - the user's comments are kept and marked removed (like a user removing their own
+ *   comment), so other users' replies, likes and reports under them stay;
+ * - every other row the user owns in other tables is deleted, and like/reply counters
+ *   on other users' comments are recounted;
  * - a linked Telegram user is unlinked, not deleted.
  *
  * Kept on purpose: Tremendous orders (payout records; their link to the deleted
@@ -140,11 +141,12 @@ export async function deleteUserByClerkId(
       select: { parentId: true },
     });
 
-    // Deleting the user's comments also deletes the replies, likes and reports under them.
+    // The user's comments stay as removed: deleting them would also delete other users'
+    // replies (and their likes and reports) under them.
+    await tx.comment.updateMany({ where: { userId, status: { not: "removed" } }, data: { status: "removed" } });
     await tx.commentLike.deleteMany({ where: { userId } });
     await tx.commentReport.deleteMany({ where: { userId } });
     await tx.commentBan.deleteMany({ where: { userId } });
-    await tx.comment.deleteMany({ where: { userId } });
 
     await tx.userPreferences.deleteMany({ where: { userId } });
     await tx.emailLog.deleteMany({ where: { userId } });

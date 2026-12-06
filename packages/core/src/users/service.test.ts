@@ -128,7 +128,6 @@ describe("deleteUserByClerkId", () => {
   // Every column that references User.id, and what a soft delete does with it.
   // The guard test below fails when a new one appears, so its data can't be left behind.
   const DELETED = [
-    "Comment.userId",
     "CommentBan.userId",
     "CommentLike.userId",
     "CommentReport.userId",
@@ -143,6 +142,7 @@ describe("deleteUserByClerkId", () => {
     "WatchlistItem.userId",
   ];
   const UNLINKED = ["TelegramUser.userId"];
+  const MARKED_REMOVED = ["Comment.userId"];
   const KEPT = [
     "AuditLog.adminId",
     "Campaign.createdById",
@@ -152,7 +152,7 @@ describe("deleteUserByClerkId", () => {
     "TremendousOrder.userId",
   ];
 
-  it("every column that references User is either deleted, unlinked or kept on purpose", async () => {
+  it("every column that references User is deleted, unlinked, marked removed or kept on purpose", async () => {
     const rows = await db.$queryRaw<{ ref: string }[]>`
       SELECT src.relname || '.' || a.attname AS ref
       FROM pg_constraint c
@@ -160,7 +160,7 @@ describe("deleteUserByClerkId", () => {
       JOIN pg_namespace n ON n.oid = src.relnamespace
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
       WHERE c.contype = 'f' AND c.confrelid = '"User"'::regclass AND n.nspname = 'public'`;
-    expect(rows.map((r) => r.ref).sort()).toEqual([...DELETED, ...UNLINKED, ...KEPT].sort());
+    expect(rows.map((r) => r.ref).sort()).toEqual([...DELETED, ...UNLINKED, ...MARKED_REMOVED, ...KEPT].sort());
   });
 
   // phoneNumber is added by the onboarding PR: once both are on main, set and check it here too.
@@ -198,7 +198,7 @@ describe("deleteUserByClerkId", () => {
     expect(row.deletedAt).toBeInstanceOf(Date);
   });
 
-  it("deletes every row the user owns in other tables, unlinks Telegram, keeps payout and admin records", async () => {
+  it("deletes every row the user owns in other tables, marks their comments removed, unlinks Telegram, keeps payout and admin records", async () => {
     const data = input();
     const { user } = await createUserFromClerk(data, db);
     const { user: other } = await createUserFromClerk(input(), db);
@@ -207,18 +207,19 @@ describe("deleteUserByClerkId", () => {
     const eventId = `evt_${suffix}`;
 
     // Comments: the user likes, replies to and reports another user's comment;
-    // another user replies to and likes the user's own comment.
+    // another user replies to, likes and reports the user's own comment.
     const othersComment = await db.comment.create({
       data: { eventId, userId: other.id, content: "other", likesCount: 1, repliesCount: 1 },
     });
     await db.commentLike.create({ data: { commentId: othersComment.id, userId } });
     await db.comment.create({ data: { eventId, userId, parentId: othersComment.id, content: "my reply" } });
     await db.commentReport.create({ data: { commentId: othersComment.id, userId, reason: "spam" } });
-    const ownComment = await db.comment.create({ data: { eventId, userId, content: "mine" } });
+    const ownComment = await db.comment.create({ data: { eventId, userId, content: "mine", likesCount: 1, repliesCount: 1 } });
     const othersReply = await db.comment.create({
       data: { eventId, userId: other.id, parentId: ownComment.id, content: "reply to you" },
     });
     await db.commentLike.create({ data: { commentId: ownComment.id, userId: other.id } });
+    await db.commentReport.create({ data: { commentId: ownComment.id, userId: other.id, reason: "spam" } });
     await db.commentBan.create({ data: { userId, bannedBy: other.id } });
 
     await db.emailLog.create({ data: { userId, subject: "Hola", recipient: user.email } });
@@ -265,7 +266,6 @@ describe("deleteUserByClerkId", () => {
 
       const where = { userId };
       expect({
-        comments: await db.comment.count({ where }),
         commentLikes: await db.commentLike.count({ where }),
         commentReports: await db.commentReport.count({ where }),
         commentBans: await db.commentBan.count({ where }),
@@ -279,7 +279,6 @@ describe("deleteUserByClerkId", () => {
         postSubmissions: await db.userPostSubmission.count({ where }),
         preferences: await db.userPreferences.count({ where }),
       }).toEqual({
-        comments: 0,
         commentLikes: 0,
         commentReports: 0,
         commentBans: 0,
@@ -294,8 +293,19 @@ describe("deleteUserByClerkId", () => {
         preferences: 0,
       });
 
-      // The reply under the user's deleted comment goes with it (as in laneta-server).
-      expect(await db.comment.count({ where: { id: othersReply.id } })).toBe(0);
+      // The user's comments stay, marked removed; what other users wrote under them stays.
+      expect(await db.comment.findMany({ where, select: { status: true } })).toEqual([
+        { status: "removed" },
+        { status: "removed" },
+      ]);
+      expect(await db.comment.findUniqueOrThrow({ where: { id: othersReply.id } })).toMatchObject({ status: "active" });
+      expect(await db.comment.findUniqueOrThrow({ where: { id: ownComment.id } })).toMatchObject({
+        content: "mine",
+        likesCount: 1,
+        repliesCount: 1,
+      });
+      expect(await db.commentLike.count({ where: { commentId: ownComment.id } })).toBe(1);
+      expect(await db.commentReport.count({ where: { commentId: ownComment.id } })).toBe(1);
       // The other user's comment survives, with counters recounted.
       expect(await db.comment.findUniqueOrThrow({ where: { id: othersComment.id } })).toMatchObject({
         likesCount: 0,
