@@ -2,12 +2,15 @@ import { z } from "zod";
 import {
   amountToBetField,
   booleanField,
-  emailPreferencesField,
   existingAccountsField,
   issueMessages,
-  phoneNumberField,
+  lenientEmailPreferencesField,
+  phoneCheck,
+  phoneCountryField,
+  profileTimeZoneField,
+  rawPhoneNumberField,
   timeToSpendMinutesField,
-  timeZoneField,
+  withNormalizedPhone,
 } from "../users/fields";
 
 const LANGUAGES = ["spanish", "english"] as const;
@@ -28,17 +31,21 @@ const profileSchema = z.object(
   {
     firstName: nameField("firstName", 1).optional(),
     lastName: nameField("lastName", 0).optional(),
-    phoneNumber: phoneNumberField("optional").optional(),
-    timeZone: timeZoneField().optional(),
+    // Checked against phoneCountry (missing → Mexico) by phoneCheck below.
+    phoneNumber: rawPhoneNumberField("optional").optional(),
+    phoneCountry: phoneCountryField(),
+    timeZone: profileTimeZoneField().optional(),
     language: z.enum(LANGUAGES, "language must be spanish or english").optional(),
     existingAccounts: existingAccountsField().optional(),
     amountToBet: amountToBetField("optional").optional(),
     timeToSpendMinutes: timeToSpendMinutesField("optional").optional(),
     alerts: booleanField("alerts", "optional").optional(),
-    emailPreferences: emailPreferencesField().optional(),
+    emailPreferences: lenientEmailPreferencesField().optional(),
   },
   { error: "Request body must be a JSON object" },
-);
+)
+  .refine(...phoneCheck)
+  .transform(withNormalizedPhone);
 
 export type ProfileUpdate = z.output<typeof profileSchema>;
 

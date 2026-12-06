@@ -7,12 +7,12 @@ import {
   existingAccountsField,
   issueMessages,
   lenientTimeZoneField,
-  PHONE_NUMBER_ERROR,
+  phoneCheck,
   phoneCountryField,
   rawPhoneNumberField,
   timeToSpendMinutesField,
+  withNormalizedPhone,
 } from "../users/fields";
-import { normalizePhoneNumber, toPhoneCountry } from "../users/phone";
 
 // Unknown top-level fields are ignored (as before); unknown email preferences are rejected.
 const onboardingSchema = z.object(
@@ -35,24 +35,9 @@ const onboardingSchema = z.object(
   },
   { error: "Request body must be a JSON object" },
 )
-  // Runs even when other fields failed (so every problem is reported at once), but only
-  // when phoneNumber is a string and phoneCountry is absent or valid: otherwise those
-  // fields already have their own error.
-  .refine((d) => normalizePhoneNumber(d.phoneNumber, d.phoneCountry) !== null, {
-    message: PHONE_NUMBER_ERROR,
-    path: ["phoneNumber"],
-    when: ({ value }) => {
-      if (typeof value !== "object" || value === null) return false;
-      const { phoneNumber, phoneCountry } = value as { phoneNumber?: unknown; phoneCountry?: unknown };
-      const countryOk = phoneCountry == null || (typeof phoneCountry === "string" && toPhoneCountry(phoneCountry) !== null);
-      return typeof phoneNumber === "string" && countryOk;
-    },
-  })
-  // Stored as E.164. phoneCountry is only an input hint: the number itself carries the country.
-  .transform(({ phoneCountry, ...data }) => ({
-    ...data,
-    phoneNumber: normalizePhoneNumber(data.phoneNumber, phoneCountry) as string,
-  }));
+  .refine(...phoneCheck)
+  // Stored as E.164; the required phoneNumber passed phoneCheck, so it is a string.
+  .transform((data) => withNormalizedPhone(data) as Omit<typeof data, "phoneCountry">);
 
 export type OnboardingInput = z.output<typeof onboardingSchema>;
 

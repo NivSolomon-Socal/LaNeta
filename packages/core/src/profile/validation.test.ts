@@ -48,7 +48,15 @@ describe("validateProfileUpdate", () => {
     });
   });
 
-  it.each([{}, { somethingElse: 1 }, { emailPreferences: {} }])("rejects an update with nothing to change: %j", (body) => {
+  it.each([
+    {},
+    { somethingElse: 1 },
+    { emailPreferences: {} },
+    { emailPreferences: null },
+    { emailPreferences: "all" },
+    { emailPreferences: { sms: true } },
+    { phoneCountry: "US" },
+  ])("rejects an update with nothing to change: %j", (body) => {
     expect(profileDetails(body)).toEqual(["No valid fields to update"]);
   });
 
@@ -65,19 +73,51 @@ describe("validateProfileUpdate", () => {
     [{ lastName: null }, "lastName must be a string"],
     [{ phoneNumber: "12345" }, "phoneNumber must be a valid phone number"],
     [{ phoneNumber: null }, "phoneNumber must be a string"],
-    [{ timeZone: "hello" }, "timeZone must be a valid IANA time zone (e.g. America/Mexico_City)"],
+    [{ phoneNumber: "81 1234 5678", phoneCountry: "US" }, "phoneNumber must be a valid phone number"],
+    [{ phoneNumber: "55 1234 5678", phoneCountry: "XX" }, "phoneCountry must be a valid country code (e.g. MX, US, ES)"],
+    [{ timeZone: "" }, "timeZone must be a string up to 64 characters"],
+    [{ timeZone: 5 }, "timeZone must be a string up to 64 characters"],
+    [{ timeZone: null }, "timeZone must be a string up to 64 characters"],
+    [{ timeZone: "x".repeat(65) }, "timeZone must be a string up to 64 characters"],
     [{ language: "french" }, "language must be spanish or english"],
     [{ amountToBet: -1 }, "amountToBet must be a non-negative number"],
     [{ amountToBet: null }, "amountToBet must be a non-negative number"],
     [{ timeToSpendMinutes: 90.5 }, "timeToSpendMinutes must be a whole number of minutes"],
     [{ timeToSpendMinutes: 1441 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
     [{ alerts: "yes" }, "alerts must be a boolean"],
-    [{ emailPreferences: "all" }, "emailPreferences must be an object"],
-    [{ emailPreferences: { sms: true } }, "emailPreferences.sms is not a valid preference"],
-    [{ emailPreferences: { weeklyDigest: 1 } }, "emailPreferences.weeklyDigest must be a boolean"],
+    [{ emailPreferences: { weeklyDigest: 1 } }, "weeklyDigest must be a boolean"],
     [{ existingAccounts: ["fakebook"] }, expect.stringMatching(/^existingAccounts must contain valid brand names/)],
   ])("rejects %j", (body, message) => {
     expect(profileDetails(body)).toEqual([message]);
+  });
+
+  it("reads a number typed without + with the picked phoneCountry", () => {
+    expect(validateProfileUpdate({ phoneNumber: "202 555 0123", phoneCountry: "us" })).toEqual({
+      ok: true,
+      data: { phoneNumber: "+12025550123" },
+    });
+  });
+
+  it("lets a country code in the number win over phoneCountry", () => {
+    expect(validateProfileUpdate({ phoneNumber: "+52 55 1234 5678", phoneCountry: "US" })).toEqual({
+      ok: true,
+      data: { phoneNumber: "+525512345678" },
+    });
+  });
+
+  it("drops a time zone string it doesn't know and saves the rest", () => {
+    expect(validateProfileUpdate({ firstName: "Lu", timeZone: "Etc/Unknown" })).toEqual({
+      ok: true,
+      data: { firstName: "Lu" },
+    });
+  });
+
+  it("ignores a null or non-object emailPreferences and unknown keys, as laneta-server did", () => {
+    expect(validateProfileUpdate({ alerts: false, emailPreferences: null })).toEqual({ ok: true, data: { alerts: false } });
+    expect(validateProfileUpdate({ emailPreferences: { promotions: true, oddsAlerts: false } })).toEqual({
+      ok: true,
+      data: { emailPreferences: { promotions: true } },
+    });
   });
 
   it("reports several problems at once", () => {
