@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `db-changes` |
-| **PR** | [#18](https://github.com/NivSolomon-Socal/LaNeta/pull/18) → `main` (squash and merge) |
-| **Dates** | started 2026-12-03 |
+| **PR** | [#18](https://github.com/NivSolomon-Socal/LaNeta/pull/18) → `main` (planned as squash and merge; merged with a merge commit, `6469005`) |
+| **Dates** | started 2026-12-03 · merged 2026-12-03 (13:14 UTC) |
 | **Depends on** | Postgres + Prisma (#2) |
 
 ## Why
