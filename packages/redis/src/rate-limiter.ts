@@ -65,21 +65,44 @@ export class RedisRateLimiter implements RateLimiter {
   }
 }
 
+/** How often MemoryRateLimiter drops entries whose window has ended. */
+const SWEEP_INTERVAL_MS = 60_000;
+
 /**
  * In-process limiter with the same behavior. Counts only within one process,
  * so use it for tests and local runs without Redis, not for production.
+ * Entries whose window has ended are dropped at most once a minute, so memory
+ * follows the callers active right now, not every caller since startup.
  */
 export class MemoryRateLimiter implements RateLimiter {
-  private readonly counts = new Map<string, { window: number; count: number }>();
+  private readonly counts = new Map<string, { window: number; windowSeconds: number; count: number }>();
+  private lastSweep: number;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = Date.now) {
+    this.lastSweep = now();
+  }
+
+  /** Number of tracked keys (tests). */
+  get size(): number {
+    return this.counts.size;
+  }
 
   async hit(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
-    const { index, retryAfter } = windowOf(this.now(), windowSeconds);
+    const now = this.now();
+    this.sweep(now);
+    const { index, retryAfter } = windowOf(now, windowSeconds);
     const mapKey = `${windowSeconds}:${key}`;
     const entry = this.counts.get(mapKey);
     const count = entry && entry.window === index ? entry.count + 1 : 1;
-    this.counts.set(mapKey, { window: index, count });
+    this.counts.set(mapKey, { window: index, windowSeconds, count });
     return result(count, limit, retryAfter);
+  }
+
+  private sweep(now: number): void {
+    if (now - this.lastSweep < SWEEP_INTERVAL_MS) return;
+    this.lastSweep = now;
+    for (const [mapKey, entry] of this.counts) {
+      if (entry.window < windowOf(now, entry.windowSeconds).index) this.counts.delete(mapKey);
+    }
   }
 }

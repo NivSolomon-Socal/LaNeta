@@ -61,6 +61,41 @@ describe.each<[string, (now: () => number) => RateLimiter]>([
   });
 });
 
+describe("MemoryRateLimiter memory", () => {
+  it("drops entries whose window has ended", async () => {
+    const { c, now } = clock();
+    const limiter = new MemoryRateLimiter(now);
+    for (let i = 0; i < 1_000; i++) await limiter.hit(`ip:${i}`, 100, 60);
+    expect(limiter.size).toBe(1_000);
+
+    c.now += 60_000; // next window, and a sweep is due
+    await limiter.hit("ip:current", 100, 60);
+    expect(limiter.size).toBe(1);
+  });
+
+  it("keeps entries whose (longer) window is still open", async () => {
+    const { c, now } = clock();
+    const limiter = new MemoryRateLimiter(now);
+    await limiter.hit("strict", 2, 60 * 60);
+    await limiter.hit("strict", 2, 60 * 60);
+    await limiter.hit("general", 100, 60);
+
+    c.now += 60_000; // the 60 s window ended; the hour-long one hasn't
+    expect((await limiter.hit("strict", 2, 60 * 60)).allowed).toBe(false);
+    expect(limiter.size).toBe(1);
+  });
+
+  it("sweeps at most once a minute", async () => {
+    const { c, now } = clock();
+    const limiter = new MemoryRateLimiter(now);
+    c.now += 60_000;
+    await limiter.hit("a", 10, 1); // sweep runs now (nothing to drop)
+    c.now += 5_000; // "a" has expired, but the next sweep isn't due
+    await limiter.hit("b", 10, 1);
+    expect(limiter.size).toBe(2);
+  });
+});
+
 describe("RedisRateLimiter keys", () => {
   it("expire with the window", async () => {
     const prefix = `test:${randomUUID()}:`;

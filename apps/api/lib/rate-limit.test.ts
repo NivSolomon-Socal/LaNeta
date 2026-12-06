@@ -88,6 +88,38 @@ describe("checkRateLimit", () => {
     expect((await checkRateLimit(request(), RATE_LIMITS.strict)).blocked).toBeNull();
   });
 
+  describe("without IP headers", () => {
+    const noIp = () => new Request("http://localhost/api/user/me");
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("isn't counted outside production", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      for (let i = 0; i < 150; i++) {
+        const check = await checkRateLimit(noIp(), RATE_LIMITS.general);
+        expect(check.blocked).toBeNull();
+        expect(check.headers).toEqual({});
+      }
+    });
+
+    it("shares one limit in production", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      for (let i = 0; i < 100; i++) expect((await checkRateLimit(noIp(), RATE_LIMITS.general)).blocked).toBeNull();
+      expect((await checkRateLimit(noIp(), RATE_LIMITS.general)).blocked?.status).toBe(429);
+    });
+
+    it("still counts a custom key (e.g. the signed-in user)", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      for (let i = 0; i < 2; i++) await checkRateLimit(noIp(), RATE_LIMITS.strict, "user:a");
+      expect((await checkRateLimit(noIp(), RATE_LIMITS.strict, "user:a")).blocked?.status).toBe(429);
+    });
+
+    it("leaves requests with an IP limited as before", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      for (let i = 0; i < 100; i++) await checkRateLimit(request(), RATE_LIMITS.general);
+      expect((await checkRateLimit(request(), RATE_LIMITS.general)).blocked?.status).toBe(429);
+    });
+  });
+
   it("keeps policies apart for the same caller", async () => {
     for (let i = 0; i < 2; i++) await checkRateLimit(request(), RATE_LIMITS.strict);
     expect((await checkRateLimit(request(), RATE_LIMITS.strict)).blocked).not.toBeNull();

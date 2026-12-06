@@ -71,6 +71,31 @@ export type RateLimitCheck =
   /** Allowed: add these headers to the response. */
   | { blocked: null; headers: Record<string, string> };
 
+let warnedUnknownIp = false;
+
+/**
+ * Key for a request limited by IP, or null to skip counting it.
+ * Without X-Real-IP / X-Forwarded-For every such request would share one
+ * "ip:unknown" bucket and block each other. Outside production (local runs,
+ * scripts) they aren't counted. In production they still share the bucket:
+ * Railway always sets X-Real-IP, so a missing IP means a misconfiguration,
+ * and the API must not go unprotected because of it.
+ */
+function ipKey(req: Request): string | null {
+  const ip = clientIp(req);
+  if (ip !== "unknown") return `ip:${ip}`;
+  const production = process.env.NODE_ENV === "production";
+  if (!warnedUnknownIp) {
+    warnedUnknownIp = true;
+    console.warn(
+      production
+        ? "[rate-limit] request without X-Real-IP / X-Forwarded-For; all such requests share one limit"
+        : "[rate-limit] request without X-Real-IP / X-Forwarded-For; not rate limited outside production",
+    );
+  }
+  return production ? "ip:unknown" : null;
+}
+
 /**
  * Counts one request against `policy` for `key` (default: the caller's IP).
  * Signed-in routes pass `user:<id>`, so people sharing an IP (mobile carriers)
@@ -79,9 +104,9 @@ export type RateLimitCheck =
 export async function checkRateLimit(
   req: Request,
   policy: RateLimitPolicy,
-  key: string = `ip:${clientIp(req)}`,
+  key: string | null = ipKey(req),
 ): Promise<RateLimitCheck> {
-  if (!rateLimitEnabled()) return { blocked: null, headers: {} };
+  if (!rateLimitEnabled() || key === null) return { blocked: null, headers: {} };
 
   const result = await rateLimiter().hit(`${policy.name}:${key}`, policy.limit, policy.windowSeconds);
   const headers: Record<string, string> = {
@@ -125,7 +150,7 @@ export function withRateLimit<C>(
   options: { key?: (req: Request) => string } = {},
 ): Handler<C> {
   return async (req, ctx) => {
-    const { blocked, headers } = await checkRateLimit(req, policy, options.key?.(req));
+    const { blocked, headers } = await checkRateLimit(req, policy, options.key ? options.key(req) : ipKey(req));
     if (blocked) return blocked;
     return withHeaders(await handler(req, ctx), headers);
   };
