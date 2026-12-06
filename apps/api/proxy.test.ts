@@ -40,6 +40,38 @@ describe("proxy: general rate limit", () => {
     expect((await call("/api/user/me", "198.51.100.2")).status).toBe(200); // another IP
   });
 
+  describe("internal calls with X-API-Key (no X-Real-IP, like the worker on the private network)", () => {
+    const KEY = "internal-test-key-0123456789";
+    const internal = (key: string) =>
+      proxy(new NextRequest("http://localhost/api/user/me", { headers: { "x-api-key": key } }));
+
+    beforeEach(() => {
+      process.env.INTERNAL_API_KEY = KEY;
+    });
+    afterEach(() => {
+      delete process.env.INTERNAL_API_KEY;
+    });
+
+    it("never limits a valid key, and doesn't count it", async () => {
+      for (let i = 0; i < 150; i++) {
+        const res = await internal(KEY);
+        expect(res.headers.get("x-middleware-next")).toBe("1");
+        expect(res.headers.get("X-RateLimit-Limit")).toBeNull();
+      }
+    });
+
+    it("still limits a wrong key (all such calls share the 'unknown' bucket)", async () => {
+      for (let i = 0; i < 100; i++) await internal("wrong-key");
+      expect((await internal("wrong-key")).status).toBe(429);
+    });
+
+    it("still limits when INTERNAL_API_KEY isn't configured", async () => {
+      delete process.env.INTERNAL_API_KEY;
+      for (let i = 0; i < 100; i++) await internal(KEY);
+      expect((await internal(KEY)).status).toBe(429);
+    });
+  });
+
   it("keeps webhooks and health open even after the limit is used up", async () => {
     for (let i = 0; i < 101; i++) await call("/api/user/me");
     const webhook = await call("/api/webhooks/clerk");
