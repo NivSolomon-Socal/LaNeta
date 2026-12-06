@@ -4,7 +4,9 @@ import type { OnboardingInput } from "./validation";
 
 export type CompleteOnboardingResult =
   | { status: "completed"; user: AuthUser }
-  | { status: "already_completed" };
+  | { status: "already_completed" }
+  // No ACTIVE user with this id: never existed, removed, or soft-deleted (status DELETED).
+  | { status: "not_found" };
 
 /**
  * Saves the onboarding answers and marks onboarding complete, atomically.
@@ -14,8 +16,9 @@ export type CompleteOnboardingResult =
  * The transaction holds only the two writes; the user is read back after it
  * commits, so the row lock is released as early as possible.
  *
- * 0 rows claimed also covers a user id that doesn't exist. The route rules that
- * out first (no user row → 404), so here it only means "already completed".
+ * Only ACTIVE users are claimed: a deleted user never gets onboarding completed,
+ * even if it was deleted after the route's auth check. When nothing is claimed, a
+ * second read tells "already completed" apart from "no active user" (not_found).
  */
 export async function completeOnboarding(
   userId: string,
@@ -24,7 +27,7 @@ export async function completeOnboarding(
 ): Promise<CompleteOnboardingResult> {
   const claimed = await db.$transaction(async (tx) => {
     const { count } = await tx.user.updateMany({
-      where: { id: userId, onboardingCompleted: false },
+      where: { id: userId, status: "ACTIVE", onboardingCompleted: false },
       data: {
         onboardingCompleted: true,
         onboardingCompletedAt: new Date(),
@@ -53,7 +56,10 @@ export async function completeOnboarding(
 
     return true;
   });
-  if (!claimed) return { status: "already_completed" };
+  if (!claimed) {
+    const active = await db.user.findFirst({ where: { id: userId, status: "ACTIVE" }, select: { id: true } });
+    return active ? { status: "already_completed" } : { status: "not_found" };
+  }
 
   const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
   return { status: "completed", user };

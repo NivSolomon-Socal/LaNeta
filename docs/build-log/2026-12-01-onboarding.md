@@ -31,6 +31,7 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - `timeToSpendMinutes` must be a whole number from 0 to 1440. Decimals or huge values now give 400 instead of 500.
   - Duplicate brands are stored once.
   - Non-object JSON bodies get a validation error.
+  - A deleted user (status `DELETED`) never gets onboarding completed. `completeOnboarding` only updates ACTIVE users, so this holds even if the user is deleted after the route's auth check; that case now returns 404 "User not found" instead of 400 "Onboarding already completed".
   - A deleted user who signs up again doesn't keep their old onboarding. If `user.deleted` never removed the row (the webhook didn't arrive, or other rows still reference the user), a new Clerk account with the same email gets linked to the old row. That link now sets `onboardingCompleted: false`, clears `onboardingCompletedAt` and `phoneNumber`, and puts `timeZone` back to its default. Before, the user skipped onboarding. laneta-server's upsert had the same bug.
 - `GET /api/user/me` also returns `phoneNumber` (additive).
 - Out of scope: the onboarding page with phone input (moves with `apps/client`), SMS verification + uniqueness, the PostHog `onboarding_completed` event.
@@ -47,10 +48,12 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
   - onboarding: unusable time zones are ignored instead of failing; records updated
   - onboarding: validate phone numbers from any country, with an optional `phoneCountry` for local formats
   - onboarding: reset onboarding when a deleted user's row is linked to a new Clerk account (`linkOrCreateUserFromClerk` in `@laneta/core/users`)
+  - onboarding: only ACTIVE users can complete onboarding; `completeOnboarding` returns `not_found` for a missing or deleted user (route → 404)
   - onboarding: shorter completion transaction (read the user back after commit)
 
 ## Verification
 - `pnpm test --force` 192/192 on 2026-12-06 after shortening the completion transaction (core 108, api 82, db 2); `tsc` ✅ for core and api.
+- `pnpm --filter @laneta/core test` 109/109 and `pnpm --filter @laneta/api test` 82/82 on 2026-12-06 after limiting onboarding to ACTIVE users; `tsc` ✅ for core and api · lint ✅.
 - `pnpm --filter @laneta/core test` 108/108 on 2026-12-06 after the onboarding reset on re-signup; `tsc` ✅ for core and api.
 - `pnpm test` 191/191 on 2026-12-06 after adding international phone validation (core 107, api 82, db 2); lint ✅ · build ✅.
 - Earlier: `pnpm test` 157/157 on 2026-12-03, after updating from `main` (core 75, api 80, db 2); first run 120/120. This includes 5 simultaneous submissions on the real test DB, where exactly 1 wins. Lint 4/4 · build ✅.

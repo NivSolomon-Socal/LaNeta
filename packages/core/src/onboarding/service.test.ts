@@ -104,7 +104,18 @@ describe("completeOnboarding", () => {
     expect((await completeOnboarding(b.id, input, db)).status).toBe("completed");
   });
 
-  it("returns already_completed for an unknown user id", async () => {
-    expect(await completeOnboarding(randomUUID(), input, db)).toEqual({ status: "already_completed" });
+  it("returns not_found for an unknown user id", async () => {
+    expect(await completeOnboarding(randomUUID(), input, db)).toEqual({ status: "not_found" });
+  });
+
+  it("never completes onboarding for a deleted user: returns not_found and changes nothing", async () => {
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { status: "DELETED", deletedAt: new Date() } });
+
+    expect(await completeOnboarding(user.id, input, db)).toEqual({ status: "not_found" });
+
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row).toMatchObject({ onboardingCompleted: false, onboardingCompletedAt: null, phoneNumber: null });
+    expect(row.preferences?.amountToBet).not.toBe(750);
   });
 });
