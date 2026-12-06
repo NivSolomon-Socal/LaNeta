@@ -20,3 +20,4 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 12 | 2026-12-02 | [Approval rules](2026-12-02-approval-rules.md) | ✅ merged | #16 | Open PRs and merge (incl. `git merge` between branches) only after explicit approval; enforced with `ask` rules |
 | 13 | 2026-12-02 | [Build log format](2026-12-02-build-log-format.md) | 🟡 PR open | #17 | Design-doc layout for new step files: why, goals / non-goals / anti-goals, approaches, design, ops, calls made by Claude |
 | 14 | 2026-12-03 | [DB changes](2026-12-03-db-changes.md) | 🟡 PR open | #18 | Removes admin reports, support tickets (campaigns stay); user status (`DELETED`); exact decimals for points and price; real user foreign keys; case-insensitive unique email |
+| 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | 🟡 PR open | #21 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding |

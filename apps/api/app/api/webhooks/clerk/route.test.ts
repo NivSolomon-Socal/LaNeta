@@ -195,22 +195,20 @@ describe("POST /api/webhooks/clerk — events", () => {
     logged.mockRestore();
   });
 
-  it("user.deleted blocked by rows that still reference the user is logged and answered 200; the user is kept", async () => {
+  it("user.deleted of a user other rows still reference (e.g. a segment they created) soft-deletes it: 200, the segment is kept", async () => {
     const user = await createTestUser({ role: "admin" });
     const segment = await testDb.segment.create({
       data: { name: `seg_${randomUUID()}`, audienceType: "filter", audienceConfig: {}, createdById: user.id },
     });
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const res = await POST(
         signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
       );
 
       expect(res.status).toBe(200);
-      expect(logged).toHaveBeenCalledWith(expect.stringContaining(`user ${user.id} is still referenced by other rows`));
-      expect(await testDb.user.count({ where: { id: user.id } })).toBe(1);
+      expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).status).toBe("DELETED");
+      expect(await testDb.segment.count({ where: { id: segment.id } })).toBe(1);
     } finally {
-      logged.mockRestore();
       await testDb.segment.delete({ where: { id: segment.id } });
     }
   });
@@ -288,13 +286,27 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(res.status).toBe(200);
   });
 
-  it("user.deleted removes the user", async () => {
+  it("user.deleted keeps the row as DELETED with its details and removes the user's preferences", async () => {
     const user = await createTestUser();
     const res = await POST(
       signedRequest({ type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } }),
     );
     expect(res.status).toBe(200);
-    expect(await testDb.user.count({ where: { id: user.id } })).toBe(0);
+    expect(await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
+      email: user.email,
+      status: "DELETED",
+    });
+    expect(await testDb.userPreferences.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it("a repeated user.deleted is acknowledged and changes nothing", async () => {
+    const user = await createTestUser();
+    const event = { type: "user.deleted", data: { id: user.clerkId, object: "user", deleted: true } };
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    const { deletedAt } = await testDb.user.findUniqueOrThrow({ where: { id: user.id } });
+
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).deletedAt).toEqual(deletedAt);
   });
 
   it("acknowledges event types it doesn't handle", async () => {
