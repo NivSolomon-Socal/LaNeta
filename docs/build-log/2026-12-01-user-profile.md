@@ -7,8 +7,8 @@
 | **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
 | **Last updated** | 2026-12-06 |
-| **Last logged commit** | `4f59c6e` user-profile: PATCH /me takes phoneCountry; timeZone and emailPreferences as in laneta-server |
-| **Tests** | db 2, core 186, api 107 (2026-12-06) |
+| **Last logged commit** | `2cfd4c4` user-profile: PATCH /me pushes the name to Clerk inside the update transaction |
+| **Tests** | db 2, core 189, api 107 (2026-12-06) |
 | **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06) |
 
 ## Goal
@@ -69,6 +69,19 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
 
+### 2026-12-06: `PATCH /me` pushes the name to Clerk inside the update transaction
+- **Why:** the name went to Clerk before the database write and was never undone. If the write failed, Clerk kept the new name, the client got 500 and the preference changes from the same request were lost. **Asked by:** the user (from the branch review).
+- **Changed:** `updateProfile(userId, input, { beforeCommit }, db)` runs `beforeCommit` inside its transaction after every write and before the commit; the route passes the Clerk name update.
+  - Clerk fails → rollback, 502 `Failed to update profile with auth provider`, nothing saved (unchanged contract).
+  - A write fails → Clerk is never called, 500. Before: Clerk had already changed.
+  - Clerk succeeds but the commit fails (rare) → 500; the `user.updated` webhook still mirrors the name.
+  - Transaction timeout 10s (Prisma default 5s) for the Clerk call; the user's row stays locked for that call.
+- **Not changed here:** `user.updated` webhooks arriving out of order can write an older name over a newer one. That is auth's webhook code on `main` and doesn't depend on this branch; proposed as its own branch (`clerk-webhook-order`, read the current user from Clerk on each event), not started.
+- **Commits:** `2cfd4c4` user-profile: PATCH /me pushes the name to Clerk inside the update transaction
+- **Files:** `packages/core/src/profile/service.ts` (`beforeCommit`, `UpdateProfileOptions`), `apps/api/app/api/user/me/route.ts` (`ClerkUpdateError` → 502), `packages/core/src/profile/service.test.ts`.
+- **Tests:** core 186 → 189: `beforeCommit` runs once after the writes (the change isn't visible outside the transaction yet), throwing rolls back user and preferences, a failed write never runs it. The API test "502 and nothing saved when Clerk rejects the name change" now checks the rollback.
+- **Checked:** `pnpm lint`, `tsc --noEmit` in core and api, tests green: db 2, core 189, api 107.
+
 ### 2026-12-06: `PATCH /me` phone country, time zone and email preferences
 - **Why:** a review of the branch after the merge below found that `PATCH /me` read every phone number as Mexican, and rejected `timeZone` and `emailPreferences` values that laneta-server accepted. **Asked by:** the user.
 - **Changed:**
@@ -81,7 +94,7 @@ Newest first. The sections above are from the earlier layout and are not rewritt
 - **Files:** `packages/core/src/users/fields.ts` (phone check, `profileTimeZoneField`, `lenientEmailPreferencesField`), `packages/core/src/profile/validation.ts`, `packages/core/src/onboarding/validation.ts` (uses the shared phone check), `packages/core/src/profile/validation.test.ts`, `MIGRATION.md`.
 - **Tests:** core 175 → 186: phone with `phoneCountry`, country code winning, invalid country, the time zone 400 cases and unknown zone dropped, ignored `emailPreferences` values and keys.
 - **Checked:** `pnpm lint`, `tsc --noEmit` in core and api, `pnpm test` green: db 2, core 186, api 107.
-- **Still open from the review:** `phoneNumber` can't be cleared with `null`; a name sent to Clerk stays changed if the DB write then fails; `timeToSpendMinutes` ≤ 1440 is stricter than laneta-server.
+- **Still open from the review:** `phoneNumber` can't be cleared with `null`; `timeToSpendMinutes` ≤ 1440 is stricter than laneta-server. (The Clerk-before-database order was fixed in the next entry.)
 
 ### 2026-12-06: updated from `main` (onboarding merged)
 - **Why:** onboarding (#20) merged into `main`; this branch was stacked on it. **Asked by:** the user.
