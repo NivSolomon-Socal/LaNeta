@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `user-soft-delete` |
-| **PR** | none |
+| **PR** | [#21](https://github.com/NivSolomon-Socal/LaNeta/pull/21) → `main` |
 | **Dates** | started 2026-12-06 |
 | **Depends on** | db-changes (`User.status`, user foreign keys, email unique among `ACTIVE` users), auth (#3, `deleteUserByClerkId` and the Clerk webhook) |
 
