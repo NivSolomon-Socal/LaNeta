@@ -7,7 +7,7 @@
 | **PR** | none |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
-| **Last logged commit** | `0c14549` watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName |
+| **Last logged commit** | `09f00a8` watchlist: MIGRATION.md - watchlist on branch |
 | **Tests** | db 2, core 153, api 101 (2026-12-07) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
@@ -98,6 +98,12 @@ The user approved all 4 on 2026-12-07.
 
 ## Changelog
 
+### 2026-12-07: architecture doc and tracker
+- **Why:** `/migrate` Phase 4. **Asked by:** the user (the approved plan).
+- **Changed:** `docs/architecture/current-architecture.md` now lists the 4 watchlist routes, `@laneta/core/watchlist`, the deferred watchlist pieces and open PRs #26 and #27. The `MIGRATION.md` watchlist row is now `branch`.
+- **Commits:** `1f22049` watchlist: architecture - watchlist routes and @laneta/core/watchlist; `09f00a8` watchlist: MIGRATION.md - watchlist on branch
+- **Tests:** unchanged (docs only).
+
 ### 2026-12-07: first version
 - **Why:** port the watchlist from laneta-server. **Asked by:** the user (via `/next`, then the approved plan).
 - **Changed:** added the 4 routes and `@laneta/core/watchlist`, with the 4 deliberate changes above.
@@ -123,6 +129,9 @@ No new dependencies.
 
 Commits:
 - `0c14549` 2026-12-07 watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName
+- `dc0466a` 2026-12-07 watchlist: build log
+- `1f22049` 2026-12-07 watchlist: architecture - watchlist routes and @laneta/core/watchlist
+- `09f00a8` 2026-12-07 watchlist: MIGRATION.md - watchlist on branch
 
 ## Verification
 `/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean.
