@@ -26,6 +26,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | 🟡 PR open | #22 | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
 | 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | 🟡 PR open | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
 | 18 | 2026-12-06 | [Architecture docs](2026-12-06-architecture-docs.md) | 🔵 branch only | none | 2026-12-06 | Target and current architecture in `docs/architecture/`; `/architecture` skill and a Stop hook keep the current doc updated after each feature |
+| 19 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | 🟡 PR open | #31 | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
 
 ## Timeline
 
