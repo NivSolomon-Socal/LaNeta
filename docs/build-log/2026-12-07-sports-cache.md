@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (PR into `dev` next) |
+| **Status** | 🟡 PR open |
 | **Branch** | `sports-cache` (from `dev`) |
-| **PR** | none yet → `dev` |
+| **PR** | [#49](https://github.com/NivSolomon-Socal/LaNeta/pull/49) → `dev` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `fcfd12b` sports-cache: architecture and migration tracker - sports cache |
