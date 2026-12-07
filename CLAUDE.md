@@ -70,17 +70,26 @@ These commands are also set to "ask" in `.claude/settings.json`, so Claude Code 
 
 This rule replaces any "never merge" wording elsewhere in this file or in the project skills: merging is allowed, but only after the user's explicit approval.
 
+### Integration branch `dev` (since 2026-12-07)
+
+`dev` is the integration branch. Every open feature branch has been merged into it, so features can be tested together before production.
+
+- **New work starts from `dev`.** Branch from an up-to-date `dev`; the PR targets `dev`. This replaces "branch from `main`, PR into `main`" below until the user says otherwise.
+- **Merging into `dev`** still needs the user's explicit approval for each PR. Before merging, merge the latest `dev` into the branch, resolve conflicts (keep both sides), and run lint, test and build.
+- **Shipping to `main`:** one PR from `dev` into `main`, with a merge commit (not squash), only when the user asks for it. The older PRs into `main` stay open until then.
+- **Deferred:** PostHog analytics events, until the user asks for them.
+
 ### One branch per functionality
 
 Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` skill, which holds the step-by-step procedure. The rules it enforces:
 
 - Present the plan, then wait for approval.
-- **Independent PRs only.** Branch from an up-to-date `main`; every PR targets `main` and can be merged on its own. Never stack a branch on another unmerged branch.
+- **Independent PRs only.** Branch from an up-to-date `main` (`dev` during the integration round, see above); every PR targets `main` (`dev` during the integration round) and can be merged on its own. Never stack a branch on another unmerged branch.
 - If a functionality depends on work that isn't merged into `main` yet, don't start it on top of that work: tell the user and pick something else (`/next`), or wait for the dependency to merge.
 - Name the branch after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
 - Implement with tests, verify, document the step with `/build-log` (writes `docs/build-log/<date>-<branch>.md` and updates the index), update `docs/architecture/current-architecture.md` with `/architecture`, commit and push, and update `MIGRATION.md`.
 - **Check dependencies before opening a PR** (`/pr-check`, part B): the branch contains the latest `main`, holds only this functionality's commits, and everything it uses already exists on `main` or in the branch itself. If the check fails, don't open the PR; report the blocker.
-- **Ask before opening a pull request.** Open it only after the user says yes, always with base `main`. **Never merge it.**
+- **Ask before opening a pull request.** Open it only after the user says yes, with base `main` (`dev` during the integration round). Merge only after explicit approval (see above).
 
 ### Unit tests for every merged functionality
 
