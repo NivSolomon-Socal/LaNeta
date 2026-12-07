@@ -1,0 +1,143 @@
+# Rewards points core: the points writer, stations, referrals and 7 player routes
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only |
+| **Branch** | `rewards-points-core` |
+| **PR** | none |
+| **Dates** | started 2026-12-07 |
+| **Last updated** | 2026-12-07 |
+| **Last logged commit** | `b7e2604` rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out |
+| **Tests** | db 2, core 178, api 98 (2026-12-07) |
+| **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
+
+## Why
+Rewards is the largest player flow left in laneta-server. Its points writer is also what comments, the Genius webhooks, social tasks, admin bonus/revoke and the Resend `email_reply` award all need, so it unblocks the most. The old writer could double-award under parallel requests, and the seed reverted admin edits on every deploy.
+
+## What we verified (2026-12-07)
+Old code (legacy map plus reading the files):
+- `services/rewards/pointsService.js` `awardPoints`: task by type, dedup key, max per user, cooldown (inclusive) checked **outside** the transaction with no lock; a dedup race throws P2002 instead of skipping.
+- `stationService.claimStation`: check, then unconditional update, so two claims can both succeed; inactive stations claimable; no money moves (admins approve later).
+- `referralService.processReferralSignup`: `signupCount` incremented before, and regardless of, the award; with the referral task inactive (seed default) nothing is recorded and the route answers "Invalid or self-referral code"; codes are 8 uppercase hex characters, matched case-sensitively.
+- `prisma/seeds/rewardSeeds.js` runs from `server.js:103` on **every start** and overwrites tasks (name, points, limits, isActive), so admin edits are reverted on each deploy.
+- The player app reads `points`, `totalPoints`, `pointsRequired` as numbers and does arithmetic on them.
+- On `main`, the Clerk webhook already fills `User.referredBy` from signup metadata without processing it, so `referredBy` can't mark "referral applied".
+- Concurrency: with the per-user lock disabled, the cooldown race test fails (two awards); with it, all races pass.
+
+## Goals
+1. One function writes earned points, atomically: task active, dedup, max, cooldown, transaction, total, station unlocks.
+2. No double award, no double claim, under parallel requests.
+3. A new user's referral is recorded once, counted once, and awarded only while the referral task is active.
+4. Same routes, bodies and error strings as laneta-server; points are JSON numbers.
+5. Seeding never overwrites what admins changed.
+
+## Non-goals
+- Social tasks (social-follow, upload-post, telegram-join): next branch, after this merges.
+- Admin rewards, `awardBonusPoints`, `revokePoints`, Tremendous payouts.
+- The `rewards:points_earned` socket event (worker) and PostHog `reward_points_earned`.
+- The claim rate limit (2/hour per IP): with `redis` #8.
+- Applying the signup referral code inside the Clerk webhook: the player app already sends it to `/apply-referral`; the webhook route is being changed by #24 and #26.
+
+## Anti-goals
+- Points awarded twice for one dedup key, past `maxPerUser`, or inside a cooldown. Tested, including in parallel.
+- A station claimed twice. Tested in parallel.
+- A referral counted twice. Tested in parallel.
+- Points as strings in a response. Tested.
+- A deploy reverting an admin's task or station edit.
+
+## Approaches
+**Locking.** A. `SELECT … FOR UPDATE` on the user's `UserPoints` row: missing for a first award. **B. `pg_advisory_xact_lock` on `points:<userId>` (picked):** works with no row, released at commit. Picked by the user (Claude's recommendation).
+**Referral marker.** A. Reuse `referredBy`: breaks for users the webhook already filled. B. Keep laneta-server's rule (count only when awarded): referrals lost while the task is inactive. **C. New nullable `User.referralAppliedAt` (picked by the user).**
+
+## Design
+### Data
+- Migration `20261207120000_add_user_referral_applied_at`: `User.referralAppliedAt TIMESTAMP(3)` nullable, additive, no backfill.
+- Seed `packages/db/src/seed/rewards.ts`: 9 tasks and 5 stations with laneta-server's values (referral and telegram_join inactive; stations at 100, 300, 1,000, 5,000, 10,000 points). `createMany … skipDuplicates`: creates what is missing, never updates. Run by `pnpm db:seed` and the test setup.
+
+### Points writer (`@laneta/core/rewards`)
+`awardPoints({ userId, taskType, dedupKey?, metadata?, description? })` → `{ transaction, totalPoints, unlockedStations }` or `null`. One transaction:
+1. `pg_advisory_xact_lock(hashtextextended('points:<userId>', 0))`.
+2. Skip (`null`) if the user isn't `ACTIVE`, the task is missing or inactive, the dedup key exists, `maxPerUser` earned rows exist, or an earned row is within `cooldownHours` (inclusive, as before).
+3. Create the `PointTransaction` (`earned`, task points, description defaults to the task name), increment `UserPoints.totalPoints` (upsert), create `UserStation (available)` for every **active** station the new total reaches that the user doesn't have.
+- A P2002 on the dedup key (two users, same key, different locks) returns `null`.
+- `awardPointsInTx` is the same inside a caller's transaction (used by `applyReferral`).
+
+### Stations
+- `getUserProgress`: active stations by points; `unlocked` from the live total; `status` = UserStation status, else `available` / `locked`; `nextStation` with `pointsRemaining`.
+- `claimStation`: `not_unlocked` (no row, or unknown id), `already` (claimed/rejected/fulfilled), `not_available` (station deactivated, new), else `updateMany where status = available` → `claimed`.
+
+### Referrals
+- `getOrCreateReferralCode`: 8 uppercase hex, retries on collisions, parallel first calls return the same code.
+- `applyReferral(newUserId, code)`, one transaction: already applied (`referralAppliedAt`, or laneta-server's `referral:<newUserId>` transaction) → `already_processed`; unknown or own code → `invalid`; else conditional update sets `referralAppliedAt` and `referredBy` (normalized code), `signupCount + 1`, then `awardPointsInTx` for the referrer (`referral:<newUserId>` dedup).
+
+### API (`apps/api/app/api/rewards/`, all `withAuth`)
+| Route | Response | Errors |
+|---|---|---|
+| `GET /tasks` | `data: [{ id, type, name, description, rules, points, isActive, maxPerUser, cooldownHours, completedCount, isMaxed }]` | 500 `Failed to load reward tasks` |
+| `GET /my-points` | `data: { totalPoints, transactions[{…, points, task{type,name}}], total, page, limit, totalPages }` | 500 `Failed to load points` |
+| `GET /progress` | `data: { totalPoints, stations[…], nextStation }` | 500 `Failed to load progress` |
+| `GET /referral` | `data: { code, signupCount, pointsEarned }` | 500 `Failed to load referral` |
+| `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 500 |
+| `POST /feedback` | `data: { pointsAwarded: true, points, totalPoints }` or `{ pointsAwarded: false, points: 0 }` | 400 at least 10 / at most 2000 characters, 400 rating, 500 |
+| `POST /stations/:id/claim` | `data: UserStation + station` | 400 `Station not unlocked yet`, `Station already <status>`, `Station not available`, 500 |
+
+### Changes from laneta-server
+- Awards and claims are race-free; a dedup collision is a skip.
+- Deleted users earn nothing.
+- Referrals are recorded even while the task is inactive; `signupCount` counts each new user once; codes match case-insensitively.
+- Claim: inactive stations refused; unexpected errors are 500 with a generic message (was 400 with the raw message).
+- `/my-points`: bad `page`/`limit` fall back to defaults (was 500 / `Infinity`).
+- Feedback `rating` must be 1–5 (was unchecked).
+- Seeds create, never overwrite.
+
+## Ops, in order
+1. `pnpm --filter @laneta/db db:deploy` (adds `User.referralAppliedAt`).
+2. `pnpm --filter @laneta/db db:seed` once per environment (creates missing tasks and stations; existing rows untouched).
+
+## Calls made by Claude
+- Deleted (non-`ACTIVE`) users are skipped by `awardPoints` (2026-12-07).
+- A referral laneta-server already awarded (its `referral:<newUserId>` transaction exists) counts as already processed (2026-12-07).
+- `Station not available` for a station deactivated after it was unlocked (2026-12-07).
+- Generic 500 messages per route (`Failed to load …`) (2026-12-07).
+- Public exports trimmed to what callers use (2026-12-07).
+
+## Changelog
+### 2026-12-07: points writer, stations, referrals and 7 player routes
+- **Why:** move player rewards from laneta-server with a single, race-free points writer. **Asked by:** the user ("plan rewards-points-core transfer", "approve"; "Add a column" for the referral marker).
+- **Changed:** `/api/rewards/{tasks,my-points,progress,referral,apply-referral,feedback,stations/:id/claim}` now exist on the new API; `User.referralAppliedAt`; rewards seed.
+- **Commits:** `e4863b7` rewards-points-core: points writer, stations, referrals and 7 player routes
+  `c0f2a0b` rewards-points-core: architecture - rewards routes, @laneta/core/rewards, referralAppliedAt, rewards seed
+  `b7e2604` rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out
+- **Files:** `packages/core/src/rewards/*` (new), `packages/core/package.json` (`./rewards`), `apps/api/app/api/rewards/**` (new), `packages/db/prisma/{schema.prisma, migrations/20261207120000_add_user_referral_applied_at, seed.ts}`, `packages/db/src/{seed/rewards.ts, index.ts, testing/global-setup.ts}`, `docs/architecture/current-architecture.md`, `MIGRATION.md`.
+- **Tests:** core 122 → 178 (points, stations, referrals, tasks, validation), api 84 → 98 (`app/api/rewards/routes.test.ts`).
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, core 178, api 98), `pnpm build` ✅; `prisma migrate diff` from the migrated test DB to `schema.prisma` is empty; the cooldown race test fails with the lock removed and passes with it.
+
+## Implementation
+| Path | Role |
+|---|---|
+| `packages/core/src/rewards/points.ts` | `awardPoints`, `awardPointsInTx`, lock, station unlocks, totals, history |
+| `packages/core/src/rewards/stations.ts` | `getUserProgress`, `claimStation` |
+| `packages/core/src/rewards/referrals.ts` | codes, stats, `applyReferral` |
+| `packages/core/src/rewards/tasks.ts` | tasks with the user's counts |
+| `packages/core/src/rewards/validation.ts` | referral body, feedback, paging |
+| `packages/core/src/rewards/format.ts` | Decimal → number responses |
+| `packages/core/src/rewards/test-utils.ts` | test helpers (per-user data only; seeded rows are shared with other workspaces' tests) |
+| `apps/api/app/api/rewards/**/route.ts` | the 7 routes |
+| `packages/db/src/seed/rewards.ts` | create-only seed |
+
+- No new dependencies.
+- Commits (oldest first):
+  - `e4863b7` 2026-12-07 rewards-points-core: points writer, stations, referrals and 7 player routes
+  - `c0f2a0b` 2026-12-07 rewards-points-core: architecture - rewards routes, @laneta/core/rewards, referralAppliedAt, rewards seed
+  - `b7e2604` 2026-12-07 rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out
+
+## Verification
+- `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
+- Race tests (parallel awards, claims, referral applies) pass; the cooldown one fails without the lock.
+- Not checked against the real player app yet (needs a deployed API).
+
+## Open issues & follow-ups
+- Clerk webhook: apply the signup referral code there too (after #24 and #26 merge).
+- `rewards:points_earned` socket event with the worker; PostHog with analytics; claim rate limit with `redis`.
+- Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
+- Shared-file overlap with open PRs: `packages/core/package.json` (#7, #26, #27, #28), `MIGRATION.md`, the architecture doc and the build-log index.
