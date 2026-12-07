@@ -23,7 +23,7 @@ describe("proxy: general rate limit", () => {
     (path) => expect(isRateLimitExempt(path)).toBe(true),
   );
 
-  it.each(["/api/user/me", "/api/healthcheck", "/api/webhooksX", "/api/sports/list"])("limits %s", (path) =>
+  it.each(["/api/user/me", "/api/healthcheck", "/api/webhooksX", "/api/sports/list", "/api/unsubscribe"])("limits %s", (path) =>
     expect(isRateLimitExempt(path)).toBe(false),
   );
 
