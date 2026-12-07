@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (PR into `dev` to be opened) |
+| **Status** | 🟡 PR open |
 | **Branch** | `signup-referral` (from `dev`) |
-| **PR** | none yet → `dev` |
+| **PR** | [#46](https://github.com/NivSolomon-Socal/LaNeta/pull/46) → `dev` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `a3ddd70` signup-referral: architecture and MIGRATION.md - webhook applies the signup referral |
@@ -52,6 +52,10 @@ laneta-server applied the referral code a player signed up with: the Clerk `user
 - "Self code" can't happen on a brand-new row (it has no code yet); the case that could, a linked existing row, is tested as "not applied" (2026-12-07).
 
 ## Changelog
+
+### 2026-12-07: PR opened
+- **Why:** approved plan. **Asked by:** the user.
+- **Changed:** PR #46 opened into `dev`.
 
 ### 2026-12-07: first version
 - **Why:** parity with laneta-server's webhook. **Asked by:** the user (approved plan).
