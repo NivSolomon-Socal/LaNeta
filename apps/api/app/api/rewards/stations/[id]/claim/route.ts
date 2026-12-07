@@ -1,6 +1,7 @@
 import { claimStation, formatClaim } from "@laneta/core/rewards";
 import { withAuth } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { RATE_LIMITS, withUserRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +13,10 @@ export const dynamic = "force-dynamic";
  * Changed: unexpected errors are 500 with a generic message (laneta-server sent
  * every error as 400 with its raw message). Two parallel claims can't both succeed.
  *
- * Not ported yet: the 2-per-hour rate limit (moves with redis).
+ * Rate limited to 2 per hour per user (laneta-server's strictRateLimit): each
+ * claim creates an admin task to fulfill.
  */
-export const POST = withAuth(async (_req, auth, ctx) => {
+export const POST = withAuth(withUserRateLimit(RATE_LIMITS.strict, async (_req, auth, ctx) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
   const { id } = await ctx.params;
   if (typeof id !== "string") return jsonError(400, "Station not unlocked yet");
@@ -29,4 +31,4 @@ export const POST = withAuth(async (_req, auth, ctx) => {
     console.error(`[rewards/stations/claim] failed for user ${auth.user.id}, station ${id}:`, error);
     return jsonError(500, "Failed to claim station");
   }
-});
+}));

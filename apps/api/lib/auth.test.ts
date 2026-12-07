@@ -7,6 +7,21 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+// The real lookup unless a test makes it fail (e.g. the database is down).
+const findAuthUser = vi.fn();
+vi.mock("@laneta/core/users", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@laneta/core/users")>();
+  findAuthUser.mockImplementation(real.findAuthUserByClerkId);
+  return { ...real, findAuthUserByClerkId: (...args: Parameters<typeof real.findAuthUserByClerkId>) => findAuthUser(...args) };
+});
+
+// Sentry scope spy: the user id reaches Sentry through scope.setUser.
+const scope = { setTag: vi.fn(), setUser: vi.fn() };
+vi.mock("@sentry/nextjs", () => ({
+  withScope: (callback: (s: typeof scope) => void) => callback(scope),
+}));
+
+const { setErrorReporter } = await import("@laneta/core/errors");
 const { withApiKey, withAuth, withRole } = await import("./auth");
 
 const API_KEY = "test-internal-key-0123456789";
@@ -244,5 +259,97 @@ describe("withApiKey", () => {
   it("401 when INTERNAL_API_KEY is not configured", async () => {
     delete process.env.INTERNAL_API_KEY;
     expect((await withApiKey(handler)(req({ "x-api-key": "" }), routeCtx)).status).toBe(401);
+  });
+});
+
+describe("errors inside the wrappers", () => {
+  const reporter = vi.fn();
+  const GENERIC = { success: false, error: "Internal server error" };
+  const boom = vi.fn(async (): Promise<Response> => {
+    throw new Error("secret database detail");
+  });
+
+  beforeEach(() => setErrorReporter(reporter));
+  afterEach(() => {
+    setErrorReporter(null);
+    reporter.mockReset();
+    boom.mockClear();
+    scope.setTag.mockClear();
+    scope.setUser.mockClear();
+  });
+
+  async function expectGeneric500(res: Response) {
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual(GENERIC);
+    expect(JSON.stringify(body)).not.toContain("secret");
+  }
+
+  it("withAuth: a throwing handler gives the generic 500, reported once with the user id", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    await expectGeneric500(await withAuth(boom)(req(bearer()), routeCtx));
+    expect(reporter).toHaveBeenCalledTimes(1);
+    expect(reporter).toHaveBeenCalledWith(expect.objectContaining({ message: "secret database detail" }), {
+      where: "/api/x",
+    });
+    expect(scope.setUser).toHaveBeenCalledWith({ id: user.id });
+    expect(scope.setTag).toHaveBeenCalledWith("method", "GET");
+  });
+
+  it("withAuth: uses the given `where`, and the Clerk id for a pending user", async () => {
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+
+    const res = await withAuth(boom, { allowMissingUser: true, where: "user/me" })(req(bearer()), routeCtx);
+    await expectGeneric500(res);
+    expect(reporter).toHaveBeenCalledTimes(1);
+    expect(reporter).toHaveBeenCalledWith(expect.any(Error), { where: "user/me", clerkId });
+    expect(scope.setUser).not.toHaveBeenCalled();
+  });
+
+  it("withAuth: a failure while loading the user (database down) gives the generic 500", async () => {
+    signInAs("user_x");
+    findAuthUser.mockRejectedValueOnce(new Error("connection refused"));
+
+    await expectGeneric500(await withAuth(ok)(req(bearer()), routeCtx));
+    expect(ok).not.toHaveBeenCalled();
+    expect(reporter).toHaveBeenCalledTimes(1);
+    expect(scope.setUser).not.toHaveBeenCalled();
+  });
+
+  it("withRole: a throwing handler gives the generic 500, reported once (not twice) with the user id", async () => {
+    const user = await createTestUser({ role: "admin" });
+    signInAs(user.clerkId);
+
+    await expectGeneric500(await withRole(["admin"], boom, { where: "admin/stats" })(req(bearer()), routeCtx));
+    expect(reporter).toHaveBeenCalledTimes(1);
+    expect(reporter).toHaveBeenCalledWith(expect.any(Error), { where: "admin/stats" });
+    expect(scope.setUser).toHaveBeenCalledTimes(1);
+    expect(scope.setUser).toHaveBeenCalledWith({ id: user.id });
+  });
+
+  it("withApiKey: a throwing handler gives the generic 500, reported once without a user", async () => {
+    await expectGeneric500(await withApiKey(boom)(req({ "x-api-key": API_KEY }), routeCtx));
+    expect(reporter).toHaveBeenCalledTimes(1);
+    expect(reporter).toHaveBeenCalledWith(expect.any(Error), { where: "/api/x" });
+    expect(scope.setUser).not.toHaveBeenCalled();
+  });
+
+  it("auth failures keep their 401 and 403 and report nothing", async () => {
+    expect((await withAuth(boom)(req(), routeCtx)).status).toBe(401);
+    expect((await withApiKey(boom)(req({ "x-api-key": "nope" }), routeCtx)).status).toBe(401);
+
+    const user = await createTestUser({ role: "user" });
+    signInAs(user.clerkId);
+    expect((await withRole(["admin"], boom)(req(bearer()), routeCtx)).status).toBe(403);
+
+    const banned = await createTestUser({ isBanned: true });
+    signInAs(banned.clerkId);
+    expect((await withAuth(boom)(req(bearer()), routeCtx)).status).toBe(403);
+
+    expect(boom).not.toHaveBeenCalled();
+    expect(reporter).not.toHaveBeenCalled();
   });
 });
