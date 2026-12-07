@@ -7,7 +7,7 @@
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
-| **Last logged commit** | `09f00a8` watchlist: MIGRATION.md - watchlist on branch |
+| **Last logged commit** | `6ecb6a5` watchlist: Postman collection and k6 load test |
 | **Tests** | db 2, core 153, api 101 (2026-12-07) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
@@ -98,6 +98,21 @@ The user approved all 4 on 2026-12-07.
 
 ## Changelog
 
+### 2026-12-07: Postman collection and k6 load test
+- **Why:** the API checks offered after the PR was opened. **Asked by:** the user.
+- **Changed:** added the checks only; no API code changed. Both found no bug in the watchlist.
+  - **Postman** (`generate-watchlist.mjs` → `watchlist.postman_collection.json`, 85 requests in 6 folders): Setup, Auth, Happy path, Validation, Limit of 10, Teardown and deleted user. It creates one Clerk test user per run and deletes it at the end (peak 99 of the 100 users the dev instance allows). A banned user isn't covered here, because Postman can't set the flag; the route tests cover it.
+  - **k6** (`watchlist.k6.js`, `pnpm load:watchlist`): a `lifecycle` scenario (one user per VU) and a `limit` scenario where users who watch 9 selections send 4 adds at the same moment. It fails if any user ends with more than 10 selections or if one add doesn't win exactly once per user.
+- **Found:** the shared `userCreatedPayload` in `apps/api/load-tests/lib/webhook.js` has no email verification, so the webhook answers 200 and creates no user (it only creates users with a verified primary email). The new test uses its own payload with a verified email. The onboarding load test calls the same helper and is probably affected too; not changed here.
+- **Commits:** `6ecb6a5` watchlist: Postman collection and k6 load test
+- **Files:** `e2e/postman/generate-watchlist.mjs`, `e2e/postman/watchlist.postman_collection.json`, `apps/api/load-tests/watchlist.k6.js`, `apps/api/load-tests/README.md` (a watchlist section), `apps/api/package.json` (`load:watchlist`).
+- **Tests:** unchanged (db 2, core 153, api 101).
+- **Checked:** Newman against the local API: 85 requests, 104 assertions, 0 failed, in all 6 folders. k6 `smoke` against a production build: 970 requests, 0% failed, 860 of 860 checks, 5 of 5 limit races with exactly one winner; add p95 9.5 ms, list 4.7 ms, patch 3.9 ms, delete 3.3 ms, race 25 ms. The database had no test users or watchlist items afterwards. `load` and `spike` were not run.
+
+### 2026-12-07: manual test
+- **Why:** hands-on check requested by the user. **Asked by:** the user.
+- **Changed:** nothing in the repo. With the API behind ngrok and a real Clerk token, add, add again, list, patch (a name with `%`), delete, and the 400 and 401 cases behaved as designed.
+
 ### 2026-12-07: PR opened
 - **Why:** the branch passed verify and pr-check. **Asked by:** the user.
 - **Changed:** opened [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) against `main`.
@@ -136,9 +151,10 @@ Commits:
 - `dc0466a` 2026-12-07 watchlist: build log
 - `1f22049` 2026-12-07 watchlist: architecture - watchlist routes and @laneta/core/watchlist
 - `09f00a8` 2026-12-07 watchlist: MIGRATION.md - watchlist on branch
+- `6ecb6a5` 2026-12-07 watchlist: Postman collection and k6 load test
 
 ## Verification
-`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean.
+`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. Newman (85 requests, 104 assertions) and the k6 `smoke` profile (860 of 860 checks) pass; see the Changelog.
 
 ## Open issues & follow-ups
 - PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
