@@ -7,21 +7,22 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-07, branch `route-rate-limits` (into `dev`; state of `dev` at `1cfba2b`: `main` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`, `admin-core`, `sports`, `worker`).
+**Last updated:** 2026-12-07, branch `sports-cache` (into `dev`; state of `dev` after `route-errors`, `route-rate-limits` and `signup-referral`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`, `withRateLimit`, `withUserRateLimit`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, 8 routes under `/api/sports` + `GET /api/top-events` (cached), JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`, `withRateLimit`, `withUserRateLimit`; Sentry error reporting | rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks |
 | `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `admin`, `errors`, `realtime` (publish live events, presence reads), `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
 | `packages/redis` | `@laneta/redis`: fail-fast client, cache, rate limiter | — |
+| `packages/sports` | `@laneta/sports`: provider contract, vendor registry, sports-service client and provider, read-through cache | other vendors' providers |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health` | node-cron schedulers, BullMQ consumers |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
-| Data stores | PostgreSQL, Redis (rate limits and health in `apps/api` through `@laneta/redis`; Socket.io adapter, pub/sub and presence through `apps/worker` and `@laneta/core/realtime`) | Redis cache use, BullMQ |
+| Data stores | PostgreSQL, Redis (rate limits and health in `apps/api` through `@laneta/redis`; Socket.io adapter, pub/sub and presence through `apps/worker` and `@laneta/core/realtime`; sports cache in `apps/api`) | BullMQ |
 | Ops | Sentry (errors, `apps/api`) | Railway services, Cloudflare, GitHub Actions, Better Stack |
 
 ```mermaid
@@ -35,6 +36,7 @@ flowchart TB
       CORE[@laneta/core<br/>users · onboarding · profile · rewards · errors · email · email-events · watchlist · admin · realtime]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
+      SPORTS[@laneta/sports<br/>providers · vendor registry · cache]
     end
   end
 
@@ -50,7 +52,9 @@ flowchart TB
   DB -- SQL --> PG[(PostgreSQL)]
   CORE -- emails.send · idempotency key --> RESEND[Resend]
 
-  API -- rate limits · health --> REDIS[(Redis)]
+  API -- rate limits · health · sports cache --> REDIS[(Redis)]
+  API --> SPORTS
+  SPORTS -- REST · X-API-Key · ?vendor= --> SPORTSSVC[La Neta sports service]
   CORE -- publish live events --> REDIS
   REDIS -- Socket.io adapter --> WORKER
   WORKER --> TYPES
@@ -76,7 +80,7 @@ flowchart TB
 
 ## apps/api
 
-Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`, wrapped in `withSentryConfig`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34, `@sentry/nextjs` 11.23, `svix` 2.11 (Resend webhook signatures).
+Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`, wrapped in `withSentryConfig`. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@laneta/sports`, `@clerk/backend` 3.34, `@sentry/nextjs` 11.23, `svix` 2.11 (Resend webhook signatures).
 
 ### Route wrappers (`lib/auth.ts`)
 
@@ -147,6 +151,25 @@ Rate limits: `proxy.ts` limits every `/api/*` request to 100 per minute per IP t
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), the `user:created` admin socket event and `rewards:points_earned` user socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`), the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`).
 
+### Sports and top events (`lib/sports.ts`)
+
+Public routes (general rate limit only), all through `@laneta/sports`. `?vendor=` picks a vendor from `SPORTS_VENDORS` (400 for an unknown one; `SPORTS_DEFAULT_VENDOR` or the first when absent). Path values are checked before any upstream call (400). Errors are `{ success: false, error }` with our own message (upstream details only in logs); 503 with `Retry-After` when the sports service is busy or down, 503 "not configured" without `SPORTS_*`.
+
+| Route | Does |
+|---|---|
+| `GET /api/top-events?vendor=&days=&timezone=&odds=&ai=` | Upcoming events of the vendor's priority leagues plus hot games (neutral format). `days` clamped 1–7, `odds`/`ai` on unless `"false"`, unknown `timezone` 400 |
+| `GET /api/sports/event/:eventId/markets?vendor=&search=` | One event with all its markets (neutral format); 404 `Event not found` |
+| `GET /api/sports/list` | Available sports (vendor's raw feed) |
+| `GET /api/sports/:sportCode` | A sport's events; 404 `Sport not found`; a real sport with no events → 200 with an empty sport |
+| `GET /api/sports/:sportCode/:leagueId` | A league's events; 404 `League not found` / `Sport not found` |
+| `GET /api/sports/market-types/:sportCode` (old alias `/odds-types/:sportCode`) | Market types of a sport |
+| `GET /api/sports/match-markets/:sportCode?marketType=` (old name `mktSort`) | One market type across a sport's matches; 404 `Market type not found` |
+| `GET /api/sports/event/:eventId/odds?marketType=` | One event's markets of one type; 404 `Event not found` |
+
+Raw-feed routes answer 501 for a vendor whose provider has no feed.
+
+**Cache:** every provider is wrapped in `withSportsCache`. Successful answers are kept 180 s (feed reads, odds, markets) or 900 s (top events), keyed `sports:<vendor>:<operation>:<hash>` / `top-events:<vendor>:<hash>` over every parameter. Errors (404s included) and a sport's events answer without events are not stored. Stored in Redis (`RedisCache`, shared) with `REDIS_URL`; otherwise `MemoryCache`, per instance. A Redis outage only means calls go to the sports service. Identical calls in flight share one upstream call. No invalidation route: `POST /api/top-events/populate` stays on the sports service and doesn't clear this cache.
+
 ## apps/worker
 
 Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `ioredis`. Replaces `services/socketService.js` of the old server. Cron schedulers and BullMQ consumers are not here yet.
@@ -180,6 +203,18 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 ### @laneta/types
 
 Shared by the API, the worker and the browsers: `ServerEventPayloads` / `ServerToClientEvents` (the 24 events the server sends), `ClientToServerEvents`, and `rooms` (the one place room names are spelled). Only `rooms` exists at runtime.
+
+### @laneta/sports
+
+Vendor-agnostic sports data; no runtime dependencies (no Redis: the cache is injected).
+
+| Export | Contents |
+|---|---|
+| `SportsProvider`, `SportsFeed` | The contract: `topEvents`, `eventMarkets` (neutral format) and the optional raw `feed` |
+| `createSportsRegistry`, `parseVendors` | Vendor ids from config → one provider per vendor, built on first use; 400 unknown vendor, 501 no feed |
+| `createSportsServiceClient`, `createSportsServiceProvider` | The La Neta sports service (`X-API-Key`, `?vendor=`), its errors mapped to our status codes, not-found checks against the vendor's own lists |
+| `withSportsCache`, `SportsCache`, `sportsCacheKey`, `SPORTS_CACHE_TTL`, `sportsServiceCacheable` | Read-through cache around any provider (see `apps/api` above); `SportsCache` is the `getJson`/`setJson` part of `@laneta/redis`'s `Cache` |
+| `SportsError`, `SportsConfigError` | Errors with the status and message our API answers with |
 
 ### @laneta/db
 
@@ -218,7 +253,7 @@ Every query by email must filter on `status`.
 | Store | Status | Used by |
 |---|---|---|
 | PostgreSQL | In use (local `laneta_dev` / `laneta_test`) | `@laneta/db` |
-| Redis | In use: rate limits and the health check (`apps/api`, `@laneta/redis`); Socket.io adapter, pub/sub and presence (`apps/worker`, `@laneta/core/realtime`). The cache exists in `@laneta/redis` but nothing uses it yet; BullMQ not yet | `apps/api`, `apps/worker`, `@laneta/core`, `@laneta/redis` |
+| Redis | In use: rate limits and the health check (`apps/api`, `@laneta/redis`); Socket.io adapter, pub/sub and presence (`apps/worker`, `@laneta/core/realtime`); sports cache (`apps/api`, keys `sports:*` and `top-events:*`). BullMQ not yet | `apps/api`, `apps/worker`, `@laneta/core`, `@laneta/redis` |
 
 ## External services
 
@@ -228,7 +263,8 @@ Every query by email must filter on `status`.
 | Resend | In use (`@laneta/core/email`, `@laneta/core/email-events`) | Welcome email and new-signup notification; delivery events arrive at `/api/webhooks/resend` and update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
 | Sentry | In use when `SENTRY_DSN` is set | `apps/api` errors (replaces the old SMTP error emails) |
-| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram | Not yet | — |
+| La Neta sports service | In use (`@laneta/sports`) | Events, markets, odds and top events for every configured vendor |
+| Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram | Not yet | — |
 
 ## Environment variables
 
@@ -248,7 +284,9 @@ Every query by email must filter on `status`.
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
-| `REDIS_URL` | worker (required), api (rate limits, health; works without it, each instance counting on its own), core (realtime publish; without it emits do nothing) | Redis |
+| `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; without them sports routes answer 503 |
+| `SPORTS_VENDORS`, `SPORTS_DEFAULT_VENDOR` | api | Vendor ids offered (comma-separated) and the default for requests without `?vendor=` (default: the first) |
+| `REDIS_URL` | worker (required), api (rate limits, health, sports cache; works without it, each instance counting and caching on its own), core (realtime publish; without it emits do nothing) | Redis |
 | `RATE_LIMIT_ENABLED` | api | Set to `false` to turn rate limits off; on by default |
 | `PORT` | worker | Port, default 4100 |
 | `CORS_ORIGINS` | worker | Allowed browser origins, comma-separated; empty allows any (development) |
@@ -285,7 +323,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
-| Packages not in the target: `@laneta/redis`, `@laneta/sports` | `@laneta/redis` is in the code; `@laneta/sports` is on branch #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
+| Packages not in the target: `@laneta/redis`, `@laneta/sports` | Both in the code: an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters). The sports part of cacheService is `withSportsCache` |
 | Cloudflare, Railway services (incl. Redis), CI, backups | Not started |
 | Sentry | Wired in `apps/api`; the Sentry project, `SENTRY_DSN` and alert rules are ops steps. Not in the worker or frontends yet |
 | QStash (listed among the target's external services) | **Deliberately not used**: Resend `scheduledAt` covers the only delayed email; BullMQ covers queued work |

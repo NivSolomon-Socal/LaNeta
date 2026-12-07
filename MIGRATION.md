@@ -37,8 +37,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Rewards (player): social tasks | `POST /api/rewards/social-follow`, `GET/POST /upload-post`, `POST /telegram-join` | todo | | Needs `rewards-points-core` on `main` (uses `awardPoints`). |
 | Watchlist | `routes/watchlist.js`: 4 routes, `GET/POST /`, `PATCH/DELETE /:eventId/:selectionName` | branch | `watchlist` | Ported: `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `@laneta/core/watchlist`. Fixed: the 10-item limit only stops new selections and holds under concurrent adds; adding again also updates `eventName` and `startTime`; selection names decoded once. Deferred: PostHog events, the odds watchlist scheduler (worker) and the admin counts. |
 | Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
-| Sports / odds | `routes/sports.js`: 8 routes | pr | `sports` #10 (replaces closed #9) | Through the La Neta sports service with a vendor-agnostic provider layer. Redis cache follows #8. |
-| Top events | `routes/topEvents.js`: 2 routes | pr | `sports` #10 | `GET /api/top-events` is ported. `POST /populate` stays on the sports service. Paired with `topEventsScheduler` (worker). |
+| Sports / odds | `routes/sports.js`: 8 routes | pr | `sports` #10 (replaces closed #9) | Through the La Neta sports service with a vendor-agnostic provider layer. Redis cache done on `sports-cache` (into `dev`): 180 s per vendor and parameters, like laneta-server; errors and empty sport answers not cached. |
+| Top events | `routes/topEvents.js`: 2 routes | pr | `sports` #10 | `GET /api/top-events` is ported, its answer cached 900 s per vendor and options (`sports-cache`; laneta-server's response cache). `POST /populate` stays on the sports service; no cache invalidation route yet. Paired with `topEventsScheduler` (worker). |
 | Unsubscribe | `routes/unsubscribe.js`: 1 route | todo | | Email preferences. |
 
 ## Webhooks
