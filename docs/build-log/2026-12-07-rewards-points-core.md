@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `rewards-points-core` |
-| **PR** | none |
+| **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
-| **Last logged commit** | `b7e2604` rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out |
+| **Last logged commit** | `9299630` rewards-points-core: MIGRATION.md - PR #32 open |
 | **Tests** | db 2, core 178, api 98 (2026-12-07) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
@@ -102,6 +102,11 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 
 ## Changelog
+### 2026-12-07: PR #32 opened
+- **Why:** dependency check passed. **Asked by:** the user ("yes, open the PR").
+- **Changed:** status 🔵 branch only → 🟡 PR open (#32 → `main`); `MIGRATION.md` row `branch` → `pr`.
+- **Commits:** `9299630` rewards-points-core: MIGRATION.md - PR #32 open
+
 ### 2026-12-07: points writer, stations, referrals and 7 player routes
 - **Why:** move player rewards from laneta-server with a single, race-free points writer. **Asked by:** the user ("plan rewards-points-core transfer", "approve"; "Add a column" for the referral marker).
 - **Changed:** `/api/rewards/{tasks,my-points,progress,referral,apply-referral,feedback,stations/:id/claim}` now exist on the new API; `User.referralAppliedAt`; rewards seed.
@@ -130,6 +135,7 @@ Old code (legacy map plus reading the files):
   - `e4863b7` 2026-12-07 rewards-points-core: points writer, stations, referrals and 7 player routes
   - `c0f2a0b` 2026-12-07 rewards-points-core: architecture - rewards routes, @laneta/core/rewards, referralAppliedAt, rewards seed
   - `b7e2604` 2026-12-07 rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out
+  - `9299630` 2026-12-07 rewards-points-core: MIGRATION.md - PR #32 open
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
