@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `resend-webhook` |
-| **PR** | none |
+| **PR** | [#27](https://github.com/NivSolomon-Socal/LaNeta/pull/27) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
-| **Last logged commit** | `a0ef2d6` resend-webhook: MIGRATION.md - Resend webhook on branch |
+| **Last logged commit** | `89fa948` resend-webhook: MIGRATION.md - PR #27 open |
 | **Tests** | db 2, core 143, api 96 (2026-12-07) |
 | **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
@@ -67,6 +67,11 @@ Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.par
 - `@laneta/core/email-events` is its own subpath, so this PR doesn't depend on `email` (#26) (2026-12-07; in the approved plan).
 
 ## Changelog
+### 2026-12-07: PR #27 opened
+- **Why:** step verified and the dependency check passed. **Asked by:** the user.
+- **Changed:** status 🔵 branch only → 🟡 PR open (#27 → `main`); `MIGRATION.md` row `branch` → `pr`.
+- **Commits:** `89fa948` resend-webhook: MIGRATION.md - PR #27 open
+
 ### 2026-12-07: Resend webhook ported
 - **Why:** step 2 of moving email from laneta-server. **Asked by:** the user ("start step 2", plan approved with the recommended answers).
 - **Changed:** no `/api/webhooks/resend` → the route above; hard-bounce suppression now works; first open/click kept; unexpected errors 500.
@@ -87,6 +92,7 @@ Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.par
   - `d920894` 2026-12-07 resend-webhook: POST /api/webhooks/resend updates EmailLog from Resend events
   - `324baf5` 2026-12-07 resend-webhook: architecture - /api/webhooks/resend and @laneta/core/email-events
   - `a0ef2d6` 2026-12-07 resend-webhook: MIGRATION.md - Resend webhook on branch
+  - `89fa948` 2026-12-07 resend-webhook: MIGRATION.md - PR #27 open
 
 ## Verification
 - 2026-12-07: install (frozen lockfile) ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / core 143 / api 96, `pnpm build` ✅ (`ƒ /api/webhooks/resend`).
