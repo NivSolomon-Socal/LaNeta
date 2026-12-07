@@ -5,6 +5,8 @@ import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "
 import { withAuth } from "@/lib/auth";
 import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
+import { applySignupReferral } from "@/lib/referral";
+import { RATE_LIMITS, withUserRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +27,8 @@ class ClerkUpdateError extends Error {
  * without the webhook.
  *
  * When it creates the user, it sends the signup emails (welcome + team
- * notification) instead of the webhook, which then finds the row and sends
- * nothing.
+ * notification) and applies the referral code from Clerk's unsafeMetadata
+ * instead of the webhook, which then finds the row and does neither.
  */
 export const GET = withAuth(
   async (_req, auth) => {
@@ -44,7 +46,10 @@ export const GET = withAuth(
       // withAuth checked the ban before this row was linked to the Clerk id, so check it again.
       if (user.isBanned) return jsonError(403, "Your account has been suspended");
       // Not ported yet: the testimonial email (deferred, see @laneta/core/email).
-      if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
+      if (created) {
+        await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
+        await applySignupReferral(user.id, input.referralCode, "user/me");
+      }
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
       if (error instanceof EmailInUseError) {
@@ -78,11 +83,12 @@ export const GET = withAuth(
  *   still mirrors the name into the database.
  * We write the name here too, so the response already shows the change.
  *
- * Not ported yet: sensitiveRateLimit (10/min, needs Redis — comes with withRateLimit)
- * and PostHog "user_profile_updated" (moves with analytics).
+ * Rate limited to 10 per minute per user (laneta-server's sensitiveRateLimit).
+ *
+ * Not ported yet: PostHog "user_profile_updated" (moves with analytics).
  */
 export const PATCH = withAuth(
-  async (req, auth) => {
+  withUserRateLimit(RATE_LIMITS.sensitive, async (req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
     if (auth.kind === "pending") return jsonError(404, "User not found");
 
@@ -115,6 +121,6 @@ export const PATCH = withAuth(
       console.error(`[user/me] update failed for user ${auth.user.id}:`, error);
       return jsonError(500, "Failed to update user");
     }
-  },
+  }),
   { allowMissingUser: true },
 );

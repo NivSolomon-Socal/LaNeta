@@ -4,6 +4,7 @@ import { ADMIN_ROLES, adminActor, routeId, SUPERADMIN } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { clerkClient } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
+import { RATE_LIMITS, withUserRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -26,11 +27,11 @@ export const GET = withRole(
  * DELETE /api/admin/users/:id — superadmins. Deletes the Clerk account (a 404
  * from Clerk counts as done; any other Clerk error → 502), then soft-deletes
  * the user like Clerk's user.deleted webhook (laneta-server hard-deleted).
- * Not ported yet: the rate limit (with redis).
+ * Rate limited to 10 per minute per admin (laneta-server's sensitiveRateLimit).
  */
 export const DELETE = withRole(
   SUPERADMIN,
-  async (req, auth, ctx) => {
+  withUserRateLimit(RATE_LIMITS.sensitive, async (req, auth, ctx) => {
     const actor = adminActor(req, auth);
     try {
       const check = await checkUserDelete(actor, await routeId(ctx));
@@ -52,6 +53,6 @@ export const DELETE = withRole(
       console.error("[admin/users/:id] delete failed:", error);
       return jsonError(500, "Failed to delete user");
     }
-  },
+  }),
   { allowApiKey: true },
 );

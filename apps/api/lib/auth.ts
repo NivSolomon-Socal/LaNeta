@@ -3,11 +3,18 @@ import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
 import { authorizedParties } from "./clerk";
 import { hasValidApiKey } from "./api-key";
+import { withErrors } from "./errors";
 import { jsonError } from "./http";
 
 /**
  * Per-route auth wrappers (Node runtime, not edge middleware), replacing
  * laneta-server's requireAuthentication + attachUser + requireRole + allowInternalApiKey.
+ *
+ * Each one includes withErrors: anything thrown by the auth step (e.g. the
+ * database is down while loading the user) or by the handler becomes
+ * 500 { success: false, error: "Internal server error" }, reported once with
+ * the signed-in user's id when known. Errors a route catches itself keep the
+ * route's own status and message.
  */
 
 export type AuthContext =
@@ -26,6 +33,8 @@ interface AuthOptions {
   allowApiKey?: boolean;
   /** Let Clerk-signed-in users through even if they have no database row yet. */
   allowMissingUser?: boolean;
+  /** Name for error reports, e.g. "admin/stats". Defaults to the request path. */
+  where?: string;
 }
 
 /** No key to verify tokens with: a server misconfiguration (500), not a bad token (401). */
@@ -70,7 +79,7 @@ async function verifyBearer(req: Request): Promise<string | null | typeof MISCON
 
 /** `auth.kind` is "pending" only when `allowMissingUser` is set. */
 export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
-  return async (req, ctx) => {
+  return withErrors<HandlerContext>(async (req, ctx, scope) => {
     if (options.allowApiKey && hasValidApiKey(req)) {
       return handler(req, { kind: "internal" }, ctx);
     }
@@ -84,29 +93,39 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     // A soft-deleted row keeps its Clerk id; a still-valid token must not get back in.
     if (user && user.status !== "ACTIVE") return jsonError(401, "Unauthorized - account deleted");
     if (user?.isBanned) return jsonError(403, "Your account has been suspended");
-    if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
+    if (user) {
+      scope.userId = user.id;
+      return handler(req, { kind: "user", clerkId, user }, ctx);
+    }
 
-    if (options.allowMissingUser) return handler(req, { kind: "pending", clerkId, user: null }, ctx);
+    if (options.allowMissingUser) {
+      scope.clerkId = clerkId;
+      return handler(req, { kind: "pending", clerkId, user: null }, ctx);
+    }
     return jsonError(401, "Unauthorized - user not found");
-  };
+  }, options.where);
 }
 
 /** Requires one of `roles`. Internal API key requests (when allowed) pass as superadmin. */
 export function withRole(
   roles: readonly Role[],
   handler: AuthedHandler<Extract<AuthContext, { kind: "user" | "internal" }>>,
-  options: Pick<AuthOptions, "allowApiKey"> = {},
+  options: Pick<AuthOptions, "allowApiKey" | "where"> = {},
 ): RouteHandler {
+  // withAuth already catches and reports, so no second withErrors here (one report per error).
   return withAuth(async (req, auth, ctx) => {
     if (auth.kind === "pending") return jsonError(401, "Unauthorized - user not found");
     if (auth.kind === "user" && !roles.includes(auth.user.role)) {
       return jsonError(403, "Forbidden - insufficient role");
     }
     return handler(req, auth, ctx);
-  }, { allowApiKey: options.allowApiKey });
+  }, { allowApiKey: options.allowApiKey, where: options.where });
 }
 
 /** Internal-only endpoints: X-API-Key required, no Clerk session accepted. */
-export function withApiKey(handler: RouteHandler): RouteHandler {
-  return async (req, ctx) => (hasValidApiKey(req) ? handler(req, ctx) : jsonError(401, "Unauthorized"));
+export function withApiKey(handler: RouteHandler, options: Pick<AuthOptions, "where"> = {}): RouteHandler {
+  return withErrors<HandlerContext>(
+    async (req, ctx) => (hasValidApiKey(req) ? handler(req, ctx) : jsonError(401, "Unauthorized")),
+    options.where,
+  );
 }
