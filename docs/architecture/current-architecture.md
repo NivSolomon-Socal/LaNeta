@@ -1,0 +1,181 @@
+# La Neta Current Architecture (monorepo)
+
+What exists **in the code** of this repo. The copy on `main` describes `main`; the copy on a feature branch also describes what that branch adds, so it reaches `main` with the feature's PR.
+
+- Kept up to date by the `/architecture` skill (`.claude/skills/architecture/`), run after every feature. A Stop hook asks for it when a branch changes `apps/` or `packages/` without updating this file.
+- Where this is heading: [target-architecture.md](target-architecture.md), a copy of the [target diagram](https://claude.ai/artifact/8jHJyLiKmeKPzRoAq8bP5Z).
+- The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
+- Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
+
+**Last updated:** 2026-12-06, branch `architecture-docs` (state of `main` at `04fc56b`).
+
+## Summary
+
+| Piece | In the code | Not started (target) |
+|---|---|---|
+| `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`; wrappers `withAuth`, `withRole`, `withApiKey` | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit`, `withErrors` |
+| `packages/db` | Prisma schema (34 models, 25 enums), 31 migrations, subscription seed, test-DB setup | — |
+| `packages/core` | `users`, `onboarding` | everything else |
+| `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
+| `packages/types`, `markets`, `ui`, `config` | — | all |
+| Data stores | PostgreSQL | Redis |
+| Deployment / CI | none in repo | Railway services, Cloudflare, GitHub Actions, Sentry, Better Stack |
+
+```mermaid
+flowchart TB
+  subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
+    subgraph apps
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk webhook]
+    end
+    subgraph packages
+      CORE[@laneta/core<br/>users · onboarding]
+      DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
+    end
+  end
+
+  FE[Frontends<br/>still the old apps] -- REST · Clerk Bearer --> API
+  CLERK[Clerk] -. signed webhook · Svix .-> API
+  API -- verifyToken · users API --> CLERK
+
+  API --> CORE
+  API --> DB
+  CORE --> DB
+  DB -- SQL --> PG[(PostgreSQL)]
+```
+
+## Tooling
+
+| | |
+|---|---|
+| Package manager | pnpm 10.34.9, workspaces `apps/*`, `packages/*` |
+| Build orchestration | Turborepo 2.11. Tasks: `db:generate` (cached on `schema.prisma`), `build`, `dev`, `lint`, `test`; all depend on `db:generate` first |
+| Node | `>=20.9.0` |
+| TypeScript | 6.0.3, shared `tsconfig.base.json` (ES2022, `moduleResolution: Bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`) |
+| Lint | `tsc --noEmit` per workspace (no ESLint yet) |
+| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). k6 load test for onboarding in `apps/api/load-tests/` |
+| Packages | Consumed as TypeScript source (`exports` → `./src/*.ts`); no build step |
+| Claude workflow | `.claude/` skills (`/migrate`, `/next`, `/verify`, `/pr-check`, `/build-log`, `/architecture`, …), hooks, `docs/build-log/`, `docs/architecture/` |
+
+## apps/api
+
+Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34.
+
+### Route wrappers (`lib/auth.ts`)
+
+Per-route wrappers on the Node runtime (not edge middleware), replacing the old `requireAuthentication` + `attachUser` + `requireRole` + `allowInternalApiKey`.
+
+| Wrapper | Behavior |
+|---|---|
+| `withAuth(handler, { allowApiKey?, allowMissingUser? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
+| `withRole(roles, handler, { allowApiKey? })` | `withAuth` + role check (403) |
+| `withApiKey(handler)` | Internal only: timing-safe `X-API-Key` vs `INTERNAL_API_KEY` |
+
+Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server so the existing frontends keep working. `lib/clerk.ts` maps Clerk users and webhook payloads to `@laneta/core/users` inputs.
+
+### Routes
+
+| Route | Access | Does | Core |
+|---|---|---|---|
+| `GET /api/health` | Public | `SELECT 1` through Prisma. `200 { status: "ok", db: "ok" }` or `503 degraded` | — |
+| `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking | `users` |
+| `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
+| `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users` |
+
+Deferred to later features: welcome/testimonial emails, PostHog events (`user_logged_in`, `onboarding_completed`), referral processing, the `user:created` admin socket event.
+
+## Packages
+
+### @laneta/core
+
+Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber-js`. Exported by subpath:
+
+| Subpath | Contents |
+|---|---|
+| `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError` |
+| `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding`, phone normalisation, brand list |
+
+### @laneta/db
+
+- Prisma **7.10.1**, generator `prisma-client` → `src/generated/prisma`, preview feature `partialIndexes`, provider `postgresql`.
+- `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
+- Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
+- Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (subscription rows, `prisma/seed.ts`), `db:studio`.
+- **34 models, 25 enums, 31 migrations.** The first 23 are the old server's migrations, unchanged; then:
+
+| Migration | Change |
+|---|---|
+| `20260922090000_add_user_clickid_index` | Index on `User.clickId` |
+| `20261203090000_remove_reports_support` | Drops `Report`, `SupportTicket`, `SupportMessage` and their enums |
+| `20261203120000_add_user_status` | `User.status` (`ACTIVE` / `DELETED`) for soft delete |
+| `20261203130000_points_and_price_to_decimal` | Points `Decimal(12,2)`, price `Decimal(10,2)` |
+| `20261203140000_user_links_and_citext_email` | Foreign keys on Tremendous user/admin ids and `TelegramUser.userId`; `User.email` is `citext` |
+| `20261203150000_email_unique_for_active_users` | Email unique among `ACTIVE` users only (partial unique index) |
+| `20261203160000_add_user_phone_number` | `User.phoneNumber` |
+| `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
+
+Every query by email must filter on `status`.
+
+| Domain | Models |
+|---|---|
+| Users | `User`, `UserPreferences`, `Subscription` |
+| Email & campaigns | `EmailLog`, `EmailTemplate`, `Campaign`, `CampaignStep`, `CampaignRecipient`, `Segment` |
+| Admin | `AuditLog`, `DailyStats` |
+| Comments | `Comment`, `CommentLike`, `CommentReport`, `BannedWord`, `CommentBan` |
+| Watchlist / odds | `WatchlistItem`, `OddsSnapshot` |
+| Rewards | `RewardTask`, `PointTransaction`, `UserPoints`, `RewardStation`, `UserStation`, `TremendousOrder`, `TremendousWebhookEvent`, `ReferralCode`, `SocialFollowClaim`, `UserPostSubmission` |
+| Telegram | `TelegramUser`, `TelegramWatchlistItem`, `BotClick`, `TelegramChannel`, `ChannelPost`, `TelegramDailyStats` |
+
+## Data stores
+
+| Store | Status | Used by |
+|---|---|---|
+| PostgreSQL | In use (local `laneta_dev` / `laneta_test`) | `@laneta/db` |
+| Redis | Not in `main` yet | — |
+
+## External services
+
+| Service | Status | Used for |
+|---|---|---|
+| Clerk | In use | Token verification, users API, `user.*` webhooks |
+| Sportsbooks / sports service, Resend, QStash, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+
+## Environment variables
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `DATABASE_URL` | api, db | PostgreSQL |
+| `TEST_DATABASE_URL` | db (tests) | Test database; name must contain `test` |
+| `CLERK_SECRET_KEY` | api | Clerk API; token verification when no JWT key |
+| `CLERK_JWT_KEY` | api | Optional: verify session tokens locally |
+| `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
+| `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
+| `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers |
+
+## Deployment and CI
+
+Nothing in the repo yet: no Dockerfiles, Railway config or GitHub Actions. Production still runs the old system ([legacy-architecture.md](legacy-architecture.md)).
+
+## In flight (open PRs)
+
+Built on their branches, not in `main` yet. Each branch's own copy of this file describes its additions.
+
+| PR | Branch | Adds |
+|---|---|---|
+| #7 | `user-profile` | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`; `@laneta/core/profile` |
+| #8 | `redis` | `@laneta/redis` (client, cache, rate limiter), rate limits on `/api/*`, `withRateLimit`, Redis in `/api/health` |
+| #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
+| #24 | `clerk-webhook-order` | `user.updated` re-reads the current Clerk user, so out-of-order deliveries can't overwrite newer data |
+
+## Gaps against the target
+
+| Target piece | Status |
+|---|---|
+| `withRateLimit` | On `redis` (#8) |
+| `withErrors` | Not started |
+| `@laneta/core` services: email, campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
+| `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
+| `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
+| `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
+| Packages not in the target: `@laneta/redis`, `@laneta/sports` | On branches #8 and #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
+| Redis, Sentry, Cloudflare, Railway services, CI, backups | Not started |

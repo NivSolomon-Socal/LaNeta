@@ -10,6 +10,10 @@ We are migrating La Neta from 4 old repos into this pnpm + Turborepo monorepo, *
   - `laneta-lp-dev`: Next.js marketing / landing pages
   - `laneta-admin-main`: Next.js admin back office
 - Target architecture (source of truth): https://claude.ai/artifact/8jHJyLiKmeKPzRoAq8bP5Z
+- Architecture docs (in git, readable on GitHub), in `docs/architecture/`:
+  - `target-architecture.md`: Markdown copy of the target diagram. Re-sync with `/architecture target` when the diagram changes.
+  - `current-architecture.md`: what exists in the code. Updated by `/architecture` after every feature.
+  - `legacy-architecture.md`: the old 4-repo system.
 
 ## Stack
 
@@ -74,7 +78,7 @@ Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` s
 - **Independent PRs only.** Branch from an up-to-date `main`; every PR targets `main` and can be merged on its own. Never stack a branch on another unmerged branch.
 - If a functionality depends on work that isn't merged into `main` yet, don't start it on top of that work: tell the user and pick something else (`/next`), or wait for the dependency to merge.
 - Name the branch after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
-- Implement with tests, verify, document the step with `/build-log` (writes `docs/build-log/<date>-<branch>.md` and updates the index), commit and push, and update `MIGRATION.md`.
+- Implement with tests, verify, document the step with `/build-log` (writes `docs/build-log/<date>-<branch>.md` and updates the index), update `docs/architecture/current-architecture.md` with `/architecture`, commit and push, and update `MIGRATION.md`.
 - **Check dependencies before opening a PR** (`/pr-check`, part B): the branch contains the latest `main`, holds only this functionality's commits, and everything it uses already exists on `main` or in the branch itself. If the check fails, don't open the PR; report the blocker.
 - **Ask before opening a pull request.** Open it only after the user says yes, always with base `main`. **Never merge it.**
 
@@ -94,6 +98,7 @@ Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` s
 | `/pr-check` | Before a PR: leftover scan and dependency check; `/pr-check update` brings the branch up to date with `main` |
 | `/api-checks <functionality>` | Postman collection and/or k6 load test (only on request) |
 | `/build-log` | After verify, before asking for a PR, and again after every later change to the branch: write the step's design, a Changelog entry for each change, and the full commit list to `docs/build-log/`. `/build-log sync` refreshes every step's status and the index timeline; `/build-log retro` rebuilds past steps. Runs automatically: a Stop hook (`.claude/hooks/build-log-check.sh stop`) keeps Claude from ending a turn while a feature branch has commits but no entry (a new feature), or commits after the entry's last logged commit, until `/build-log` has created or updated the entry and it is committed. The same script warns at SessionStart. `/verify` marks the entry merged after a merge |
+| `/architecture` | After every feature (right after `/build-log`), and after every later change to `apps/` or `packages/`: update `docs/architecture/current-architecture.md` to match the branch's code and commit it on the branch. `/architecture target` re-syncs `target-architecture.md` from the diagram. Runs automatically: a Stop hook (`.claude/hooks/architecture-check.sh stop`) keeps Claude from ending a turn while a feature branch has `apps/` or `packages/` commits newer than its last update of the file. The same script warns at SessionStart |
 | `/manual-test` | Start the API, expose it with ngrok, get a Clerk token, give curl examples |
 | `legacy-mapper` agent | Reads `../La Neta- Old/` and returns a parity map, so the main session doesn't read old files |
 
