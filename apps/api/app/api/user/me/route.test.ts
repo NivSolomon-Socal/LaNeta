@@ -1,6 +1,11 @@
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
+import { outbox, setEmailEnv } from "@/test/email";
+
+// Real signup-email logic; the fake sender stands in for Resend.
+vi.mock("@laneta/core/email", async (importOriginal) =>
+  (await import("@/test/email")).withFakeSender(await importOriginal()));
 
 const verifyToken = vi.fn();
 const getUser = vi.fn();
@@ -35,8 +40,13 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
   verifyToken.mockReset();
   getUser.mockReset();
+  setEmailEnv();
+  outbox.reset();
 });
-afterEach(cleanupTestUsers);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cleanupTestUsers();
+});
 afterAll(() => testDb.$disconnect());
 
 describe("GET /api/user/me", () => {
@@ -73,6 +83,30 @@ describe("GET /api/user/me", () => {
     expect(row.signupMethod).toBe("google");
   });
 
+  it("sends the signup emails when it creates the user, and not on later calls", async () => {
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockResolvedValue(clerkUser(clerkId, `${clerkId}@example.com`));
+
+    const { user } = await (await GET(meRequest(), routeCtx)).json();
+    await GET(meRequest(), routeCtx);
+
+    expect(outbox.sent.map((e) => e.idempotencyKey).sort()).toEqual([`admin_new_user:${user.id}`, `welcome:${user.id}`]);
+    expect(outbox.sent.find((e) => e.idempotencyKey === `admin_new_user:${user.id}`)!.subject).toBe(`New signup: ${clerkId}@example.com`);
+  });
+
+  it("still returns the new user when the emails fail", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    outbox.failWith = "Resend is down";
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockResolvedValue(clerkUser(clerkId, `${clerkId}@example.com`));
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.clerkId).toBe(clerkId);
+  });
+
   // Clerk knows only the signed-in account; any other id (the old row's account) is gone.
   function clerkKnowsOnly(clerkId: string, email: string) {
     getUser.mockImplementation(async (id: string) => {
@@ -91,6 +125,7 @@ describe("GET /api/user/me", () => {
     expect(user.id).toBe(existing.id);
     expect(user.clerkId).toBe(newId);
     expect(getUser).toHaveBeenCalledWith(existing.clerkId);
+    expect(outbox.sent).toHaveLength(0);
   });
 
   it("409 and no link when the row's old Clerk account still exists (our stored email is out of date)", async () => {
