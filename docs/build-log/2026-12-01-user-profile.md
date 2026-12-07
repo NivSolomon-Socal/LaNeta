@@ -69,6 +69,11 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
 
+### 2026-12-07: updated from `dev` (integration PR into `dev`)
+- **Why:** integration test of this branch together with `errors` and `redis` in `dev` (second PR for the same branch; #7 into `main` stays open). **Asked by:** the user.
+- **Changed:** merged `origin/dev`. Only one real conflict: `packages/core/package.json` exports, kept both `./profile` and `./errors`. `pnpm-lock.yaml`, `docs/build-log/README.md`, `MIGRATION.md` and `apps/api/.env.example` merged cleanly; `docs/architecture/current-architecture.md` (new on `dev`) was updated by hand for the profile routes and `@laneta/core/profile`.
+- **Checked:** `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm test`, `pnpm build` green: redis 38, db 2, core 197, api 156.
+
 ### 2026-12-06: `PATCH /me` explains that the phone number can't be removed
 - **Why:** the review noted that `phoneNumber: null` is rejected. Onboarding requires a phone number, so the user decided to keep "replace, not remove" and make the rejection clear. **Asked by:** the user.
 - **Changed:** `null`, `""` or only spaces → 400 `phoneNumber can't be removed, only changed to another valid number` (was `phoneNumber must be a string` for `null`, `phoneNumber must be a valid phone number` for `""`). `phoneCheck` now skips when `phoneNumber` or `phoneCountry` already has its own error, so each problem is reported once. Onboarding's messages are unchanged.

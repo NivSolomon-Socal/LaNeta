@@ -18,6 +18,11 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-log-check.sh\" session",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/architecture-check.sh\" session",
+            "timeout": 10
           }
         ]
       }
@@ -28,6 +33,11 @@
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-log-check.sh\" stop",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/architecture-check.sh\" stop",
             "timeout": 10
           }
         ]
