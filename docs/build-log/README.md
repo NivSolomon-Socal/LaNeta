@@ -36,6 +36,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 26 | 2026-12-07 | [Admin core](2026-12-07-admin-core.md) | 🟡 PR open | #33 | 2026-12-07 | 10 `/api/admin` routes (users, role, ban, preferences, soft delete, stats, trends, audit log, search), `@laneta/core/admin`, audit rows in the change's transaction |
 | 27 | 2026-12-07 | [Worker](2026-12-07-worker.md) | 🔵 branch only | none | 2026-12-07 | `apps/worker` Socket.io (Redis adapter, Clerk-verified, presence), `@laneta/core/realtime` publisher, `@laneta/types` socket events |
 | 28 | 2026-12-07 | [Route errors](2026-12-07-route-errors.md) | 🟡 PR open | #48 → `dev` | 2026-12-07 | `withErrors` inside `withAuth` / `withRole` / `withApiKey`: thrown errors (incl. the user lookup) answer the generic JSON 500, reported once with the user id |
+| 29 | 2026-12-07 | [Route rate limits](2026-12-07-route-rate-limits.md) | 🟡 PR open | into `dev` | 2026-12-07 | Per-user limits: strict 2/hour on the station claim, sensitive 10/min on `PATCH /api/user/me` and admin role/delete (`withUserRateLimit`, after auth) |
 
 ## Timeline
 

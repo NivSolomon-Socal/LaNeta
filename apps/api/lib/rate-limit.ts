@@ -18,7 +18,7 @@ export const RATE_LIMITS = {
   general: { name: "general", limit: 100, windowSeconds: 60 },
   /** Profile changes and admin actions. */
   sensitive: { name: "sensitive", limit: 10, windowSeconds: 60 },
-  /** Expensive endpoints (e.g. regenerating top events). */
+  /** Expensive endpoints (e.g. regenerating top events, claiming a reward station). */
   strict: { name: "strict", limit: 2, windowSeconds: 60 * 60 },
 } as const satisfies Record<string, RateLimitPolicy>;
 
@@ -154,5 +154,28 @@ export function withRateLimit<C>(
     const { blocked, headers } = await checkRateLimit(req, policy, options.key ? options.key(req) : ipKey(req));
     if (blocked) return blocked;
     return withHeaders(await handler(req, ctx), headers);
+  };
+}
+
+/** The caller as withAuth / withRole pass it (structurally AuthContext from ./auth). */
+type Caller = { kind: string; clerkId?: string };
+type AuthedHandler<A extends Caller, C> = (req: Request, auth: A, ctx: C) => Promise<Response>;
+
+/**
+ * Per-route limit counted per signed-in user (`user:<clerkId>`), falling back
+ * to the IP when there is no user (internal API key requests). Goes inside
+ * withAuth / withRole, so auth errors (401/403) come first and an over-limit
+ * request gets the 429 before the handler does any work:
+ *   withAuth(withUserRateLimit(RATE_LIMITS.sensitive, async (req, auth, ctx) => ...))
+ */
+export function withUserRateLimit<A extends Caller, C>(
+  policy: RateLimitPolicy,
+  handler: AuthedHandler<A, C>,
+): AuthedHandler<A, C> {
+  return async (req, auth, ctx) => {
+    const key = auth.clerkId ? `user:${auth.clerkId}` : ipKey(req);
+    const { blocked, headers } = await checkRateLimit(req, policy, key);
+    if (blocked) return blocked;
+    return withHeaders(await handler(req, auth, ctx), headers);
   };
 }
