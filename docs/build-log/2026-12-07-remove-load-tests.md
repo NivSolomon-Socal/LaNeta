@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `remove-load-tests` |
-| **PR** | none |
+| **PR** | [#31](https://github.com/NivSolomon-Socal/LaNeta/pull/31) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `5bd7d5f` remove-load-tests: remove the k6 load tests |
@@ -25,6 +25,10 @@ The onboarding k6 test (added in the `onboarding` step) was broken on `main`: it
 - Drop the k6 load tests now and build a flexible, service-wide one before deployment (2026-12-07). The fix branch `load-tests-fix` (reset script, runner, pool library) was closed and deleted, and the k6 test of the `watchlist` step was removed from that branch.
 
 ## Changelog
+
+### 2026-12-07: PR opened
+- **Why:** the branch is up to date with `main` and holds only this step's commits. **Asked by:** the user.
+- **Changed:** opened [#31](https://github.com/NivSolomon-Socal/LaNeta/pull/31) against `main`.
 
 ### 2026-12-07: first version
 - **Why:** the load tests aren't needed for the migration and need upkeep. **Asked by:** the user.
