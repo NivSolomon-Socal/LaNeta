@@ -35,6 +35,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 25 | 2026-12-07 | [Watchlist](2026-12-07-watchlist.md) | 🟡 PR open | #28 | 2026-12-07 | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; the 10-item limit holds under concurrency and only stops new selections |
 | 26 | 2026-12-07 | [Admin core](2026-12-07-admin-core.md) | 🟡 PR open | #33 | 2026-12-07 | 10 `/api/admin` routes (users, role, ban, preferences, soft delete, stats, trends, audit log, search), `@laneta/core/admin`, audit rows in the change's transaction |
 | 27 | 2026-12-07 | [Worker](2026-12-07-worker.md) | 🔵 branch only | none | 2026-12-07 | `apps/worker` Socket.io (Redis adapter, Clerk-verified, presence), `@laneta/core/realtime` publisher, `@laneta/types` socket events |
+| 28 | 2026-12-07 | [Signup referral](2026-12-07-signup-referral.md) | 🔵 branch only | none (→ `dev`) | 2026-12-07 | The Clerk `user.created` webhook (and the `/me` fallback create) applies the sign-up referral code through `applyReferral`, awaited, never failing the webhook |
 
 ## Timeline
 
