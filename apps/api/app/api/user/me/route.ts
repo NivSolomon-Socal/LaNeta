@@ -5,6 +5,7 @@ import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "
 import { withAuth } from "@/lib/auth";
 import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
+import { RATE_LIMITS, withUserRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -78,11 +79,12 @@ export const GET = withAuth(
  *   still mirrors the name into the database.
  * We write the name here too, so the response already shows the change.
  *
- * Not ported yet: sensitiveRateLimit (10/min, needs Redis — comes with withRateLimit)
- * and PostHog "user_profile_updated" (moves with analytics).
+ * Rate limited to 10 per minute per user (laneta-server's sensitiveRateLimit).
+ *
+ * Not ported yet: PostHog "user_profile_updated" (moves with analytics).
  */
 export const PATCH = withAuth(
-  async (req, auth) => {
+  withUserRateLimit(RATE_LIMITS.sensitive, async (req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
     if (auth.kind === "pending") return jsonError(404, "User not found");
 
@@ -115,6 +117,6 @@ export const PATCH = withAuth(
       console.error(`[user/me] update failed for user ${auth.user.id}:`, error);
       return jsonError(500, "Failed to update user");
     }
-  },
+  }),
   { allowMissingUser: true },
 );
