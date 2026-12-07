@@ -158,7 +158,10 @@ pm.test("sports have sport_code and name", function () {
 });
 var withEvents = sports.filter(function (s) { return s.has_events !== "N"; });
 var pick = withEvents.filter(function (s) { return s.sport_code === "FOOT"; })[0] || withEvents[0];
-lib.set("sportCode", pick ? pick.sport_code : "");`,
+lib.set("sportCode", pick ? pick.sport_code : "");
+var empty = sports.filter(function (s) { return s.has_events === "N"; })[0];
+lib.set("emptySportCode", empty ? empty.sport_code : "");
+console.log("sport with no events: " + (empty ? empty.sport_code : "none"));`,
       }),
       req("GET /api/sports/:sportCode → leagues and events", "/api/sports/{{sportCode}}", {
         pre: 'lib.needs("sportCode");',
@@ -300,7 +303,9 @@ pm.test("default vendor", function () { pm.expect(lib.json().vendor).to.eql(lib.
         pre: 'lib.needs("noFeedVendor");',
         test: `var body = lib.topEvents();
 pm.test("that vendor", function () { pm.expect(body.vendor).to.eql(lib.v("noFeedVendor")); });
-lib.set("noFeedEventId", body.events.length ? String(body.events[0].id) : "");`,
+// The service caches top events for hours, so the list can still hold games that are over (404 on markets).
+var upcoming = body.events.filter(function (e) { return Date.parse(e.start_time) > Date.now(); })[0];
+lib.set("noFeedEventId", upcoming ? String(upcoming.id) : "");`,
       }),
       req("Vendor without a raw feed: event markets (neutral) → 200", "/api/sports/event/{{noFeedEventId}}/markets?vendor={{noFeedVendor}}", {
         pre: 'lib.needs("noFeedVendor", "noFeedEventId");',
@@ -343,18 +348,49 @@ pm.test("our error format if it fails upstream", function () {
     ],
   },
   {
-    name: "Upstream answers and methods",
+    name: "Not found and empty",
     item: [
-      req("Unknown event (markets) → 404 Not found, no upstream detail", "/api/sports/event/999999999/markets", {
-        test: err(404, "Not found"),
+      req("Unknown sport → 404 Sport not found", "/api/sports/ZZZZ", { test: err(404, "Sport not found") }),
+      req("Sport code in the wrong case → 404 Sport not found", "/api/sports/{{sportCode}}", {
+        pre: `lib.needs("sportCode");
+pm.request.url.path[pm.request.url.path.length - 1] = lib.v("sportCode").toLowerCase();`,
+        test: err(404, "Sport not found"),
       }),
-      req("Unknown sport code → 502 with our message only (current behavior)", "/api/sports/ZZZZ", {
-        test: err(502, "Sports service rejected the request"),
-      }),
-      req("Unknown event (odds) → 200 with an empty raw feed (current behavior)", "/api/sports/event/999999999/odds?marketType=MRES", {
+      req("Sport with no events → 200, the sport with no events", "/api/sports/{{emptySportCode}}", {
+        pre: 'lib.needs("emptySportCode");',
         test: `lib.rawFeed();
-pm.test("no Sport in the feed", function () { pm.expect(lib.json().data.Sport).to.be.undefined; });`,
+var sport = lib.json().data.Sport;
+pm.test("the sport asked for", function () { pm.expect(sport.sport_code).to.eql(lib.v("emptySportCode")); });
+pm.test("no events", function () { pm.expect(lib.arr(sport.SBClass)).to.have.length(0); });`,
       }),
+      req("Unknown league in a real sport → 404 League not found", "/api/sports/{{sportCode}}/999999999", {
+        pre: 'lib.needs("sportCode");',
+        test: err(404, "League not found"),
+      }),
+      req("League in an unknown sport → 404 Sport not found", "/api/sports/ZZZZ/1", { test: err(404, "Sport not found") }),
+      req("Market types of an unknown sport → 404 Sport not found", "/api/sports/market-types/ZZZZ", { test: err(404, "Sport not found") }),
+      req("Old odds-types alias, unknown sport → 404 Sport not found", "/api/sports/odds-types/ZZZZ", { test: err(404, "Sport not found") }),
+      req("Market types of a sport with no events → 200", "/api/sports/market-types/{{emptySportCode}}", {
+        pre: 'lib.needs("emptySportCode");',
+        test: "lib.rawFeed();",
+      }),
+      req("Match markets of an unknown sport → 404 Sport not found", "/api/sports/match-markets/ZZZZ?marketType=MRES", { test: err(404, "Sport not found") }),
+      req("Match markets, a market type the sport doesn't have → 404 Market type not found", "/api/sports/match-markets/{{sportCode}}?marketType=ZZZZ", {
+        pre: 'lib.needs("sportCode");',
+        test: err(404, "Market type not found"),
+      }),
+      req("Unknown event (markets) → 404 Event not found", "/api/sports/event/999999999/markets", { test: err(404, "Event not found") }),
+      req("Unknown event (odds) → 404 Event not found", "/api/sports/event/999999999/odds?marketType=MRES", { test: err(404, "Event not found") }),
+      req("Real event, a market type it doesn't have (odds) → 200 with the event", "/api/sports/event/{{eventId}}/odds?marketType=ZZZZ", {
+        pre: 'lib.needs("eventId");',
+        test: `lib.rawFeed();
+pm.test("the event's sport is there", function () { pm.expect(lib.json().data.Sport).to.be.an("object"); });`,
+      }),
+    ],
+  },
+  {
+    name: "Methods",
+    item: [
       req("POST /api/sports/list → 405", "/api/sports/list", {
         method: "POST",
         test: 'pm.test("405", function () { pm.response.to.have.status(405); });',

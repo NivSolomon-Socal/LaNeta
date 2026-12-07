@@ -148,7 +148,10 @@
                   "});",
                   "var withEvents = sports.filter(function (s) { return s.has_events !== \"N\"; });",
                   "var pick = withEvents.filter(function (s) { return s.sport_code === \"FOOT\"; })[0] || withEvents[0];",
-                  "lib.set(\"sportCode\", pick ? pick.sport_code : \"\");"
+                  "lib.set(\"sportCode\", pick ? pick.sport_code : \"\");",
+                  "var empty = sports.filter(function (s) { return s.has_events === \"N\"; })[0];",
+                  "lib.set(\"emptySportCode\", empty ? empty.sport_code : \"\");",
+                  "console.log(\"sport with no events: \" + (empty ? empty.sport_code : \"none\"));"
                 ]
               }
             }
@@ -955,7 +958,9 @@
                   "eval(pm.collectionVariables.get(\"lib\"));",
                   "var body = lib.topEvents();",
                   "pm.test(\"that vendor\", function () { pm.expect(body.vendor).to.eql(lib.v(\"noFeedVendor\")); });",
-                  "lib.set(\"noFeedEventId\", body.events.length ? String(body.events[0].id) : \"\");"
+                  "// The service caches top events for hours, so the list can still hold games that are over (404 on markets).",
+                  "var upcoming = body.events.filter(function (e) { return Date.parse(e.start_time) > Date.now(); })[0];",
+                  "lib.set(\"noFeedEventId\", upcoming ? String(upcoming.id) : \"\");"
                 ]
               }
             }
@@ -1623,10 +1628,10 @@
       ]
     },
     {
-      "name": "Upstream answers and methods",
+      "name": "Not found and empty",
       "item": [
         {
-          "name": "Unknown event (markets) → 404 Not found, no upstream detail",
+          "name": "Unknown sport → 404 Sport not found",
           "event": [
             {
               "listen": "prerequest",
@@ -1642,35 +1647,7 @@
               "script": {
                 "exec": [
                   "eval(pm.collectionVariables.get(\"lib\"));",
-                  "lib.error(404, \"Not found\");"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "url": "{{baseUrl}}/api/sports/event/999999999/markets",
-            "header": []
-          }
-        },
-        {
-          "name": "Unknown sport code → 502 with our message only (current behavior)",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  ""
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "lib.error(502, \"Sports service rejected the request\");"
+                  "lib.error(404, \"Sport not found\");"
                 ]
               }
             }
@@ -1682,7 +1659,95 @@
           }
         },
         {
-          "name": "Unknown event (odds) → 200 with an empty raw feed (current behavior)",
+          "name": "Sport code in the wrong case → 404 Sport not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"sportCode\");",
+                  "pm.request.url.path[pm.request.url.path.length - 1] = lib.v(\"sportCode\").toLowerCase();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Sport not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/{{sportCode}}",
+            "header": []
+          }
+        },
+        {
+          "name": "Sport with no events → 200, the sport with no events",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"emptySportCode\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.rawFeed();",
+                  "var sport = lib.json().data.Sport;",
+                  "pm.test(\"the sport asked for\", function () { pm.expect(sport.sport_code).to.eql(lib.v(\"emptySportCode\")); });",
+                  "pm.test(\"no events\", function () { pm.expect(lib.arr(sport.SBClass)).to.have.length(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/{{emptySportCode}}",
+            "header": []
+          }
+        },
+        {
+          "name": "Unknown league in a real sport → 404 League not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"sportCode\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"League not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/{{sportCode}}/999999999",
+            "header": []
+          }
+        },
+        {
+          "name": "League in an unknown sport → 404 Sport not found",
           "event": [
             {
               "listen": "prerequest",
@@ -1698,8 +1763,203 @@
               "script": {
                 "exec": [
                   "eval(pm.collectionVariables.get(\"lib\"));",
-                  "lib.rawFeed();",
-                  "pm.test(\"no Sport in the feed\", function () { pm.expect(lib.json().data.Sport).to.be.undefined; });"
+                  "lib.error(404, \"Sport not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/ZZZZ/1",
+            "header": []
+          }
+        },
+        {
+          "name": "Market types of an unknown sport → 404 Sport not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Sport not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/market-types/ZZZZ",
+            "header": []
+          }
+        },
+        {
+          "name": "Old odds-types alias, unknown sport → 404 Sport not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Sport not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/odds-types/ZZZZ",
+            "header": []
+          }
+        },
+        {
+          "name": "Market types of a sport with no events → 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"emptySportCode\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.rawFeed();"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/market-types/{{emptySportCode}}",
+            "header": []
+          }
+        },
+        {
+          "name": "Match markets of an unknown sport → 404 Sport not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Sport not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/match-markets/ZZZZ?marketType=MRES",
+            "header": []
+          }
+        },
+        {
+          "name": "Match markets, a market type the sport doesn't have → 404 Market type not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"sportCode\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Market type not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/match-markets/{{sportCode}}?marketType=ZZZZ",
+            "header": []
+          }
+        },
+        {
+          "name": "Unknown event (markets) → 404 Event not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Event not found\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/event/999999999/markets",
+            "header": []
+          }
+        },
+        {
+          "name": "Unknown event (odds) → 404 Event not found",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.error(404, \"Event not found\");"
                 ]
               }
             }
@@ -1710,6 +1970,40 @@
             "header": []
           }
         },
+        {
+          "name": "Real event, a market type it doesn't have (odds) → 200 with the event",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"eventId\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.rawFeed();",
+                  "pm.test(\"the event's sport is there\", function () { pm.expect(lib.json().data.Sport).to.be.an(\"object\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/event/{{eventId}}/odds?marketType=ZZZZ",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "Methods",
+      "item": [
         {
           "name": "POST /api/sports/list → 405",
           "event": [
