@@ -9,6 +9,7 @@
     "./email": "./src/email/index.ts",
     "./email-events": "./src/email-events/index.ts",
     "./profile": "./src/profile/index.ts",
+    "./rewards": "./src/rewards/index.ts",
     "./errors": "./src/errors/index.ts"
   },
   "scripts": {

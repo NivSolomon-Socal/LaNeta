@@ -31,6 +31,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 21 | 2026-12-07 | [Email](2026-12-07-email.md) | 🟡 PR open | #26 | 2026-12-07 | Welcome email and new-signup notification through Resend (`@laneta/core/email`); QStash dropped, testimonial deferred |
 | 22 | 2026-12-07 | [Resend webhook](2026-12-07-resend-webhook.md) | 🟡 PR open | #27 | 2026-12-07 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email |
 | 23 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🟡 PR open | #24 | 2026-12-06 | `user.updated` syncs Clerk's current user, so late or retried events can't overwrite newer data; brief Clerk errors retried in the request |
+| 24 | 2026-12-07 | [Rewards points core](2026-12-07-rewards-points-core.md) | 🟡 PR open | #32 | 2026-12-07 | Single race-free points writer, station unlocks and claims, referrals (once per user, `User.referralAppliedAt`), 7 `/api/rewards` routes, create-only rewards seed |
 
 ## Timeline
 
