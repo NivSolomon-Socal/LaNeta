@@ -29,6 +29,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 19 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | 🟡 PR open | #31 | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
 | 20 | 2026-12-07 | [Errors](2026-12-07-errors.md) | 🟡 PR open | #30 | 2026-12-07 | Sentry error reporting in `apps/api` (off without `SENTRY_DSN`, no PII), `withErrors`, `@laneta/core/errors`, JSON 404 for unknown `/api/*`; replaces SMTP error emails |
 | 21 | 2026-12-07 | [Email](2026-12-07-email.md) | 🟡 PR open | #26 | 2026-12-07 | Welcome email and new-signup notification through Resend (`@laneta/core/email`); QStash dropped, testimonial deferred |
+| 22 | 2026-12-07 | [Resend webhook](2026-12-07-resend-webhook.md) | 🟡 PR open | #27 | 2026-12-07 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email |
 
 ## Timeline
 

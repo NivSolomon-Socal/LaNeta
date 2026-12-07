@@ -42,7 +42,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Resend | `POST /api/webhooks/resend` | todo | | Moves with email. |
+| Resend | `POST /api/webhooks/resend` | pr | `resend-webhook` #27 | Email step 2. `@laneta/core/email-events`. Statuses only move forward; first open/click kept; hard bounce (`Permanent`) or complaint turns off all email preferences (laneta-server never caught hard bounces). Unexpected errors 500. New env: `RESEND_WEBHOOK_SECRET`. Deferred: Redis dedup (#8), campaign counters + admin sockets (campaigns/worker); dropped: inbound `email.received` (support tickets removed), `contact.unsubscribed` (dead in old code). |
 | QStash | `POST /api/webhooks/qstash` | deferred | `email` | Not migrating: QStash only delayed the testimonial email by 24h; Resend `scheduledAt` replaces it. |
 | Tremendous | `POST /api/webhooks/tremendous` | todo | | Moves with rewards payouts. |
 | Genius | `routes/geniusWebhooks.js`: 2 routes | todo | | |
