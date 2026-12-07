@@ -1,8 +1,9 @@
 import { checkDatabase } from "@/lib/db-health";
+import { withErrors } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = withErrors(async () => {
   const db = await checkDatabase();
   const ok = db === "ok";
 
@@ -14,4 +15,4 @@ export async function GET() {
     },
     { status: ok ? 200 : 503 },
   );
-}
+}, "health");

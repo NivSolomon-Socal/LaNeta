@@ -4,6 +4,7 @@ const checkDatabase = vi.fn();
 vi.mock("@/lib/db-health", () => ({ checkDatabase }));
 
 const { GET } = await import("./route");
+const call = () => GET(new Request("http://localhost/api/health"), { params: Promise.resolve({}) });
 
 describe("GET /api/health", () => {
   beforeEach(() => {
@@ -13,7 +14,7 @@ describe("GET /api/health", () => {
   it("returns 200 with status ok when the database is up", async () => {
     checkDatabase.mockResolvedValue("ok");
 
-    const res = await GET();
+    const res = await call();
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
 
@@ -24,7 +25,7 @@ describe("GET /api/health", () => {
   it("returns 503 with status degraded when the database is down", async () => {
     checkDatabase.mockResolvedValue("error");
 
-    const res = await GET();
+    const res = await call();
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ status: "degraded", db: "error" });
   });
@@ -32,7 +33,16 @@ describe("GET /api/health", () => {
   it("returns a valid ISO timestamp", async () => {
     checkDatabase.mockResolvedValue("ok");
 
-    const body = await (await GET()).json();
+    const body = await (await call()).json();
     expect(new Date(body.timestamp).toISOString()).toBe(body.timestamp);
+  });
+
+  it("answers a JSON 500 when the check itself throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    checkDatabase.mockRejectedValue(new Error("pool exhausted"));
+
+    const res = await call();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Internal server error" });
   });
 });
