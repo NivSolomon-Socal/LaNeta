@@ -1,0 +1,132 @@
+# Watchlist: players watch selections and set target odds
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only |
+| **Branch** | `watchlist` |
+| **PR** | none |
+| **Dates** | started 2026-12-07 |
+| **Last updated** | 2026-12-07 |
+| **Last logged commit** | `0c14549` watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName |
+| **Tests** | db 2, core 153, api 101 (2026-12-07) |
+| **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
+
+## Why
+The player app's `WatchlistContext` calls `laneta-server`'s `/api/watchlist` to watch an outcome (a "selection") of an upcoming event and optionally set target odds. The monorepo had no watchlist routes. The model was already in the schema, and nothing on `main` blocked the port. That made it the smallest unblocked player API piece (picked with `/next`).
+
+## What we verified (2026-12-07)
+- `laneta-server/routes/watchlist.js`, mounted at `/api/watchlist` in `server.js`. It has 4 routes behind `requireAuthentication` + `attachUser`. Its only side effects are PostHog events.
+- `laneta-client-main/src/services/watchlist.ts` sends `{ eventId, eventName, sportCode, selectionName, currentOdds, targetOdds?, startTime }`. It encodes `selectionName` with `encodeURIComponent` once and reads `success`, `items`, `finished`, `item`, `error`.
+- Old bugs found in the code:
+  - The 10-item limit is checked before the upsert, so a user at 10 can't update a selection they already watch.
+  - Count-then-write lets concurrent adds pass the limit.
+  - Express decodes the path, and the route calls `decodeURIComponent` again. A name with `%` breaks or causes a 500.
+- Next.js 16 decodes each dynamic segment once (`decodeURIComponent` in `next/dist/shared/lib/router/utils/route-matcher.js`).
+- Other readers of `WatchlistItem`: `services/scheduler/oddsWatchlistScheduler.js` and counts in `routes/admin.js`. Neither is ported here.
+
+## Goals
+1. The same 4 endpoints, statuses, error strings and response shapes as laneta-server, so the client works unchanged.
+2. A user never has more than 10 watched selections, even with concurrent requests.
+3. A user at the limit can still update a selection they already watch.
+4. Adding a watched selection again also refreshes its `eventName` and `startTime` (asked by the user).
+
+## Non-goals
+- PostHog events `watchlist_item_added`, `watchlist_item_removed` and `watchlist_target_odds_updated`. They move with analytics.
+- The odds-movement checks and emails (`oddsWatchlistScheduler`). They move to `apps/worker` with the email queue.
+- The admin watchlist counts. They move with admin core.
+
+## Anti-goals
+- A user reading, changing or deleting another user's watchlist items.
+- A soft-deleted or banned user changing a watchlist.
+
+## Design
+### API
+All routes use `withAuth({ allowMissingUser: true })`. Every route returns these auth errors:
+
+| Case | Status | Body |
+|---|---|---|
+| No token | 401 | |
+| Signed in with Clerk, no database row | 404 | `User not found` |
+| Soft-deleted user | 401 | |
+| Banned user | 403 | |
+
+The internal API key isn't accepted.
+
+| Method | Path | Success | Errors |
+|---|---|---|---|
+| GET | `/api/watchlist` | 200 `{ success, items, finished }` | 500 `Failed to fetch watchlist` |
+| POST | `/api/watchlist` | 201 `{ success, item }` | 400 `Missing required fields`, `currentOdds must be a number greater than 1`, `targetOdds must be a number greater than 1`, `startTime must be a valid date`, `Watchlist limit reached (max 10)`, `Request body must be JSON`; 500 `Failed to add to watchlist` |
+| PATCH | `/api/watchlist/:eventId/:selectionName` | 200 `{ success, updated }`; `updated` is 0 when the selection isn't watched | 400 `targetOdds must be a number greater than 1 or null`, `Request body must be JSON`; 500 `Failed to update watchlist item` |
+| DELETE | `/api/watchlist/:eventId/:selectionName` | 200 `{ success: true }`, also when the selection isn't watched | 500 `Failed to remove from watchlist` |
+
+**How GET splits the list:**
+- `items`: the event hasn't started yet. Soonest first.
+- `finished`: the event started in the last 24 hours.
+- Older items are deleted in the background. A failure there is only logged.
+
+**How POST validates:**
+- The checks run in laneta-server's order: missing fields, then `currentOdds`, then `targetOdds`, then `startTime`.
+- Missing means a falsy value, as before.
+- `eventName`, `sportCode` and `selectionName` must now be strings. Before, other types reached Prisma and caused a 500.
+- `eventId` can be a string or a number. It's stored as text.
+- `startTime` can be an ISO string or epoch milliseconds.
+
+### Core (`@laneta/core/watchlist`)
+- `validation.ts`: zod schemas, `validateAddToWatchlist` and `validateTargetOdds`.
+- `service.ts`: `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist`, `updateTargetOdds`, `removeFromWatchlist` and `MAX_WATCHLIST_ITEMS = 10`. Every query filters on `userId`.
+- `addToWatchlist` runs in one transaction:
+  1. Locks the user's row with `SELECT … FOR UPDATE`, which also requires `status = 'ACTIVE'`.
+  2. Checks the limit, but only when the selection is new.
+  3. Upserts on `[userId, eventId, selectionName]`. An update sets `eventName`, `initialOdds`, `targetOdds` and `startTime`. `sportCode` keeps its first value.
+
+### Data
+No schema change. It uses `WatchlistItem` as it was migrated in `db`, with odds as `Float`.
+
+### Deliberate changes from laneta-server
+1. The limit only stops new selections.
+2. Concurrent adds are serialized, so the limit holds.
+3. Adding a selection again refreshes `eventName` and `startTime`.
+4. Selection names are decoded once.
+
+The user approved all 4 on 2026-12-07.
+
+## Calls made by Claude
+- On a re-add, `sportCode` isn't updated. An event doesn't change sport. (2026-12-07)
+- A body that isn't JSON gets 400 `Request body must be JSON`, the same as onboarding. Express used to read it as `{}`. (2026-12-07)
+- Non-string names get `Missing required fields` instead of laneta-server's 500. (2026-12-07)
+- The expired-item cleanup on GET stays fire-and-forget. The API is a long-running Node server on Railway, so it finishes after the response. (2026-12-07)
+
+## Changelog
+
+### 2026-12-07: first version
+- **Why:** port the watchlist from laneta-server. **Asked by:** the user (via `/next`, then the approved plan).
+- **Changed:** added the 4 routes and `@laneta/core/watchlist`, with the 4 deliberate changes above.
+- **Commits:** `0c14549` watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName
+- **Files:**
+  - `packages/core/src/watchlist/*`: validation and service.
+  - `packages/core/package.json`: the `./watchlist` export.
+  - `apps/api/app/api/watchlist/route.ts`: GET and POST.
+  - `apps/api/app/api/watchlist/[eventId]/[selectionName]/route.ts`: PATCH and DELETE.
+- **Tests:** core 122 → 153 (+31: validation, the limit, concurrent adds, the time split, per-user isolation). api 84 → 101 (+17: statuses, error strings, auth, the time split and cleanup, names with spaces and `%`).
+- **Checked:** `/verify` passed: install, prisma generate, type-check (4 workspaces), tests (db 2, core 153, api 101), build (both routes in the output). `/pr-check` passed: independent of other PRs, base `main`.
+
+## Implementation
+| Path | Role |
+|---|---|
+| `packages/core/src/watchlist/validation.ts` | zod validation with laneta-server's error strings and order |
+| `packages/core/src/watchlist/service.ts` | DB work; the locked transaction for adds |
+| `packages/core/src/watchlist/index.ts` | Public API |
+| `apps/api/app/api/watchlist/route.ts` | GET and POST |
+| `apps/api/app/api/watchlist/[eventId]/[selectionName]/route.ts` | PATCH and DELETE |
+
+No new dependencies.
+
+Commits:
+- `0c14549` 2026-12-07 watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName
+
+## Verification
+`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean.
+
+## Open issues & follow-ups
+- PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
+- Open PRs #7, #26 and #27 also add a line to `packages/core/package.json#exports`. Whichever merges second gets a one-line conflict.
