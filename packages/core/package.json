@@ -4,14 +4,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./users": "./src/users/index.ts"
+    "./users": "./src/users/index.ts",
+    "./onboarding": "./src/onboarding/index.ts",
+    "./errors": "./src/errors/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@laneta/db": "workspace:*"
+    "@laneta/db": "workspace:*",
+    "libphonenumber-js": "1.13.17",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

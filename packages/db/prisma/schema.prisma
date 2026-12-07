@@ -60,6 +60,8 @@ model User {
   deletedAt             DateTime?
   onboardingCompleted   Boolean          @default(false)
   onboardingCompletedAt DateTime?
+  /// E.164 (e.g. +525512345678). Collected in onboarding; not unique until SMS verification exists.
+  phoneNumber           String?
   timeZone              String            @default("America/Mexico_City")
   clickId               String?
   network               String?
@@ -87,6 +89,7 @@ model User {
   updatedAt             DateTime         @updatedAt
 
   @@index([role])
+  @@index([phoneNumber])
   @@index([status])
   @@index([clickId])
   @@index([email])
@@ -97,7 +100,8 @@ model UserPreferences {
   id                    String    @id @default(uuid())
   userId                String    @unique
   user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  amountToBet           Float     @default(0)
+  // Same as DEFAULT_AMOUNT_TO_BET in @laneta/core/users.
+  amountToBet           Float     @default(100)
   timeToSpendMinutes    Int       @default(60)
   language              String    @default("spanish")
   alerts                Boolean   @default(true)
