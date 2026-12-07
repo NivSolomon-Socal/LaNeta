@@ -39,7 +39,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 29 | 2026-12-07 | [Route rate limits](2026-12-07-route-rate-limits.md) | 🟡 PR open | into `dev` | 2026-12-07 | Per-user limits: strict 2/hour on the station claim, sensitive 10/min on `PATCH /api/user/me` and admin role/delete (`withUserRateLimit`, after auth) |
 | 30 | 2026-12-07 | [Signup referral](2026-12-07-signup-referral.md) | 🟡 PR open | #46 (→ `dev`) | 2026-12-07 | The Clerk `user.created` webhook (and the `/me` fallback create) applies the sign-up referral code through `applyReferral`, awaited, never failing the webhook |
 | 31 | 2026-12-07 | [Sports cache](2026-12-07-sports-cache.md) | 🟡 PR open | #49 (into `dev`) | 2026-12-07 | `withSportsCache` in `@laneta/sports`: Redis (or per-instance memory) cache, 180 s feed reads, 900 s top events, keys per vendor and parameters; errors and empty sports not cached |
-| 32 | 2026-12-07 | [Unsubscribe](2026-12-07-unsubscribe.md) | 🟡 PR open | into `dev` | 2026-12-07 | Public `POST /api/unsubscribe` with laneta-server's HMAC links (old links keep working); turns off the four email preferences, creates a missing preferences row; `unsubscribeWithToken` in `@laneta/core/email` |
+| 32 | 2026-12-07 | [Unsubscribe](2026-12-07-unsubscribe.md) | 🟡 PR open | #51 (into `dev`) | 2026-12-07 | Public `POST /api/unsubscribe` with laneta-server's HMAC links (old links keep working); turns off the four email preferences, creates a missing preferences row; `unsubscribeWithToken` in `@laneta/core/email` |
 
 ## Timeline
 

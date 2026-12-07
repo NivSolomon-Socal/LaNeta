@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 PR open |
 | **Branch** | `unsubscribe` |
-| **PR** | into `dev` |
+| **PR** | [#51](https://github.com/NivSolomon-Socal/LaNeta/pull/51) → `dev` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `b4adbe9` unsubscribe: architecture and MIGRATION.md |
