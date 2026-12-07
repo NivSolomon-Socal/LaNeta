@@ -13,13 +13,13 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`; wrappers `withAuth`, `withRole`, `withApiKey` | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit`, `withErrors` |
+| `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 31 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `email` (signup emails) | everything else |
+| `packages/core` | `users`, `onboarding`, `errors`, `email` (signup emails) | everything else |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL | Redis |
-| Deployment / CI | none in repo | Railway services, Cloudflare, GitHub Actions, Sentry, Better Stack |
+| Ops | Sentry (errors, `apps/api`) | Railway services, Cloudflare, GitHub Actions, Better Stack |
 
 ```mermaid
 flowchart TB
@@ -28,7 +28,7 @@ flowchart TB
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk webhook]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · email]
+      CORE[@laneta/core<br/>users · onboarding · errors · email]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
     end
   end
@@ -42,6 +42,7 @@ flowchart TB
   CORE --> DB
   DB -- SQL --> PG[(PostgreSQL)]
   CORE -- emails.send · idempotency key --> RESEND[Resend]
+  API -. errors · when SENTRY_DSN is set .-> SENTRY[Sentry]
 ```
 
 ## Tooling
@@ -53,13 +54,13 @@ flowchart TB
 | Node | `>=20.9.0` |
 | TypeScript | 6.0.3, shared `tsconfig.base.json` (ES2022, `moduleResolution: Bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`) |
 | Lint | `tsc --noEmit` per workspace (no ESLint yet) |
-| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). k6 load test for onboarding in `apps/api/load-tests/` |
+| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). |
 | Packages | Consumed as TypeScript source (`exports` → `./src/*.ts`); no build step |
 | Claude workflow | `.claude/` skills (`/migrate`, `/next`, `/verify`, `/pr-check`, `/build-log`, `/architecture`, …), hooks, `docs/build-log/`, `docs/architecture/` |
 
 ## apps/api
 
-Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34.
+Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`, wrapped in `withSentryConfig`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34, `@sentry/nextjs` 11.23.
 
 ### Route wrappers (`lib/auth.ts`)
 
@@ -73,13 +74,25 @@ Per-route wrappers on the Node runtime (not edge middleware), replacing the old 
 
 Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server so the existing frontends keep working. `lib/clerk.ts` maps Clerk users and webhook payloads to `@laneta/core/users` inputs.
 
+### Error handling and Sentry (`lib/errors.ts`, `lib/sentry.ts`, `instrumentation.ts`)
+
+| Piece | Behavior |
+|---|---|
+| `withErrors(handler, where?)` | Catches anything the handler throws, reports it, answers `500 { success: false, error: "Internal server error" }`. The error's message never reaches the client. Used by `/api/health`; `withAuth` doesn't include it yet |
+| `reportError(error, { where, method?, userId?, … })` | Sets Sentry tags `where` / `method` and the user id on a scope, then logs once through `@laneta/core/errors` |
+| Sentry init (`sentry.server.config.ts`, from `instrumentation.ts` `register`) | Only when `SENTRY_DSN` is set; Node runtime only. Errors only (no tracing). `dataCollection` off for user info, cookies, bodies and query strings; request headers minus `authorization`, `cookie`, `x-api-key`, `svix-signature`; `beforeSend` (`scrubEvent`) removes the same again and keeps only `user.id`. Environment: `SENTRY_ENVIRONMENT` → `RAILWAY_ENVIRONMENT_NAME` → `NODE_ENV`; release: `SENTRY_RELEASE` → `RAILWAY_GIT_COMMIT_SHA` |
+| `captureConsoleIntegration` (level `error`) | Every `console.error` becomes a Sentry event (an `Error` argument keeps its stack), so the routes' own catch-and-log blocks are reported unchanged |
+| `onRequestError = captureRequestError` | Reports errors a route throws without catching |
+| Source maps | `withSentryConfig` uploads them at build time only when `SENTRY_AUTH_TOKEN` is set |
+
 ### Routes
 
 | Route | Access | Does | Core |
 |---|---|---|---|
-| `GET /api/health` | Public | `SELECT 1` through Prisma. `200 { status: "ok", db: "ok" }` or `503 degraded` | — |
+| `GET /api/health` | Public | `SELECT 1` through Prisma. `200 { status: "ok", db: "ok" }` or `503 degraded`; `withErrors` | — |
 | `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails | `users`, `email` |
 | `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
+| `/api/*` (any other path, GET/POST/PUT/PATCH/DELETE) | Public | `404 { success: false, error: "Route not found" }` instead of Next.js's HTML page; real routes always win (`app/api/[...slug]`) | — |
 | `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync. A `user.created` that creates the row sends the signup emails (welcome + team notification); an email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users` |
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`), referral processing, the `user:created` admin socket event.
@@ -88,13 +101,14 @@ Deferred to later features: the testimonial email (24h after signup; will use Re
 
 ### @laneta/core
 
-Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber-js`, `resend` 6.42. Exported by subpath:
+Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber-js`, `resend` 6.42. Never imports Sentry. Exported by subpath:
 
 | Subpath | Contents |
 |---|---|
 | `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError` |
 | `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding`, phone normalisation, brand list |
 | `@laneta/core/email` | `sendSignupEmails` (never throws), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed), `sendNewUserAdminNotification`, `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
+| `@laneta/core/errors` | `reportError(error, { where, … })` (never throws), `setErrorReporter` (for apps without Sentry's console integration). Default: `console.error("[where]", error)` |
 
 ### @laneta/db
 
@@ -141,7 +155,8 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`) | Welcome email and new-signup notification. Delivery webhooks not handled yet |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
-| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Sentry | In use when `SENTRY_DSN` is set | `apps/api` errors (replaces the old SMTP error emails) |
+| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram | Not yet | — |
 
 ## Environment variables
 
@@ -160,10 +175,13 @@ Every query by email must filter on `status`.
 | `EMAIL_FROM`, `EMAIL_REPLY_TO` | api | Optional sender overrides |
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
+| `SENTRY_DSN` | api | Turns Sentry on; empty = nothing sent |
+| `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | api | Optional; default to Railway's environment name and commit SHA |
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | api (build) | Source map upload; skipped without the token |
 
 ## Deployment and CI
 
-Nothing in the repo yet: no Dockerfiles, Railway config or GitHub Actions. Production still runs the old system ([legacy-architecture.md](legacy-architecture.md)).
+Nothing in the repo yet: no Dockerfiles, Railway config or GitHub Actions. Sentry is configured in code (see `apps/api`), but needs a project and `SENTRY_DSN` on Railway. Production still runs the old system ([legacy-architecture.md](legacy-architecture.md)).
 
 ## In flight (open PRs)
 
@@ -175,18 +193,22 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #8 | `redis` | `@laneta/redis` (client, cache, rate limiter), rate limits on `/api/*`, `withRateLimit`, Redis in `/api/health` |
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #24 | `clerk-webhook-order` | `user.updated` re-reads the current Clerk user, so out-of-order deliveries can't overwrite newer data |
+| #26 | `email` | `@laneta/core/email` (Resend): welcome and new-signup emails from the Clerk webhook and `/me` |
+| #27 | `resend-webhook` | `POST /api/webhooks/resend`, `@laneta/core/email-events`: delivery events update `EmailLog` |
+| #28 | `watchlist` | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; `@laneta/core/watchlist` |
 
 ## Gaps against the target
 
 | Target piece | Status |
 |---|---|
 | `withRateLimit` | On `redis` (#8) |
-| `withErrors` | Not started |
+| `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up after `redis` #8, which also changes `lib/auth.ts`) |
 | `@laneta/core` services: email beyond signup (testimonial, Resend webhook, unsubscribe, queued alerts), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
 | Packages not in the target: `@laneta/redis`, `@laneta/sports` | On branches #8 and #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
-| Redis, Sentry, Cloudflare, Railway services, CI, backups | Not started |
+| Redis, Cloudflare, Railway services, CI, backups | Not started |
+| Sentry | Wired in `apps/api`; the Sentry project, `SENTRY_DSN` and alert rules are ops steps. Not in the worker or frontends yet |
 | QStash (listed among the target's external services) | **Deliberately not used**: Resend `scheduledAt` covers the only delayed email; BullMQ covers queued work |
