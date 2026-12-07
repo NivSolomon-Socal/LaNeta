@@ -6,7 +6,13 @@
   "exports": {
     "./users": "./src/users/index.ts",
     "./onboarding": "./src/onboarding/index.ts",
+    "./email": "./src/email/index.ts",
+    "./email-events": "./src/email-events/index.ts",
+    "./profile": "./src/profile/index.ts",
+    "./rewards": "./src/rewards/index.ts",
     "./errors": "./src/errors/index.ts",
+    "./watchlist": "./src/watchlist/index.ts",
+    "./admin": "./src/admin/index.ts",
     "./realtime": "./src/realtime/index.ts"
   },
   "scripts": {
@@ -16,6 +22,7 @@
   "dependencies": {
     "@laneta/db": "workspace:*",
     "libphonenumber-js": "1.13.17",
+    "resend": "6.42.0",
     "zod": "4.6.7",
     "@laneta/types": "workspace:*",
     "@socket.io/redis-emitter": "5.1.0",

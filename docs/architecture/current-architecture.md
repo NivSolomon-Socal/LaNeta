@@ -7,45 +7,48 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-07, branch `worker` (merged with `dev`: `errors` and `redis`).
+**Last updated:** 2026-12-07, branch `worker` (integration into `dev`; state of `main` at `50a6d54` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`, `admin-core`, `sports`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting; per-IP rate limit on `/api/*` (`proxy.ts`), `withRateLimit`, Redis in `/api/health` | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks |
-| `packages/db` | Prisma schema (34 models, 25 enums), 31 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `errors`, `realtime` (publish live events, presence reads) | everything else |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks; `withRateLimit` |
+| `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
+| `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `admin`, `errors`, `realtime` (publish live events, presence reads), `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
 | `packages/redis` | `@laneta/redis`: fail-fast client, cache, rate limiter | — |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health` | node-cron schedulers, BullMQ consumers |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL, Redis (rate limits and health in `apps/api` through `@laneta/redis`; Socket.io adapter, pub/sub and presence through `apps/worker` and `@laneta/core/realtime`) | Redis cache use, BullMQ |
-| Ops | Sentry (errors, `apps/api`) | Railway services, Cloudflare, CI, Better Stack |
+| Ops | Sentry (errors, `apps/api`) | Railway services, Cloudflare, GitHub Actions, Better Stack |
 
 ```mermaid
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk webhook]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · tracking · alerts · subscription · onboarding · Clerk + Resend webhooks · rewards · watchlist · admin]
       WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · errors · realtime]
+      CORE[@laneta/core<br/>users · onboarding · profile · rewards · errors · email · email-events · watchlist · admin · realtime]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
     end
   end
 
   FE[Frontends<br/>still the old apps] -- REST · Clerk Bearer --> API
+  ADMINFE[Admin back office<br/>still the old app] -- REST · Clerk Bearer · admin roles --> API
   CLERK[Clerk] -. signed webhook · Svix .-> API
   API -- verifyToken · users API --> CLERK
+  RESEND[Resend] -. signed webhook · Svix .-> API
 
   API --> CORE
   API --> DB
   CORE --> DB
   DB -- SQL --> PG[(PostgreSQL)]
+  CORE -- emails.send · idempotency key --> RESEND[Resend]
 
   API -- rate limits · health --> REDIS[(Redis)]
   CORE -- publish live events --> REDIS
@@ -67,13 +70,13 @@ flowchart TB
 | Node | `>=20.9.0` |
 | TypeScript | 6.0.3, shared `tsconfig.base.json` (ES2022, `moduleResolution: Bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`) |
 | Lint | `tsc --noEmit` per workspace (no ESLint yet) |
-| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). |
+| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). A Postman collection per functionality in `e2e/postman/` (generated by `generate-<functionality>.mjs`, run with Newman) |
 | Packages | Consumed as TypeScript source (`exports` → `./src/*.ts`); no build step |
 | Claude workflow | `.claude/` skills (`/migrate`, `/next`, `/verify`, `/pr-check`, `/build-log`, `/architecture`, …), hooks, `docs/build-log/`, `docs/architecture/` |
 
 ## apps/api
 
-Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`, wrapped in `withSentryConfig`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34, `@sentry/nextjs` 11.23.
+Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`, wrapped in `withSentryConfig`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34, `@sentry/nextjs` 11.23, `svix` 2.11 (Resend webhook signatures).
 
 ### Route wrappers (`lib/auth.ts`)
 
@@ -103,14 +106,43 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | Route | Access | Does | Core |
 |---|---|---|---|
 | `GET /api/health` | Public | `SELECT 1` through Prisma. `200 { status: "ok", db: "ok" }` or `503 degraded`; `withErrors` | — |
-| `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking | `users` |
+| `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails | `users`, `email` || `PATCH /api/user/me` | Signed in | Updates profile fields and email preferences in one transaction (`phoneNumber` checked against optional `phoneCountry`, default Mexico; a phone number can be replaced, not removed; an unknown `timeZone` is dropped, a malformed one is 400). A changed name is pushed to Clerk inside the transaction: Clerk fails → rollback and 502, nothing saved. Creates a missing `UserPreferences` row with `promotions` off | `profile` |
+| `PATCH /api/user/tracking` | Signed in | First-touch attribution: saves `clickId`, `network` and `area` (stored as `referredBy`), each only while still empty; 200 "Tracking already set" if both click id and network exist. The organic click fallback is deferred | `profile` |
+| `POST /api/user/alerts/toggle` | Signed in | Turns alerts on or off; creates a missing `UserPreferences` row (promotions off) | `profile` |
+| `GET /api/user/subscription` | Signed in | The user's subscription status | `profile` |
 | `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
+| `GET /api/watchlist` | Signed in | `{ success, items, finished }`: watched selections whose event hasn't started (soonest first) and ones that started in the last 24h. Older items are deleted in the background. 404 no user | `watchlist` |
+| `POST /api/watchlist` | Signed in | Watch a selection (`eventId, eventName, sportCode, selectionName, currentOdds, targetOdds?, startTime`). 201 `{ success, item }`. Max 10 per user, applied only to new selections and held under concurrency (user row locked); adding again updates odds, `eventName` and `startTime`. 400 with laneta-server's error strings | `watchlist` |
+| `PATCH /api/watchlist/:eventId/:selectionName` | Signed in | Set or clear (`null`) `targetOdds`. `{ success, updated }`, 0 when not watched. The selection name is decoded once | `watchlist` |
+| `DELETE /api/watchlist/:eventId/:selectionName` | Signed in | Stop watching. `{ success: true }`, also when not watched | `watchlist` |
 | `/api/*` (any other path, GET/POST/PUT/PATCH/DELETE) | Public | `404 { success: false, error: "Route not found" }` instead of Next.js's HTML page; real routes always win (`app/api/[...slug]`) | — |
-| `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users` |
+| `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync; `user.updated` re-reads the current Clerk user (brief Clerk errors retried in the request), so late or retried events cannot overwrite newer data. A `user.created` that creates the row sends the signup emails (welcome + team notification); an email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users` |
+| `GET /api/rewards/tasks` | Signed in | Every reward task (inactive too) with `completedCount` and `isMaxed` | `rewards` |
+| `GET /api/rewards/my-points` | Signed in | Total points and history, newest first; `page` ≥ 1, `limit` 1–50 (bad values → defaults 1 / 20) | `rewards` |
+| `GET /api/rewards/progress` | Signed in | Active stations with the user's status (`locked`/`available`/`claimed`/`rejected`/`fulfilled`) and `nextStation` | `rewards` |
+| `GET /api/rewards/referral` | Signed in | The user's referral code (created on first call), `signupCount`, `pointsEarned` | `rewards` |
+| `POST /api/rewards/apply-referral` | Signed in | Records a referral once per new user; 200 `processed` / `alreadyProcessed`, 400 `Referral code is required` / `Invalid or self-referral code` | `rewards` |
+| `POST /api/rewards/feedback` | Signed in | Awards the feedback task once (text 10–2000, rating 1–5 optional); text and rating kept in the award's metadata | `rewards` |
+| `POST /api/rewards/stations/:id/claim` | Signed in | `available → claimed` atomically; 400 `Station not unlocked yet` / `Station already <status>` / `Station not available` | `rewards` |
+
+| `GET /api/admin/users` | admin, superadmin, API key | Active users with laneta-server's filters (search, role, signupMethod, subscription, isBanned, onboardingCompleted, hasReferrer, created and last-signed-in ranges), sort, paging (limit 1–100), `?format=csv` of the page | `admin` |
+| `GET /api/admin/users/:id` | admin+ | Profile, preferences, subscription, 20 latest email logs, up to 100 watchlist items, referral code, points (number), `referredByUser`, `referredUsers` (by `referredBy`); `segment: null`. 404 for deleted users | `admin` |
+| `PATCH /api/admin/users/:id/role` | superadmin | `{ role }`; not your own (except to superadmin); **the last superadmin can't be demoted** (serialized with an advisory lock) | `admin` |
+| `PATCH /api/admin/users/:id/ban` | admin+ | `{ isBanned }`; not yourself; admins can't be banned but can be unbanned. Applies on the user's next request (403 in `withAuth`) | `admin` |
+| `PATCH /api/admin/users/:id/preferences` | admin+ | Boolean `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`; creates a missing preferences row | `admin` |
+| `DELETE /api/admin/users/:id` | superadmin | Not yourself or admins. Clerk `users.deleteUser` (404 = done, other errors → 502), then the same **soft delete** as `user.deleted` | `admin`, `users` |
+| `GET /api/admin/stats` | admin+ | totals, new users 7/30 days, onboarding, alerts, by role, by subscription, 10 newest; `onlineUsers: 0` until sockets exist | `admin` |
+| `GET /api/admin/stats/trends` | admin+ | `DailyStats` for 7–365 days (default 30); empty until the snapshot job moves to the worker | `admin` |
+| `GET /api/admin/audit-log` | admin+ | Filters, paging, `?format=csv`; rows without an admin (API key) show an "Internal" stand-in | `admin` |
+| `GET /api/admin/search` | admin+ | `?q=` (2+ characters): 5 newest active users by email or name | `admin` |
+
+Admin routes keep laneta-server's response style: plain objects (`{ success: true }` only for ban and delete) and its error strings. Every admin change writes an `AuditLog` row (admin id or null for the API key, action, target, details, client IP from `x-forwarded-for`) in the same transaction (`lib/admin.ts` builds the actor).
+
+Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
 Rate limits: `proxy.ts` limits every `/api/*` request to 100 per minute per IP through `@laneta/redis` (webhooks, `/api/health` and calls with a valid `X-API-Key` are exempt; in-memory without `REDIS_URL`); `withRateLimit` adds per-route limits. `/api/health` also reports Redis.
 
-Deferred to later features: welcome/testimonial emails, PostHog events (`user_logged_in`, `onboarding_completed`), referral processing, the `user:created` admin socket event.
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, the claim rate limit (2/hour, with Redis), watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`), the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`), rate limits on admin role changes and deletes (with Redis).
 
 ## apps/worker
 
@@ -127,12 +159,18 @@ Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100**
 
 ### @laneta/core
 
-Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber-js`. Never imports Sentry. Exported by subpath:
+Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber-js`, `resend` 6.42. Never imports Sentry. Exported by subpath:
 
 | Subpath | Contents |
 |---|---|
-| `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError` |
-| `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding`, phone normalisation, brand list |
+| `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError`; field rules shared by onboarding and profile (`users/fields.ts`: phone normalisation and check, amount, minutes, time zone, email preferences, brand list) |
+| `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding` |
+| `@laneta/core/profile` | `validateProfileUpdate`, `validateTracking` (zod), `updateProfile` (with a `beforeCommit` hook inside the transaction), `clerkNameUpdate`, `saveTracking`, `toggleAlerts` |
+| `@laneta/core/email` | `sendSignupEmails` (never throws), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed), `sendNewUserAdminNotification`, `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
+| `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
+| `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped. Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`), validation, and `format*` / `toPoints` (Decimal → number) |
+| `@laneta/core/watchlist` | `validateAddToWatchlist`, `validateTargetOdds` (zod), `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist` (locked transaction, `MAX_WATCHLIST_ITEMS` 10), `updateTargetOdds`, `removeFromWatchlist` |
+| `@laneta/core/admin` | Admin users (`listUsers`, `usersCsv`, `getUserDetail`, `changeUserRole`, `setUserBan`, `overrideUserPreferences`, `checkUserDelete`, `softDeleteUser`, `searchUsers`), `getAdminStats`, `getStatsTrends`, `listAuditLog` / `auditLogCsv`; audit rows written in the change's transaction. Active users only |
 | `@laneta/core/realtime` | Publishing side of live events: `emitToUser`, `emitToRoom`, `emitToAdmins`, `emitToAll` (typed by `@laneta/types`, delivered by the worker through Redis; they never throw and do nothing without `REDIS_URL`), and presence reads `isUserOnline`, `getOnlineUserIds`, `getOnlineUsersCount`, `getUserSocketCount`. Uses `@socket.io/redis-emitter`; its publish is wrapped because the emitter drops the promise, so a Redis outage would otherwise be an unhandled rejection. |
 | `@laneta/core/errors` | `reportError(error, { where, … })` (never throws), `setErrorReporter` (for apps without Sentry's console integration). Default: `console.error("[where]", error)` |
 
@@ -145,8 +183,8 @@ Shared by the API, the worker and the browsers: `ServerEventPayloads` / `ServerT
 - Prisma **7.10.1**, generator `prisma-client` → `src/generated/prisma`, preview feature `partialIndexes`, provider `postgresql`.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
-- Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (subscription rows, `prisma/seed.ts`), `db:studio`.
-- **34 models, 25 enums, 31 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (`prisma/seed.ts`: subscription rows; 9 reward tasks and 5 reward stations, create-only so admin edits survive), `db:studio`. The test setup runs the same seeds.
+- **34 models, 25 enums, 32 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
@@ -158,6 +196,7 @@ Shared by the API, the worker and the browsers: `ServerEventPayloads` / `ServerT
 | `20261203150000_email_unique_for_active_users` | Email unique among `ACTIVE` users only (partial unique index) |
 | `20261203160000_add_user_phone_number` | `User.phoneNumber` |
 | `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
+| `20261207120000_add_user_referral_applied_at` | `User.referralAppliedAt`: set once when a referral is applied |
 
 Every query by email must filter on `status`.
 
@@ -183,8 +222,10 @@ Every query by email must filter on `status`.
 | Service | Status | Used for |
 |---|---|---|
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
+| Resend | In use (`@laneta/core/email`, `@laneta/core/email-events`) | Welcome email and new-signup notification; delivery events arrive at `/api/webhooks/resend` and update `EmailLog` |
+| QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
 | Sentry | In use when `SENTRY_DSN` is set | `apps/api` errors (replaces the old SMTP error emails) |
-| Sportsbooks / sports service, Resend, QStash, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram | Not yet | — |
+| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram | Not yet | — |
 
 ## Environment variables
 
@@ -197,6 +238,13 @@ Every query by email must filter on `status`.
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
 | `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers |
+| `RESEND_API_KEY` | api | Resend; without it signup emails fail and are logged |
+| `UNSUBSCRIBE_SECRET` | api | Signs unsubscribe links; required for user emails (no fallback) |
+| `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |
+| `EMAIL_FROM`, `EMAIL_REPLY_TO` | api | Optional sender overrides |
+| `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
+| `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
+| `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
 | `REDIS_URL` | worker (required), api (rate limits, health; works without it, each instance counting on its own), core (realtime publish; without it emits do nothing) | Redis |
 | `RATE_LIMIT_ENABLED` | api | Set to `false` to turn rate limits off; on by default |
 | `PORT` | worker | Port, default 4100 |
@@ -217,18 +265,21 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | PR | Branch | Adds |
 |---|---|---|
 | #7 | `user-profile` | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`; `@laneta/core/profile` |
+| #8 | `redis` | `@laneta/redis` (client, cache, rate limiter), rate limits on `/api/*`, `withRateLimit`, Redis in `/api/health` |
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #24 | `clerk-webhook-order` | `user.updated` re-reads the current Clerk user, so out-of-order deliveries can't overwrite newer data |
 | #26 | `email` | `@laneta/core/email` (Resend): welcome and new-signup emails from the Clerk webhook and `/me` |
 | #27 | `resend-webhook` | `POST /api/webhooks/resend`, `@laneta/core/email-events`: delivery events update `EmailLog` |
 | #28 | `watchlist` | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; `@laneta/core/watchlist` |
+| #32 | `rewards-points-core` | `@laneta/core/rewards` (single points writer, stations, referrals), 7 `/api/rewards` routes, `User.referralAppliedAt`, rewards seed |
 
 ## Gaps against the target
 
 | Target piece | Status |
 |---|---|
+| `withRateLimit` | On `redis` (#8) |
 | `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up now that `lib/auth.ts` has the `redis` changes) |
-| `@laneta/core` services: email, campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup and delivery events (testimonial, unsubscribe, queued alerts), campaigns, segments, rewards (points, stations and referrals are in the code; social tasks, admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications (audit is in the code: `@laneta/core/admin`, written by admin core) | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Socket.io done (`worker` branch). Not started: node-cron schedulers, BullMQ consumers, deploy config. No API route publishes events yet and no frontend connects; the old server still runs all background work. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
@@ -236,3 +287,4 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Packages not in the target: `@laneta/redis`, `@laneta/sports` | `@laneta/redis` is in the code; `@laneta/sports` is on branch #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
 | Cloudflare, Railway services (incl. Redis), CI, backups | Not started |
 | Sentry | Wired in `apps/api`; the Sentry project, `SENTRY_DSN` and alert rules are ops steps. Not in the worker or frontends yet |
+| QStash (listed among the target's external services) | **Deliberately not used**: Resend `scheduledAt` covers the only delayed email; BullMQ covers queued work |

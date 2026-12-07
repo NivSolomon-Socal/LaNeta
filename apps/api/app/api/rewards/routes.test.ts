@@ -1,0 +1,173 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanupTestUsers, createTestUser, routeCtx, testDb } from "@/test/helpers";
+
+const verifyToken = vi.fn();
+vi.mock("@clerk/backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@clerk/backend")>()),
+  verifyToken: (...args: unknown[]) => verifyToken(...args),
+}));
+
+const tasks = await import("./tasks/route");
+const myPoints = await import("./my-points/route");
+const progress = await import("./progress/route");
+const referral = await import("./referral/route");
+const applyReferral = await import("./apply-referral/route");
+const feedback = await import("./feedback/route");
+const claim = await import("./stations/[id]/claim/route");
+
+const AUTH = { authorization: "Bearer valid" };
+const get = (path: string) => new Request(`http://localhost/api/rewards${path}`, { headers: AUTH });
+const post = (path: string, body?: unknown) =>
+  new Request(`http://localhost/api/rewards${path}`, {
+    method: "POST",
+    headers: { ...AUTH, "content-type": "application/json" },
+    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+  });
+const withId = (id: string) => ({ params: Promise.resolve({ id }) });
+
+async function signedInUser(overrides: Parameters<typeof createTestUser>[0] = {}) {
+  const user = await createTestUser(overrides);
+  verifyToken.mockResolvedValue({ sub: user.clerkId });
+  return user;
+}
+async function stationAt(pointsRequired: number) {
+  return testDb.rewardStation.findUniqueOrThrow({ where: { pointsRequired } });
+}
+
+beforeEach(() => {
+  process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  verifyToken.mockReset();
+});
+afterEach(cleanupTestUsers);
+afterAll(() => testDb.$disconnect());
+
+describe("auth", () => {
+  it("401 without a token", async () => {
+    const res = await tasks.GET(new Request("http://localhost/api/rewards/tasks"), routeCtx);
+    expect(res.status).toBe(401);
+  });
+
+  it("403 for a banned user", async () => {
+    await signedInUser({ isBanned: true });
+    const res = await progress.GET(get("/progress"), routeCtx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: "Your account has been suspended" });
+  });
+});
+
+describe("GET /api/rewards/tasks", () => {
+  it("lists tasks with numeric points and the user's counts", async () => {
+    await signedInUser();
+    const res = await tasks.GET(get("/tasks"), routeCtx);
+
+    expect(res.status).toBe(200);
+    const { success, data } = await res.json();
+    expect(success).toBe(true);
+    expect(data.find((t: { type: string }) => t.type === "comment")).toMatchObject({
+      points: 0.01,
+      isActive: true,
+      maxPerUser: null,
+      cooldownHours: 1,
+      completedCount: 0,
+      isMaxed: false,
+    });
+  });
+});
+
+describe("POST /api/rewards/feedback", () => {
+  it("awards 0.1 once, then answers pointsAwarded false", async () => {
+    const user = await signedInUser();
+
+    const first = await feedback.POST(post("/feedback", { text: "Me encanta la app", rating: 5 }), routeCtx);
+    expect(await first.json()).toEqual({ success: true, data: { pointsAwarded: true, points: 0.1, totalPoints: 0.1 } });
+
+    const second = await feedback.POST(post("/feedback", { text: "Otra opinión más larga" }), routeCtx);
+    expect(await second.json()).toEqual({ success: true, data: { pointsAwarded: false, points: 0 } });
+
+    const stored = await testDb.pointTransaction.findFirstOrThrow({ where: { userId: user.id } });
+    expect(stored.metadata).toEqual({ text: "Me encanta la app", rating: 5 });
+  });
+
+  it.each([
+    [{ text: "short" }, "Feedback must be at least 10 characters"],
+    [{ text: "x".repeat(2001) }, "Feedback must be at most 2000 characters"],
+    [{ text: "Me encanta la app", rating: 9 }, "Rating must be a whole number from 1 to 5"],
+    ["not json", "Feedback must be at least 10 characters"],
+  ])("400 for %j", async (body, error) => {
+    await signedInUser();
+    const res = await feedback.POST(post("/feedback", body), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error });
+  });
+});
+
+describe("GET /api/rewards/my-points", () => {
+  it("returns numeric totals and pages the history", async () => {
+    const user = await signedInUser();
+    await feedback.POST(post("/feedback", { text: "Me encanta la app" }), routeCtx);
+
+    const res = await myPoints.GET(get("/my-points?page=abc&limit=0"), routeCtx);
+    const { data } = await res.json();
+    expect(data).toMatchObject({ totalPoints: 0.1, total: 1, page: 1, limit: 20, totalPages: 1 });
+    expect(data.transactions[0]).toMatchObject({ userId: user.id, points: 0.1, task: { type: "feedback", name: "Enviar feedback" } });
+  });
+});
+
+describe("GET /api/rewards/progress and POST /api/rewards/stations/:id/claim", () => {
+  it("claims an unlocked station once", async () => {
+    const user = await signedInUser();
+    await testDb.userPoints.create({ data: { userId: user.id, totalPoints: "150" } });
+    const station = await stationAt(100);
+    await testDb.userStation.create({ data: { userId: user.id, stationId: station.id, status: "available", unlockedAt: new Date() } });
+
+    const before = await (await progress.GET(get("/progress"), routeCtx)).json();
+    expect(before.data.totalPoints).toBe(150);
+    expect(before.data.stations[0]).toMatchObject({ id: station.id, pointsRequired: 100, status: "available", unlocked: true });
+    expect(before.data.nextStation).toMatchObject({ pointsRequired: 300, pointsRemaining: 150 });
+
+    const res = await claim.POST(post(`/stations/${station.id}/claim`), withId(station.id));
+    expect(res.status).toBe(200);
+    const { data } = await res.json();
+    expect(data).toMatchObject({ status: "claimed", stationId: station.id, station: { pointsRequired: 100 } });
+
+    const again = await claim.POST(post(`/stations/${station.id}/claim`), withId(station.id));
+    expect(again.status).toBe(400);
+    expect(await again.json()).toEqual({ success: false, error: "Station already claimed" });
+  });
+
+  it("400 for a station that isn't unlocked", async () => {
+    await signedInUser();
+    const station = await stationAt(300);
+    const res = await claim.POST(post(`/stations/${station.id}/claim`), withId(station.id));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "Station not unlocked yet" });
+  });
+});
+
+describe("referrals", () => {
+  it("GET /referral creates the code; apply-referral records it once", async () => {
+    await signedInUser();
+    const res = await referral.GET(get("/referral"), routeCtx);
+    const { data } = await res.json();
+    expect(data).toEqual({ code: expect.stringMatching(/^[0-9A-F]{8}$/), signupCount: 0, pointsEarned: 0 });
+
+    const newcomer = await signedInUser();
+    const applied = await applyReferral.POST(post("/apply-referral", { code: data.code.toLowerCase() }), routeCtx);
+    expect(await applied.json()).toEqual({ success: true, data: { processed: true } });
+
+    const again = await applyReferral.POST(post("/apply-referral", { code: data.code }), routeCtx);
+    expect(await again.json()).toEqual({ success: true, data: { alreadyProcessed: true } });
+
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referredBy).toBe(data.code);
+  });
+
+  it.each([
+    [{}, "Referral code is required"],
+    [{ code: "NOPE0000" }, "Invalid or self-referral code"],
+  ])("400 for %j", async (body, error) => {
+    await signedInUser();
+    const res = await applyReferral.POST(post("/apply-referral", body), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error });
+  });
+});
