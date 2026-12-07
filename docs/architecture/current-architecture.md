@@ -7,15 +7,15 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-07, branch `watchlist` (integration into `dev`; state of `main` at `50a6d54` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`).
+**Last updated:** 2026-12-07, branch `admin-core` (integration into `dev`; state of `main` at `50a6d54` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks; `withRateLimit` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `errors`, `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `admin`, `errors`, `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL | Redis |
@@ -25,15 +25,16 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · tracking · alerts · subscription · onboarding · Clerk + Resend webhooks · rewards · watchlist]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · tracking · alerts · subscription · onboarding · Clerk + Resend webhooks · rewards · watchlist · admin]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · rewards · errors · email · email-events · watchlist]
+      CORE[@laneta/core<br/>users · onboarding · profile · rewards · errors · email · email-events · watchlist · admin]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
     end
   end
 
   FE[Frontends<br/>still the old apps] -- REST · Clerk Bearer --> API
+  ADMINFE[Admin back office<br/>still the old app] -- REST · Clerk Bearer · admin roles --> API
   CLERK[Clerk] -. signed webhook · Svix .-> API
   API -- verifyToken · users API --> CLERK
   RESEND[Resend] -. signed webhook · Svix .-> API
@@ -110,9 +111,22 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `POST /api/rewards/feedback` | Signed in | Awards the feedback task once (text 10–2000, rating 1–5 optional); text and rating kept in the award's metadata | `rewards` |
 | `POST /api/rewards/stations/:id/claim` | Signed in | `available → claimed` atomically; 400 `Station not unlocked yet` / `Station already <status>` / `Station not available` | `rewards` |
 
+| `GET /api/admin/users` | admin, superadmin, API key | Active users with laneta-server's filters (search, role, signupMethod, subscription, isBanned, onboardingCompleted, hasReferrer, created and last-signed-in ranges), sort, paging (limit 1–100), `?format=csv` of the page | `admin` |
+| `GET /api/admin/users/:id` | admin+ | Profile, preferences, subscription, 20 latest email logs, up to 100 watchlist items, referral code, points (number), `referredByUser`, `referredUsers` (by `referredBy`); `segment: null`. 404 for deleted users | `admin` |
+| `PATCH /api/admin/users/:id/role` | superadmin | `{ role }`; not your own (except to superadmin); **the last superadmin can't be demoted** (serialized with an advisory lock) | `admin` |
+| `PATCH /api/admin/users/:id/ban` | admin+ | `{ isBanned }`; not yourself; admins can't be banned but can be unbanned. Applies on the user's next request (403 in `withAuth`) | `admin` |
+| `PATCH /api/admin/users/:id/preferences` | admin+ | Boolean `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`; creates a missing preferences row | `admin` |
+| `DELETE /api/admin/users/:id` | superadmin | Not yourself or admins. Clerk `users.deleteUser` (404 = done, other errors → 502), then the same **soft delete** as `user.deleted` | `admin`, `users` |
+| `GET /api/admin/stats` | admin+ | totals, new users 7/30 days, onboarding, alerts, by role, by subscription, 10 newest; `onlineUsers: 0` until sockets exist | `admin` |
+| `GET /api/admin/stats/trends` | admin+ | `DailyStats` for 7–365 days (default 30); empty until the snapshot job moves to the worker | `admin` |
+| `GET /api/admin/audit-log` | admin+ | Filters, paging, `?format=csv`; rows without an admin (API key) show an "Internal" stand-in | `admin` |
+| `GET /api/admin/search` | admin+ | `?q=` (2+ characters): 5 newest active users by email or name | `admin` |
+
+Admin routes keep laneta-server's response style: plain objects (`{ success: true }` only for ban and delete) and its error strings. Every admin change writes an `AuditLog` row (admin id or null for the API key, action, target, details, client IP from `x-forwarded-for`) in the same transaction (`lib/admin.ts` builds the actor).
+
 Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
-Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, the claim rate limit (2/hour, with Redis), watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`).
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, the claim rate limit (2/hour, with Redis), watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`), the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`), rate limits on admin role changes and deletes (with Redis).
 
 ## Packages
 
@@ -129,6 +143,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
 | `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped. Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`), validation, and `format*` / `toPoints` (Decimal → number) |
 | `@laneta/core/watchlist` | `validateAddToWatchlist`, `validateTargetOdds` (zod), `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist` (locked transaction, `MAX_WATCHLIST_ITEMS` 10), `updateTargetOdds`, `removeFromWatchlist` |
+| `@laneta/core/admin` | Admin users (`listUsers`, `usersCsv`, `getUserDetail`, `changeUserRole`, `setUserBan`, `overrideUserPreferences`, `checkUserDelete`, `softDeleteUser`, `searchUsers`), `getAdminStats`, `getStatsTrends`, `listAuditLog` / `auditLogCsv`; audit rows written in the change's transaction. Active users only |
 | `@laneta/core/errors` | `reportError(error, { where, … })` (never throws), `setErrorReporter` (for apps without Sentry's console integration). Default: `console.error("[where]", error)` |
 
 ### @laneta/db
@@ -218,7 +233,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #26 | `email` | `@laneta/core/email` (Resend): welcome and new-signup emails from the Clerk webhook and `/me` |
 | #27 | `resend-webhook` | `POST /api/webhooks/resend`, `@laneta/core/email-events`: delivery events update `EmailLog` |
 | #28 | `watchlist` | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; `@laneta/core/watchlist` |
-| #32 | `rewards-points-core` | Points writer, stations, referrals, 7 `/api/rewards` routes (this branch) |
+| #32 | `rewards-points-core` | `@laneta/core/rewards` (single points writer, stations, referrals), 7 `/api/rewards` routes, `User.referralAppliedAt`, rewards seed |
 
 ## Gaps against the target
 
@@ -226,7 +241,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 |---|---|
 | `withRateLimit` | On `redis` (#8) |
 | `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up after `redis` #8, which also changes `lib/auth.ts`) |
-| `@laneta/core` services: email beyond signup and delivery events (testimonial, unsubscribe, queued alerts), campaigns, segments, rewards (points, stations and referrals are in the code; social tasks, admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup and delivery events (testimonial, unsubscribe, queued alerts), campaigns, segments, rewards (points, stations and referrals are in the code; social tasks, admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications (audit is in the code: `@laneta/core/admin`, written by admin core) | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |

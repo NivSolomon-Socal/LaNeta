@@ -33,6 +33,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 23 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🟡 PR open | #24 | 2026-12-06 | `user.updated` syncs Clerk's current user, so late or retried events can't overwrite newer data; brief Clerk errors retried in the request |
 | 24 | 2026-12-07 | [Rewards points core](2026-12-07-rewards-points-core.md) | 🟡 PR open | #32 | 2026-12-07 | Single race-free points writer, station unlocks and claims, referrals (once per user, `User.referralAppliedAt`), 7 `/api/rewards` routes, create-only rewards seed |
 | 25 | 2026-12-07 | [Watchlist](2026-12-07-watchlist.md) | 🟡 PR open | #28 | 2026-12-07 | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; the 10-item limit holds under concurrency and only stops new selections |
+| 26 | 2026-12-07 | [Admin core](2026-12-07-admin-core.md) | 🟡 PR open | #33 | 2026-12-07 | 10 `/api/admin` routes (users, role, ban, preferences, soft delete, stats, trends, audit log, search), `@laneta/core/admin`, audit rows in the change's transaction |
 
 ## Timeline
 
