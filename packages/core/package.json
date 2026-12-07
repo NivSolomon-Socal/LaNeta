@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./users": "./src/users/index.ts",
-    "./onboarding": "./src/onboarding/index.ts"
+    "./onboarding": "./src/onboarding/index.ts",
+    "./watchlist": "./src/watchlist/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
