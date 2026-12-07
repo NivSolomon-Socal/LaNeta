@@ -54,8 +54,9 @@ Questions: <old bugs to keep or fix, ambiguous behaviour>
 1. Run the **verify** skill. Everything must be green.
 2. Run the **pr-check** skill: the leftover scan (part A) and the dependency check (part B). If the dependency check fails, stop and report the blocker; don't push a PR that can't merge on its own.
 3. Run the **build-log** skill: it writes `docs/build-log/<date>-<branch>.md` (design, changelog, implementation, verification) and updates the index. Run it again after every later change to the branch (review fixes, `main` merged in), so each change gets a Changelog entry.
-4. Commit, with messages prefixed by the functionality (e.g. `rewards: ...`), and push with `git push -u origin <branch>`.
-5. Update `MIGRATION.md`: set the status to `branch` and list the new routes. Commit it on the same branch.
-6. Report briefly: what was ported, what was deferred, and test counts.
-7. **Ask before opening the PR.** Include the dependency-check result. Open it with `gh pr create --base main`; the base is always `main`. Never merge. After the PR exists, put its number in the step's build-log file and the index.
-8. Offer, without running them: `/api-checks <functionality>` for the Postman collection and k6 test, and `/manual-test` for hands-on checks.
+4. Run the **architecture** skill: it updates `docs/architecture/current-architecture.md` with what this branch adds (routes, packages, models and migrations, env vars, services, gaps against the target) and commits it on the branch. Run it again after every later change to `apps/` or `packages/`. Then re-run **build-log** so the entry records that commit.
+5. Commit, with messages prefixed by the functionality (e.g. `rewards: ...`), and push with `git push -u origin <branch>`.
+6. Update `MIGRATION.md`: set the status to `branch` and list the new routes. Commit it on the same branch.
+7. Report briefly: what was ported, what was deferred, and test counts.
+8. **Ask before opening the PR.** Include the dependency-check result. Open it with `gh pr create --base main`; the base is always `main`. Never merge. After the PR exists, put its number in the step's build-log file and the index.
+9. Offer, without running them: `/api-checks <functionality>` for the Postman collection and k6 test, and `/manual-test` for hands-on checks.
