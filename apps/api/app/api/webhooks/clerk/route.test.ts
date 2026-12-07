@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { cleanupTestUsers, createTestUser, newClerkId, testDb } from "@/test/helpers";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { outbox, setEmailEnv } from "@/test/email";
+import { referralControls } from "@/test/referral";
 
 // Real signup-email logic; the fake sender stands in for Resend.
 vi.mock("@laneta/core/email", async (importOriginal) =>
@@ -56,6 +57,10 @@ function setClerkUser(clerkId: string, overrides: Record<string, unknown> = {}) 
     ...overrides,
   });
 }
+
+// Real referral logic; a test can make the referral task count as active, or make it throw.
+vi.mock("@laneta/core/rewards", async (importOriginal) =>
+  (await import("@/test/referral")).withReferralControls(await importOriginal()));
 
 const { POST } = await import("./route");
 
@@ -128,6 +133,7 @@ beforeEach(() => {
   clerkAccounts.calls = 0;
   setEmailEnv();
   outbox.reset();
+  referralControls.reset();
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -444,5 +450,102 @@ describe("POST /api/webhooks/clerk — events", () => {
   it("acknowledges event types it doesn't handle", async () => {
     const res = await POST(signedRequest({ type: "session.created", data: { id: "sess_1", object: "session" } }));
     expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /api/webhooks/clerk — signup referral", () => {
+  /** A referrer with a fresh code (lowercase in the payload: codes match case-insensitively). */
+  async function referrer() {
+    const user = await createTestUser();
+    const code = randomBytes(4).toString("hex").toUpperCase();
+    await testDb.referralCode.create({ data: { userId: user.id, code } });
+    return { user, code };
+  }
+  const created = (clerkId: string, referralCode: unknown) =>
+    signedRequest({ type: "user.created", data: userData(clerkId, { unsafe_metadata: { referralCode } }) });
+
+  it("applies a valid code: referral recorded and the referrer awarded once, also across a retried delivery", async () => {
+    referralControls.taskActive = true;
+    const ref = await referrer();
+    const clerkId = newClerkId();
+
+    expect((await POST(created(clerkId, ref.code.toLowerCase()))).status).toBe(200);
+    expect((await POST(created(clerkId, ref.code))).status).toBe(200); // Svix retry
+
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(user.referralAppliedAt).toBeInstanceOf(Date);
+    expect(user.referredBy).toBe(ref.code);
+    expect((await testDb.referralCode.findUniqueOrThrow({ where: { code: ref.code } })).signupCount).toBe(1);
+    const awards = await testDb.pointTransaction.findMany({ where: { userId: ref.user.id } });
+    expect(awards).toHaveLength(1);
+    expect(awards[0]).toMatchObject({ type: "earned", dedupKey: `referral:${user.id}` });
+    const task = await testDb.rewardTask.findUniqueOrThrow({ where: { type: "referral" } });
+    expect((await testDb.userPoints.findUniqueOrThrow({ where: { userId: ref.user.id } })).totalPoints.toString()).toBe(
+      task.points.toString(),
+    );
+  });
+
+  it("records the referral without points while the referral task is inactive (as seeded)", async () => {
+    const ref = await referrer();
+    const clerkId = newClerkId();
+
+    expect((await POST(created(clerkId, ref.code))).status).toBe(200);
+
+    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).referralAppliedAt).toBeInstanceOf(Date);
+    expect((await testDb.referralCode.findUniqueOrThrow({ where: { code: ref.code } })).signupCount).toBe(1);
+    expect(await testDb.pointTransaction.count({ where: { userId: ref.user.id } })).toBe(0);
+  });
+
+  it("an unknown code still answers 200 and records nothing", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const clerkId = newClerkId();
+
+    const res = await POST(created(clerkId, "NOPE0000"));
+
+    expect(res.status).toBe(200);
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(user.referralAppliedAt).toBeNull();
+    expect(await testDb.pointTransaction.count({ where: { dedupKey: `referral:${user.id}` } })).toBe(0);
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining(`signup referral code for user ${user.id} is unknown`));
+  });
+
+  it("a user.created that links an existing row doesn't apply the code (not a new signup)", async () => {
+    referralControls.taskActive = true;
+    const ref = await referrer();
+    const old = await createTestUser();
+
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(newClerkId(), {
+          email_addresses: [{ id: "em_1", email_address: old.email, verification: { status: "verified" } }],
+          unsafe_metadata: { referralCode: ref.code },
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: old.id } })).referralAppliedAt).toBeNull();
+    expect((await testDb.referralCode.findUniqueOrThrow({ where: { code: ref.code } })).signupCount).toBe(0);
+    expect(await testDb.pointTransaction.count({ where: { userId: ref.user.id } })).toBe(0);
+  });
+
+  it("a rewards error is reported and the webhook still answers 200 with the user created", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    referralControls.failNext = true;
+    const ref = await referrer();
+    const clerkId = newClerkId();
+
+    const res = await POST(created(clerkId, ref.code));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(user.referralAppliedAt).toBeNull();
+    expect(logged).toHaveBeenCalledWith(
+      "[clerk-webhook]",
+      expect.objectContaining({ message: "rewards unavailable" }),
+      { step: "signup-referral" },
+    );
   });
 });

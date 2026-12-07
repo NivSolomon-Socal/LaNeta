@@ -8,6 +8,7 @@ import {
 } from "@laneta/core/users";
 import { clerkUserExists, clerkUserInputFromJSON, currentClerkUserUpdate } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
+import { applySignupReferral } from "@/lib/referral";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +21,13 @@ export const dynamic = "force-dynamic";
  * it is marked failed in the Clerk dashboard). Every handler is safe to repeat.
  *
  * A newly created user gets the welcome email and the team gets a new-signup
- * notification (sendSignupEmails; an email failure is logged, never a 500).
+ * notification (sendSignupEmails; an email failure is logged, never a 500),
+ * and the referral code from Clerk's unsafe_metadata.referralCode is applied
+ * (applySignupReferral; an invalid code or a rewards error never makes a 500).
  *
  * Not ported yet (each moves with its own feature): the testimonial email
  * (deferred; QStash replaced by Resend scheduledAt), PostHog
- * identify/capture/alias, referral processing, and the admin "user:created"
+ * identify/capture/alias, and the admin "user:created"
  * socket event.
  */
 export async function POST(req: Request): Promise<Response> {
@@ -56,7 +59,10 @@ export async function POST(req: Request): Promise<Response> {
         const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
-        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
+        if (created) {
+          await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
+          await applySignupReferral(user.id, input.referralCode, "clerk-webhook");
+        }
         break;
       }
       case "user.updated": {
