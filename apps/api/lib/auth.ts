@@ -1,8 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
 import { verifyToken } from "@clerk/backend";
 import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
 import { authorizedParties } from "./clerk";
+import { hasValidApiKey } from "./api-key";
 import { jsonError } from "./http";
 
 /**
@@ -67,15 +67,6 @@ async function verifyBearer(req: Request): Promise<string | null | typeof MISCON
   }
 }
 
-/** Timing-safe check of the X-API-Key header against INTERNAL_API_KEY. */
-function hasValidApiKey(req: Request): boolean {
-  const given = req.headers.get("x-api-key");
-  const expected = process.env.INTERNAL_API_KEY;
-  if (!given || !expected) return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 /** `auth.kind` is "pending" only when `allowMissingUser` is set. */
 export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
