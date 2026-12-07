@@ -7,7 +7,7 @@
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
-| **Last logged commit** | `6ecb6a5` watchlist: Postman collection and k6 load test |
+| **Last logged commit** | `c7b73a0` watchlist: remove the k6 load test |
 | **Tests** | db 2, core 153, api 101 (2026-12-07) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
@@ -98,6 +98,14 @@ The user approved all 4 on 2026-12-07.
 
 ## Changelog
 
+### 2026-12-07: k6 load test removed
+- **Why:** the user decided to drop the k6 load tests; before deployment a flexible load test that covers many services will be built instead. **Asked by:** the user.
+- **Changed:** removed `apps/api/load-tests/watchlist.k6.js` and the `load:watchlist` script. The load-tests README and `apps/api/package.json` are back to `main`'s version, so this step no longer touches them. The Postman collection stays. The fix branch for the shared k6 helper (`load-tests-fix`) was closed and deleted.
+- **Commits:** `c7b73a0` watchlist: remove the k6 load test
+- **Files:** `apps/api/load-tests/watchlist.k6.js` (deleted), `apps/api/load-tests/README.md` and `apps/api/package.json` (back to `main`), `docs/architecture/current-architecture.md`.
+- **Tests:** unchanged (db 2, core 153, api 101).
+- **Checked:** `git diff origin/main` shows no change to `apps/api/load-tests` or `apps/api/package.json` on this branch.
+
 ### 2026-12-07: Postman collection and k6 load test
 - **Why:** the API checks offered after the PR was opened. **Asked by:** the user.
 - **Changed:** added the checks only; no API code changed. Both found no bug in the watchlist.
@@ -152,9 +160,10 @@ Commits:
 - `1f22049` 2026-12-07 watchlist: architecture - watchlist routes and @laneta/core/watchlist
 - `09f00a8` 2026-12-07 watchlist: MIGRATION.md - watchlist on branch
 - `6ecb6a5` 2026-12-07 watchlist: Postman collection and k6 load test
+- `c7b73a0` 2026-12-07 watchlist: remove the k6 load test
 
 ## Verification
-`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. Newman (85 requests, 104 assertions) and the k6 `smoke` profile (860 of 860 checks) pass; see the Changelog.
+`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
 
 ## Open issues & follow-ups
 - PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
