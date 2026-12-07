@@ -7,15 +7,15 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-06, branch `architecture-docs` (state of `main` at `04fc56b`).
+**Last updated:** 2026-12-07, branch `resend-webhook` (based on `main` at `50a6d54`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`; wrappers `withAuth`, `withRole`, `withApiKey` | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit`, `withErrors` |
+| `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`; wrappers `withAuth`, `withRole`, `withApiKey` | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit`, `withErrors` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 31 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding` | everything else |
+| `packages/core` | `users`, `onboarding`, `email-events` (Resend delivery events) | everything else |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL | Redis |
@@ -25,10 +25,10 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk webhook]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding]
+      CORE[@laneta/core<br/>users · onboarding · email-events]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
     end
   end
@@ -36,6 +36,7 @@ flowchart TB
   FE[Frontends<br/>still the old apps] -- REST · Clerk Bearer --> API
   CLERK[Clerk] -. signed webhook · Svix .-> API
   API -- verifyToken · users API --> CLERK
+  RESEND[Resend] -. signed webhook · Svix .-> API
 
   API --> CORE
   API --> DB
@@ -58,7 +59,7 @@ flowchart TB
 
 ## apps/api
 
-Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34.
+Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`. Depends on `@laneta/core`, `@laneta/db`, `@clerk/backend` 3.34, `svix` 2.11 (Resend webhook signatures).
 
 ### Route wrappers (`lib/auth.ts`)
 
@@ -80,8 +81,9 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking | `users` |
 | `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
 | `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users` |
+| `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent; no Redis dedup yet | `email-events` |
 
-Deferred to later features: welcome/testimonial emails, PostHog events (`user_logged_in`, `onboarding_completed`), referral processing, the `user:created` admin socket event.
+Deferred to later features: Resend webhook dedup by `svix-id` (with Redis), campaign counters and admin socket events on email events, welcome/testimonial emails, PostHog events (`user_logged_in`, `onboarding_completed`), referral processing, the `user:created` admin socket event.
 
 ## Packages
 
@@ -93,6 +95,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 |---|---|
 | `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError` |
 | `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding`, phone normalisation, brand list |
+| `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
 
 ### @laneta/db
 
@@ -137,7 +140,8 @@ Every query by email must filter on `status`.
 | Service | Status | Used for |
 |---|---|---|
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
-| Sportsbooks / sports service, Resend, QStash, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Resend | In use (webhooks) | Delivery events to `/api/webhooks/resend` |
+| Sportsbooks / sports service, QStash, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -150,6 +154,7 @@ Every query by email must filter on `status`.
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
 | `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers |
+| `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
 
 ## Deployment and CI
 
@@ -164,6 +169,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #7 | `user-profile` | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`; `@laneta/core/profile` |
 | #8 | `redis` | `@laneta/redis` (client, cache, rate limiter), rate limits on `/api/*`, `withRateLimit`, Redis in `/api/health` |
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
+| #26 | `email` | `@laneta/core/email`: welcome email and new-signup notification through Resend, sent by the Clerk webhook and `/user/me` on create; QStash not used |
 | #24 | `clerk-webhook-order` | `user.updated` re-reads the current Clerk user, so out-of-order deliveries can't overwrite newer data |
 
 ## Gaps against the target
@@ -172,7 +178,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 |---|---|
 | `withRateLimit` | On `redis` (#8) |
 | `withErrors` | Not started |
-| `@laneta/core` services: email, campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email (sending in #26; delivery events done here), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
