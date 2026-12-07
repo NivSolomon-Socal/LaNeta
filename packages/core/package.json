@@ -10,7 +10,9 @@
     "./email-events": "./src/email-events/index.ts",
     "./profile": "./src/profile/index.ts",
     "./rewards": "./src/rewards/index.ts",
-    "./errors": "./src/errors/index.ts"
+    "./errors": "./src/errors/index.ts",
+    "./errors": "./src/errors/index.ts",
+    "./watchlist": "./src/watchlist/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
