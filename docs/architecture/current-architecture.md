@@ -7,13 +7,13 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-07, branch `worker` (integration into `dev`; state of `main` at `50a6d54` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`, `admin-core`, `sports`).
+**Last updated:** 2026-12-07, branch `route-rate-limits` (into `dev`; state of `dev` at `1cfba2b`: `main` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`, `admin-core`, `sports`, `worker`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks; `withRateLimit` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`, `withRateLimit`, `withUserRateLimit`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks |
 | `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `admin`, `errors`, `realtime` (publish live events, presence reads), `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
 | `packages/redis` | `@laneta/redis`: fail-fast client, cache, rate limiter | — |
@@ -106,7 +106,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | Route | Access | Does | Core |
 |---|---|---|---|
 | `GET /api/health` | Public | `SELECT 1` through Prisma. `200 { status: "ok", db: "ok" }` or `503 degraded`; `withErrors` | — |
-| `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails | `users`, `email` || `PATCH /api/user/me` | Signed in | Updates profile fields and email preferences in one transaction (`phoneNumber` checked against optional `phoneCountry`, default Mexico; a phone number can be replaced, not removed; an unknown `timeZone` is dropped, a malformed one is 400). A changed name is pushed to Clerk inside the transaction: Clerk fails → rollback and 502, nothing saved. Creates a missing `UserPreferences` row with `promotions` off | `profile` |
+| `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails | `users`, `email` || `PATCH /api/user/me` | Signed in | Updates profile fields and email preferences in one transaction (`phoneNumber` checked against optional `phoneCountry`, default Mexico; a phone number can be replaced, not removed; an unknown `timeZone` is dropped, a malformed one is 400). A changed name is pushed to Clerk inside the transaction: Clerk fails → rollback and 502, nothing saved. Creates a missing `UserPreferences` row with `promotions` off. 10 per minute per user | `profile` |
 | `PATCH /api/user/tracking` | Signed in | First-touch attribution: saves `clickId`, `network` and `area` (stored as `referredBy`), each only while still empty; 200 "Tracking already set" if both click id and network exist. The organic click fallback is deferred | `profile` |
 | `POST /api/user/alerts/toggle` | Signed in | Turns alerts on or off; creates a missing `UserPreferences` row (promotions off) | `profile` |
 | `GET /api/user/subscription` | Signed in | The user's subscription status | `profile` |
@@ -123,14 +123,14 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/rewards/referral` | Signed in | The user's referral code (created on first call), `signupCount`, `pointsEarned` | `rewards` |
 | `POST /api/rewards/apply-referral` | Signed in | Records a referral once per new user; 200 `processed` / `alreadyProcessed`, 400 `Referral code is required` / `Invalid or self-referral code` | `rewards` |
 | `POST /api/rewards/feedback` | Signed in | Awards the feedback task once (text 10–2000, rating 1–5 optional); text and rating kept in the award's metadata | `rewards` |
-| `POST /api/rewards/stations/:id/claim` | Signed in | `available → claimed` atomically; 400 `Station not unlocked yet` / `Station already <status>` / `Station not available` | `rewards` |
+| `POST /api/rewards/stations/:id/claim` | Signed in | `available → claimed` atomically; 400 `Station not unlocked yet` / `Station already <status>` / `Station not available`. 2 per hour per user | `rewards` |
 
 | `GET /api/admin/users` | admin, superadmin, API key | Active users with laneta-server's filters (search, role, signupMethod, subscription, isBanned, onboardingCompleted, hasReferrer, created and last-signed-in ranges), sort, paging (limit 1–100), `?format=csv` of the page | `admin` |
 | `GET /api/admin/users/:id` | admin+ | Profile, preferences, subscription, 20 latest email logs, up to 100 watchlist items, referral code, points (number), `referredByUser`, `referredUsers` (by `referredBy`); `segment: null`. 404 for deleted users | `admin` |
-| `PATCH /api/admin/users/:id/role` | superadmin | `{ role }`; not your own (except to superadmin); **the last superadmin can't be demoted** (serialized with an advisory lock) | `admin` |
+| `PATCH /api/admin/users/:id/role` | superadmin | `{ role }`; not your own (except to superadmin); **the last superadmin can't be demoted** (serialized with an advisory lock). 10 per minute per admin | `admin` |
 | `PATCH /api/admin/users/:id/ban` | admin+ | `{ isBanned }`; not yourself; admins can't be banned but can be unbanned. Applies on the user's next request (403 in `withAuth`) | `admin` |
 | `PATCH /api/admin/users/:id/preferences` | admin+ | Boolean `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`; creates a missing preferences row | `admin` |
-| `DELETE /api/admin/users/:id` | superadmin | Not yourself or admins. Clerk `users.deleteUser` (404 = done, other errors → 502), then the same **soft delete** as `user.deleted` | `admin`, `users` |
+| `DELETE /api/admin/users/:id` | superadmin | Not yourself or admins. Clerk `users.deleteUser` (404 = done, other errors → 502), then the same **soft delete** as `user.deleted`. 10 per minute per admin | `admin`, `users` |
 | `GET /api/admin/stats` | admin+ | totals, new users 7/30 days, onboarding, alerts, by role, by subscription, 10 newest; `onlineUsers: 0` until sockets exist | `admin` |
 | `GET /api/admin/stats/trends` | admin+ | `DailyStats` for 7–365 days (default 30); empty until the snapshot job moves to the worker | `admin` |
 | `GET /api/admin/audit-log` | admin+ | Filters, paging, `?format=csv`; rows without an admin (API key) show an "Internal" stand-in | `admin` |
@@ -140,9 +140,9 @@ Admin routes keep laneta-server's response style: plain objects (`{ success: tru
 
 Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
-Rate limits: `proxy.ts` limits every `/api/*` request to 100 per minute per IP through `@laneta/redis` (webhooks, `/api/health` and calls with a valid `X-API-Key` are exempt; in-memory without `REDIS_URL`); `withRateLimit` adds per-route limits. `/api/health` also reports Redis.
+Rate limits: `proxy.ts` limits every `/api/*` request to 100 per minute per IP through `@laneta/redis` (webhooks, `/api/health` and calls with a valid `X-API-Key` are exempt; in-memory without `REDIS_URL`); `withRateLimit` adds per-route limits by IP. `withUserRateLimit` (inside `withAuth` / `withRole`, after the auth checks, before the handler) counts per signed-in Clerk user, by IP for API key calls: `strict` (2 per hour) on the station claim, `sensitive` (10 per minute) on `PATCH /api/user/me` and admin role changes and deletes. All limits answer the same 429 (`Retry-After`, `X-RateLimit-*`) and turn off with `RATE_LIMIT_ENABLED=false`. `/api/health` also reports Redis.
 
-Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, the claim rate limit (2/hour, with Redis), watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`), the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`), rate limits on admin role changes and deletes (with Redis).
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`), the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`).
 
 ## apps/worker
 
@@ -277,7 +277,6 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 
 | Target piece | Status |
 |---|---|
-| `withRateLimit` | On `redis` (#8) |
 | `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up now that `lib/auth.ts` has the `redis` changes) |
 | `@laneta/core` services: email beyond signup and delivery events (testimonial, unsubscribe, queued alerts), campaigns, segments, rewards (points, stations and referrals are in the code; social tasks, admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications (audit is in the code: `@laneta/core/admin`, written by admin core) | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Socket.io done (`worker` branch). Not started: node-cron schedulers, BullMQ consumers, deploy config. No API route publishes events yet and no frontend connects; the old server still runs all background work. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
