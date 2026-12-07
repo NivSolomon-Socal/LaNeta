@@ -1,10 +1,12 @@
 import type { User, UserJSON } from "@clerk/backend";
-import { describe, expect, it } from "vitest";
+import { ClerkAPIResponseError } from "@clerk/backend/errors";
+import { describe, expect, it, vi } from "vitest";
 import {
   clerkUserInputFromJSON,
   clerkUserInputFromUser,
-  clerkUserUpdateFromJSON,
+  clerkUserUpdateFromUser,
   signupMethodFromProvider,
+  withClerkRetry,
 } from "./clerk";
 
 function userJSON(overrides: Partial<UserJSON> = {}): UserJSON {
@@ -75,14 +77,43 @@ describe("clerkUserInputFromJSON", () => {
   });
 });
 
-describe("clerkUserUpdateFromJSON", () => {
-  it("leaves the email out when the primary is not verified, so the stored one is kept", () => {
-    const emails = [{ id: "em_2", email_address: "new@example.com", verification: { status: "unverified" } }];
-    expect(clerkUserUpdateFromJSON(userJSON({ email_addresses: emails } as Partial<UserJSON>)).email).toBeUndefined();
+function sdkUser(overrides: Record<string, unknown> = {}): User {
+  return {
+    id: "user_1",
+    firstName: "Ana",
+    lastName: null,
+    imageUrl: "https://img/a.png",
+    primaryEmailAddressId: "em_2",
+    emailAddresses: [
+      { id: "em_1", emailAddress: "other@example.com", verification: { status: "verified" } },
+      { id: "em_2", emailAddress: "Primary@Example.com", verification: { status: "verified" } },
+    ],
+    externalAccounts: [],
+    unsafeMetadata: {},
+    lastSignInAt: null,
+    ...overrides,
+  } as unknown as User;
+}
+
+describe("clerkUserUpdateFromUser", () => {
+  it("maps the backend SDK user, with empty strings for missing names", () => {
+    expect(clerkUserUpdateFromUser(sdkUser())).toEqual({
+      clerkId: "user_1",
+      email: "Primary@Example.com",
+      firstName: "Ana",
+      lastName: "",
+      imageUrl: "https://img/a.png",
+      lastSignedInAt: undefined,
+    });
   });
 
-  it("converts last_sign_in_at to a Date", () => {
-    const update = clerkUserUpdateFromJSON(userJSON({ last_sign_in_at: 1_764_590_400_000 }));
+  it("leaves the email out when the primary is not verified, so the stored one is kept", () => {
+    const emails = [{ id: "em_2", emailAddress: "new@example.com", verification: { status: "unverified" } }];
+    expect(clerkUserUpdateFromUser(sdkUser({ emailAddresses: emails })).email).toBeUndefined();
+  });
+
+  it("converts lastSignInAt to a Date", () => {
+    const update = clerkUserUpdateFromUser(sdkUser({ lastSignInAt: 1_764_590_400_000 }));
     expect(update.lastSignedInAt?.toISOString()).toBe(new Date(1_764_590_400_000).toISOString());
   });
 });
@@ -109,5 +140,42 @@ describe("clerkUserInputFromUser", () => {
       signupMethod: "apple",
       referralCode: undefined,
     });
+  });
+});
+
+describe("withClerkRetry", () => {
+  const clerkError = (status: number) => new ClerkAPIResponseError(`HTTP ${status}`, { data: [], status });
+  const noDelay = [0, 0];
+
+  /** A call that throws the given errors in order, then returns "ok". */
+  function failing(...errors: unknown[]) {
+    return vi.fn(async () => {
+      const error = errors.shift();
+      if (error) throw error;
+      return "ok";
+    });
+  }
+
+  it.each([429, 500, 503])("retries a %i and returns the next success", async (status) => {
+    const call = failing(clerkError(status));
+    await expect(withClerkRetry(call, noDelay)).resolves.toBe("ok");
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up after 3 tries and throws the last error", async () => {
+    const last = clerkError(502);
+    const call = failing(clerkError(503), clerkError(429), last, clerkError(503));
+    await expect(withClerkRetry(call, noDelay)).rejects.toBe(last);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["a 404", clerkError(404)],
+    ["a 400", clerkError(400)],
+    ["a non-Clerk error", new TypeError("fetch failed")],
+  ])("does not retry %s", async (_, error) => {
+    const call = failing(error);
+    await expect(withClerkRetry(call, noDelay)).rejects.toBe(error);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,9 +4,12 @@
 |---|---|
 | **Status** | 🟡 PR open |
 | **Branch** | `user-profile` |
-| **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `onboarding` (stacked) |
+| **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
-| **Depends on** | onboarding (#5) |
+| **Last updated** | 2026-12-06 |
+| **Last logged commit** | `253ae84` user-profile: clear error when PATCH /me tries to remove the phone number |
+| **Tests** | db 2, core 193, api 107 (2026-12-06) |
+| **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06) |
 
 ## Goal
 Port the rest of `laneta-server/routes/user.js`, and make user sync survive a broken Clerk webhook.
@@ -21,12 +24,9 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
   | POST | `/api/user/alerts/toggle` | Turns alerts on or off |
   | GET | `/api/user/subscription` | Returns subscription status |
 
-- **Missed Clerk webhooks:** `linkOrCreateUserFromClerk` resolves in a fixed order, and running it twice is safe:
-  1. same Clerk id → return the row unchanged
-  2. same email → link that row to the new Clerk id
-  3. otherwise → create the user
-- The webhook's `user.created` uses this order too. Before, a missed `user.deleted` followed by re-signup failed on the unique email, and Clerk retried forever.
-- The `/me` fallback logs `console.warn` tagged `[clerk-webhook-missed]`, as a Railway log-alert hook. This moves to Sentry later.
+- **Missed Clerk webhooks:** first built here, now owned by auth (#3). See the 2026-12-03 update below.
+- **Preferences row created on demand:** `PATCH /me` and the alerts toggle create a missing `UserPreferences` row (laneta-server answered 500). The row starts with `promotions` off, since a user with no row has no recorded consent to promotional email and `GET /me` already shows `false`; the column's default is `true`.
+- **Time zone:** `PATCH /me` rejects an unknown zone with 400 (laneta-server also answered 400 here); onboarding drops it instead (`lenientTimeZoneField`).
 - Client contract: call `/me` first after sign-in. Other routes return 401/404 until the user row exists.
 - Out of scope: a reconciliation cron comparing Clerk users with the DB (goes with `apps/worker`).
 
@@ -37,7 +37,8 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - Commits:
   - `4c3c602` Port the user profile endpoints from laneta-server
   - `db28b6d` user-profile: move phone/brands helpers into users; keep field internals private
-  - `e9f9f42` user-profile: handle missed Clerk webhooks
+  - `e9f9f42` user-profile: handle missed Clerk webhooks (superseded by auth; see below)
+  - Merges of `main` and `onboarding` on 2026-12-03, then the promotions-consent fix and the click-fallback deferral (see below)
 
 ## Verification
 - `pnpm lint`, `pnpm test`, `pnpm build` green. 196 tests: db 2, core 113, api 81.
@@ -45,6 +46,77 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - Leftover scan clean.
 
 ## Open issues & follow-ups
-- Stacked on `onboarding`. Needs retargeting to `main` under the independent-PR rule.
+- Contains `onboarding` (#20). Once #20 merges: update from `main`, retarget #7 to `main`.
+- Organic click fallback (`ensureUserTracking`) deferred: noted in `apps/api/app/api/user/tracking/route.ts` and tracked in `MIGRATION.md`.
+- Onboarding's own preferences upsert has the same `promotions` default; fix it on `onboarding`.
+- Smaller items from the 2026-12-03 review, not changed: `COALESCE` in `saveTracking` keeps an empty-string `clickId`/`network`/`referredBy` (use `NULLIF` if old data has `''`); a name sent to Clerk stays changed if the DB write then fails; `phoneNumber` can't be cleared with `null`; validation is stricter than laneta-server for `timeZone`, `timeToSpendMinutes` (≤1440) and `emailPreferences` (prefixed messages, unknown keys rejected).
 - The first commit isn't prefixed `user-profile:` (the convention came later).
 - After #8 merges: add the per-user "sensitive" rate limit on `PATCH /api/user/me`.
+
+## Updates
+
+### 2026-12-03: updated from `main` and `onboarding`, review fixes
+- **Merged** `main` (db-changes #18, then auth #3) and the latest `onboarding` (#20). Conflicts:
+  - `packages/db/prisma/schema.prisma`: kept both `@@index([phoneNumber])` and `@@index([status])`.
+  - Clerk webhook, `users/service.ts` and their tests: took auth's version. It replaces `e9f9f42`: links by email only to an `ACTIVE`, non-admin row whose Clerk account is gone, so the old `findUnique({ where: { email } })` is gone. The `[clerk-webhook-missed]` warning became auth's `[user/me] fallback` log.
+  - `GET /api/user/me`: auth's fallback; `PATCH` unchanged.
+  - `onboarding/validation.ts`: kept the shared field helpers and added `lenientTimeZoneField` for onboarding's new lenient time zone.
+- **Fix:** a created preferences row no longer opts the user into promotional email (`NO_CONSENT_DEFAULTS` in `profile/service.ts`). Three new tests in `profile/service.test.ts`; the toggle test checks `promotions` too.
+- **Review:** a legacy parity check of all four routes and an independent bug review. The click fallback was found unported and deferred (see Open issues).
+- **Verification (2026-12-03):** `pnpm lint`, `pnpm test`, `pnpm build` green. 233 tests: db 2, core 128, api 103. Leftover scan clean.
+
+## Changelog
+
+Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
+
+### 2026-12-07: updated from `dev` (integration PR into `dev`)
+- **Why:** integration test of this branch together with `errors` and `redis` in `dev` (second PR for the same branch; #7 into `main` stays open). **Asked by:** the user.
+- **Changed:** merged `origin/dev`. Only one real conflict: `packages/core/package.json` exports, kept both `./profile` and `./errors`. `pnpm-lock.yaml`, `docs/build-log/README.md`, `MIGRATION.md` and `apps/api/.env.example` merged cleanly; `docs/architecture/current-architecture.md` (new on `dev`) was updated by hand for the profile routes and `@laneta/core/profile`.
+- **Checked:** `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm test`, `pnpm build` green: redis 38, db 2, core 197, api 156.
+
+### 2026-12-06: `PATCH /me` explains that the phone number can't be removed
+- **Why:** the review noted that `phoneNumber: null` is rejected. Onboarding requires a phone number, so the user decided to keep "replace, not remove" and make the rejection clear. **Asked by:** the user.
+- **Changed:** `null`, `""` or only spaces → 400 `phoneNumber can't be removed, only changed to another valid number` (was `phoneNumber must be a string` for `null`, `phoneNumber must be a valid phone number` for `""`). `phoneCheck` now skips when `phoneNumber` or `phoneCountry` already has its own error, so each problem is reported once. Onboarding's messages are unchanged.
+- **Not done:** verifying a changed number (an SMS code, e.g. through Clerk's phone numbers): a possible later feature.
+- **Commits:** `253ae84` user-profile: clear error when PATCH /me tries to remove the phone number
+- **Files:** `packages/core/src/profile/validation.ts` (`phoneNumberUpdateField`), `packages/core/src/users/fields.ts` (`phoneCheck`), the profile and onboarding validation tests.
+- **Tests:** core 189 → 193: removal with `null`, `""` and spaces; a non-string number; onboarding's `""` keeps its message.
+- **Checked:** `pnpm lint`, `tsc --noEmit`, tests green: db 2, core 193, api 107.
+
+### 2026-12-06: `PATCH /me` pushes the name to Clerk inside the update transaction
+- **Why:** the name went to Clerk before the database write and was never undone. If the write failed, Clerk kept the new name, the client got 500 and the preference changes from the same request were lost. **Asked by:** the user (from the branch review).
+- **Changed:** `updateProfile(userId, input, { beforeCommit }, db)` runs `beforeCommit` inside its transaction after every write and before the commit; the route passes the Clerk name update.
+  - Clerk fails → rollback, 502 `Failed to update profile with auth provider`, nothing saved (unchanged contract).
+  - A write fails → Clerk is never called, 500. Before: Clerk had already changed.
+  - Clerk succeeds but the commit fails (rare) → 500; the `user.updated` webhook still mirrors the name.
+  - Transaction timeout 10s (Prisma default 5s) for the Clerk call; the user's row stays locked for that call.
+- **Not changed here:** `user.updated` webhooks arriving out of order can write an older name over a newer one. That is auth's webhook code on `main` and doesn't depend on this branch; proposed as its own branch (`clerk-webhook-order`, read the current user from Clerk on each event), not started.
+- **Commits:** `2cfd4c4` user-profile: PATCH /me pushes the name to Clerk inside the update transaction
+- **Files:** `packages/core/src/profile/service.ts` (`beforeCommit`, `UpdateProfileOptions`), `apps/api/app/api/user/me/route.ts` (`ClerkUpdateError` → 502), `packages/core/src/profile/service.test.ts`.
+- **Tests:** core 186 → 189: `beforeCommit` runs once after the writes (the change isn't visible outside the transaction yet), throwing rolls back user and preferences, a failed write never runs it. The API test "502 and nothing saved when Clerk rejects the name change" now checks the rollback.
+- **Checked:** `pnpm lint`, `tsc --noEmit` in core and api, tests green: db 2, core 189, api 107.
+
+### 2026-12-06: `PATCH /me` phone country, time zone and email preferences
+- **Why:** a review of the branch after the merge below found that `PATCH /me` read every phone number as Mexican, and rejected `timeZone` and `emailPreferences` values that laneta-server accepted. **Asked by:** the user.
+- **Changed:**
+  - `phoneNumber` is checked against the new optional `phoneCountry` (missing → Mexico); a `+` country code in the number wins. Shared with onboarding as `phoneCheck` / `withNormalizedPhone` in `users/fields.ts`. Before: `phoneCountry` ignored, so `202 555 0123` from a US user was saved as `+522025550123`.
+  - `timeZone`: 400 `timeZone must be a string up to 64 characters` for a non-string, empty or over-64 value (laneta-server's check and message). A known zone is stored canonically; an unknown one (`Etc/Unknown`) is dropped and the rest of the update saves. Before: 400 for any non-IANA value. laneta-server stored unknown strings as sent.
+  - `emailPreferences`: null, non-objects and unknown keys ignored; a non-boolean value is `<key> must be a boolean` (laneta-server's message). Before: 400 with `emailPreferences.`-prefixed messages. Onboarding keeps the strict field.
+  - Removed the now-unused `phoneNumberField` and strict `timeZoneField`.
+  - `MIGRATION.md`: the row no longer describes a PR stacked on `onboarding`.
+- **Commits:** `4f59c6e` user-profile: PATCH /me takes phoneCountry; timeZone and emailPreferences as in laneta-server
+- **Files:** `packages/core/src/users/fields.ts` (phone check, `profileTimeZoneField`, `lenientEmailPreferencesField`), `packages/core/src/profile/validation.ts`, `packages/core/src/onboarding/validation.ts` (uses the shared phone check), `packages/core/src/profile/validation.test.ts`, `MIGRATION.md`.
+- **Tests:** core 175 → 186: phone with `phoneCountry`, country code winning, invalid country, the time zone 400 cases and unknown zone dropped, ignored `emailPreferences` values and keys.
+- **Checked:** `pnpm lint`, `tsc --noEmit` in core and api, `pnpm test` green: db 2, core 186, api 107.
+- **Still open from the review:** `timeToSpendMinutes` ≤ 1440 is stricter than laneta-server. (The Clerk-before-database order and the phone-removal message were handled in later entries.)
+
+### 2026-12-06: updated from `main` (onboarding merged)
+- **Why:** onboarding (#20) merged into `main`; this branch was stacked on it. **Asked by:** the user.
+- **Changed:** merged `origin/main` (onboarding, user soft delete, build-log changes). Conflicts:
+  - `onboarding/validation.ts`: kept the shared `users/fields.ts` helpers and added main's `phoneCountry`, optional `amountToBet` (default 100) and the phone check against the picked country.
+  - `onboarding/validation.test.ts`: phone helpers imported from `users/phone`.
+  - `MIGRATION.md` and the build-log index: main's rows and timeline, this branch's notes.
+  - `apps/api/app/api/user/me/route.test.ts`: the "nothing saved when Clerk rejects" test checks that `999` wasn't stored instead of the old database default `0` (main changed it to 100).
+- **Commits:** merge `2dcbc94` Merge origin/main into user-profile
+- **Checked:** types, lint and tests green: core 175, api 107.
+
