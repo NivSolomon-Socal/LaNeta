@@ -6,7 +6,8 @@
   "exports": {
     "./users": "./src/users/index.ts",
     "./onboarding": "./src/onboarding/index.ts",
-    "./email-events": "./src/email-events/index.ts"
+    "./email-events": "./src/email-events/index.ts",
+    "./errors": "./src/errors/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
