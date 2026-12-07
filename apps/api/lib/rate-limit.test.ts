@@ -1,6 +1,6 @@
 import { createRedisClient, MemoryRateLimiter, RedisRateLimiter } from "@laneta/redis";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkRateLimit, clientIp, RATE_LIMITS, setRateLimiter, TOO_MANY_REQUESTS, withRateLimit } from "./rate-limit";
+import { checkRateLimit, clientIp, normalizeIp, RATE_LIMITS, setRateLimiter, TOO_MANY_REQUESTS, withRateLimit } from "./rate-limit";
 
 const ctx = { params: Promise.resolve({}) };
 
@@ -14,17 +14,70 @@ beforeEach(() => {
 });
 afterEach(() => setRateLimiter(undefined));
 
+const ipRequest = (headers: Record<string, string>) => new Request("http://x", { headers });
+
 describe("clientIp", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("prefers X-Real-IP (set by the proxy)", () => {
-    expect(clientIp(new Request("http://x", { headers: { "x-real-ip": " 1.1.1.1 ", "x-forwarded-for": "9.9.9.9" } }))).toBe("1.1.1.1");
+    expect(clientIp(ipRequest({ "x-real-ip": " 1.1.1.1 ", "x-forwarded-for": "9.9.9.9" }))).toBe("1.1.1.1");
   });
 
-  it("otherwise uses the last X-Forwarded-For entry, never the client-supplied first one", () => {
-    expect(clientIp(new Request("http://x", { headers: { "x-forwarded-for": "6.6.6.6, 10.0.0.1, 2.2.2.2" } }))).toBe("2.2.2.2");
+  it("otherwise uses the last X-Forwarded-For entry outside production, never the client-supplied first one", () => {
+    expect(clientIp(ipRequest({ "x-forwarded-for": "6.6.6.6, 10.0.0.1, 2.2.2.2" }))).toBe("2.2.2.2");
+  });
+
+  it("ignores X-Forwarded-For in production (clients can write it)", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(clientIp(ipRequest({ "x-forwarded-for": "6.6.6.6" }))).toBe("unknown");
+    expect(clientIp(ipRequest({ "x-real-ip": "1.1.1.1", "x-forwarded-for": "6.6.6.6" }))).toBe("1.1.1.1");
+  });
+
+  it("treats an invalid X-Real-IP as unknown in production instead of falling back", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(clientIp(ipRequest({ "x-real-ip": "not-an-ip", "x-forwarded-for": "6.6.6.6" }))).toBe("unknown");
+  });
+
+  it("falls through an invalid X-Real-IP to X-Forwarded-For outside production", () => {
+    expect(clientIp(ipRequest({ "x-real-ip": "garbage", "x-forwarded-for": "2.2.2.2" }))).toBe("2.2.2.2");
   });
 
   it("falls back to 'unknown'", () => {
     expect(clientIp(new Request("http://x"))).toBe("unknown");
+    expect(clientIp(ipRequest({ "x-forwarded-for": "junk" }))).toBe("unknown");
+  });
+});
+
+describe("normalizeIp", () => {
+  it("accepts IPv4 as is", () => {
+    expect(normalizeIp("203.0.113.7")).toBe("203.0.113.7");
+  });
+
+  it.each([
+    ["empty", ""],
+    ["missing", undefined],
+    ["a word", "localhost"],
+    ["a list", "1.1.1.1, 2.2.2.2"],
+    ["a port", "1.1.1.1:8080"],
+    ["brackets", "[2001:db8::1]"],
+    ["an out-of-range octet", "1.1.1.256"],
+    ["a zone id", "fe80::1%eth0"],
+    ["a very long value", "1".repeat(1000)],
+  ])("rejects %s", (_name, value) => {
+    expect(normalizeIp(value)).toBeNull();
+  });
+
+  it("counts IPv6 by /64, whatever the spelling", () => {
+    const prefix = "2001:db8:1:2::/64";
+    expect(normalizeIp("2001:db8:1:2::1")).toBe(prefix);
+    expect(normalizeIp("2001:0DB8:0001:0002:ffff:eeee:dddd:cccc")).toBe(prefix);
+    expect(normalizeIp("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+    expect(normalizeIp("::1")).toBe("0:0:0:0::/64");
+  });
+
+  it("reads IPv4-mapped IPv6 as the IPv4 address", () => {
+    expect(normalizeIp("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(normalizeIp("::FFFF:cb00:7107")).toBe("203.0.113.7");
   });
 });
 
@@ -120,6 +173,13 @@ describe("checkRateLimit", () => {
       vi.stubEnv("NODE_ENV", "development");
       for (let i = 0; i < 2; i++) await checkRateLimit(noIp(), RATE_LIMITS.strict, "user:a");
       expect((await checkRateLimit(noIp(), RATE_LIMITS.strict, "user:a")).blocked?.status).toBe(429);
+    });
+
+    it("can't be bypassed in production by rotating X-Forwarded-For", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      const spoofed = (i: number) => new Request("http://x", { headers: { "x-forwarded-for": `6.6.6.${i}` } });
+      for (let i = 0; i < 100; i++) expect((await checkRateLimit(spoofed(i), RATE_LIMITS.general)).blocked).toBeNull();
+      expect((await checkRateLimit(spoofed(200), RATE_LIMITS.general)).blocked?.status).toBe(429);
     });
 
     it("leaves requests with an IP limited as before", async () => {
