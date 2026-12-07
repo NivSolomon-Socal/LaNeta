@@ -1,0 +1,257 @@
+import { randomUUID } from "node:crypto";
+import { createPrismaClient } from "@laneta/db";
+import { testDatabaseUrl } from "@laneta/db/testing";
+import { UnrecoverableError } from "bullmq";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BatchSendResult, EmailSender, OutgoingEmail, SendResult } from "../email/sender";
+import { EmailSendError } from "../email/service";
+import { createUserFromClerk } from "../users";
+import type { EmailJobItem } from "./jobs";
+import { buildBatchIdempotencyKey, EmailRateLimitedError, isRetryableStatus, processEmailJob, type CampaignResult } from "./processor";
+
+const db = createPrismaClient(testDatabaseUrl());
+const createdClerkIds: string[] = [];
+
+type Answer<T> = (email: OutgoingEmail) => T | Promise<T>;
+
+/** Records every call; answers success unless told otherwise. */
+function fakeSender(opts: { send?: Answer<SendResult>; sendBatch?: ((emails: OutgoingEmail[]) => BatchSendResult | Promise<BatchSendResult>) | null } = {}) {
+  const sends: { email: OutgoingEmail; idempotencyKey?: string }[] = [];
+  const batches: { emails: OutgoingEmail[]; idempotencyKey?: string }[] = [];
+  const sender: EmailSender = {
+    async send(email, options) {
+      sends.push({ email, idempotencyKey: options?.idempotencyKey });
+      return opts.send ? opts.send(email) : { ok: true, id: `re_${randomUUID()}` };
+    },
+  };
+  if (opts.sendBatch !== null) {
+    sender.sendBatch = async (emails, options) => {
+      batches.push({ emails, idempotencyKey: options?.idempotencyKey });
+      return opts.sendBatch ? opts.sendBatch(emails) : { ok: true, ids: emails.map(() => `re_${randomUUID()}`) };
+    };
+  }
+  return { sender, sends, batches };
+}
+
+/** A user plus `count` queued EmailLog rows, as a caller would create them before enqueueing. */
+async function queuedEmails(count: number, extra: Partial<EmailJobItem> = {}): Promise<EmailJobItem[]> {
+  const clerkId = `user_test_${randomUUID()}`;
+  createdClerkIds.push(clerkId);
+  const { user } = await createUserFromClerk({ clerkId, email: `${clerkId}@example.com`, firstName: "Ana", lastName: "López", imageUrl: "https://img.example/a.png", signupMethod: "google" }, db);
+  const items: EmailJobItem[] = [];
+  for (let i = 0; i < count; i++) {
+    const log = await db.emailLog.create({ data: { userId: user.id, subject: `Subject ${i}`, recipient: user.email, status: "queued" }, select: { id: true } });
+    items.push({
+      emailLogId: log.id,
+      to: `${i}-${user.email}`,
+      subject: `Subject ${i}`,
+      html: `<p>${i}</p>`,
+      headers: { "X-Entity-Ref-ID": log.id },
+      tags: [{ name: "category", value: "odds_movement" }],
+      ...extra,
+    });
+  }
+  return items;
+}
+
+const logOf = (id: string) => db.emailLog.findUniqueOrThrow({ where: { id } });
+
+beforeEach(() => {
+  vi.stubEnv("EMAIL_FROM", "");
+  vi.stubEnv("EMAIL_REPLY_TO", "");
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await db.user.deleteMany({ where: { clerkId: { in: createdClerkIds.splice(0) } } });
+});
+afterAll(async () => {
+  await db.$disconnect();
+});
+
+describe("single email job", () => {
+  it("sends with from/replyTo from the config and key email:<emailLogId>, and marks the EmailLog sent", async () => {
+    const [item] = await queuedEmails(1);
+    const { sender, sends } = fakeSender({ send: () => ({ ok: true, id: "re_single" }) });
+
+    const result = await processEmailJob(item!, { db, sender });
+
+    expect(result).toEqual({ kind: "single", resendId: "re_single" });
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.idempotencyKey).toBe(`email:${item!.emailLogId}`);
+    expect(sends[0]!.email).toEqual({
+      from: "LA NETA <notifications@lanetamailer.com>",
+      replyTo: "notifications@lanetamailer.com",
+      to: item!.to,
+      subject: item!.subject,
+      html: item!.html,
+      tags: item!.tags,
+      headers: item!.headers,
+    });
+    const log = await logOf(item!.emailLogId);
+    expect(log).toMatchObject({ status: "sent", resendMessageId: "re_single", errorMessage: null });
+    expect(log.sentAt).toBeInstanceOf(Date);
+  });
+
+  it("marks the EmailLog failed with the error and throws a retryable EmailSendError on a 5xx", async () => {
+    const [item] = await queuedEmails(1);
+    const { sender } = fakeSender({ send: () => ({ ok: false, error: "Internal server error", statusCode: 500 }) });
+
+    const error = await processEmailJob(item!, { db, sender }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(EmailSendError);
+    expect(error).not.toBeInstanceOf(UnrecoverableError);
+    expect(await logOf(item!.emailLogId)).toMatchObject({ status: "failed", errorMessage: "Internal server error", sentAt: null });
+  });
+
+  it("throws UnrecoverableError (no retry) when Resend rejects the email itself (4xx)", async () => {
+    const [item] = await queuedEmails(1);
+    const { sender } = fakeSender({ send: () => ({ ok: false, error: "Invalid `to` field", statusCode: 422 }) });
+
+    await expect(processEmailJob(item!, { db, sender })).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(await logOf(item!.emailLogId)).toMatchObject({ status: "failed", errorMessage: "Invalid `to` field" });
+  });
+
+  it("throws EmailRateLimitedError on a 429", async () => {
+    const [item] = await queuedEmails(1);
+    const { sender } = fakeSender({ send: () => ({ ok: false, error: "Too many requests", statusCode: 429 }) });
+
+    const error = await processEmailJob(item!, { db, sender }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EmailRateLimitedError);
+    expect((error as EmailRateLimitedError).retryAfterMs).toBe(60_000);
+    expect((await logOf(item!.emailLogId)).status).toBe("failed");
+  });
+
+  it("records a thrown error (network down) as failed and rethrows it for a retry", async () => {
+    const [item] = await queuedEmails(1);
+    const { sender } = fakeSender({
+      send: () => {
+        throw new Error("fetch failed");
+      },
+    });
+
+    await expect(processEmailJob(item!, { db, sender })).rejects.toThrow("fetch failed");
+    expect(await logOf(item!.emailLogId)).toMatchObject({ status: "failed", errorMessage: "fetch failed" });
+  });
+
+  it("a later successful attempt turns a failed row back to sent and clears the error", async () => {
+    const [item] = await queuedEmails(1);
+    let calls = 0;
+    const { sender, sends } = fakeSender({ send: () => (++calls === 1 ? { ok: false, error: "Bad gateway", statusCode: 502 } : { ok: true, id: "re_retry" }) });
+
+    await expect(processEmailJob(item!, { db, sender })).rejects.toThrow("Bad gateway");
+    await processEmailJob(item!, { db, sender });
+
+    expect(sends.map((s) => s.idempotencyKey)).toEqual([`email:${item!.emailLogId}`, `email:${item!.emailLogId}`]);
+    expect(await logOf(item!.emailLogId)).toMatchObject({ status: "sent", resendMessageId: "re_retry", errorMessage: null });
+  });
+
+  it("reports campaign emails to the campaign hook, and a failing hook doesn't fail the send", async () => {
+    const [item] = await queuedEmails(1, { campaignId: "campaign_1" });
+    const results: CampaignResult[] = [];
+    const onCampaignResult = vi.fn(async (r: CampaignResult) => {
+      results.push(r);
+      throw new Error("counter down");
+    });
+
+    await processEmailJob(item!, { db, sender: fakeSender().sender, onCampaignResult });
+
+    expect(results).toEqual([{ emailLogId: item!.emailLogId, campaignId: "campaign_1", status: "sent", errorMessage: null }]);
+    expect((await logOf(item!.emailLogId)).status).toBe("sent");
+  });
+});
+
+describe("batch email job", () => {
+  it("sends one batch call with a key built from the sorted EmailLog ids and marks every row sent", async () => {
+    const items = await queuedEmails(3);
+    const { sender, sends, batches } = fakeSender({ sendBatch: () => ({ ok: true, ids: ["re_a", "re_b", null] }) });
+
+    const result = await processEmailJob({ batch: items }, { db, sender });
+
+    expect(result).toEqual({ kind: "batch", fallback: false, total: 3, resendIds: ["re_a", "re_b", null] });
+    expect(sends).toHaveLength(0);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.idempotencyKey).toBe(`batch:${items.map((i) => i.emailLogId).sort().join(",")}`);
+    expect(batches[0]!.emails.map((e) => e.to)).toEqual(items.map((i) => i.to));
+    expect(batches[0]!.emails[0]!.from).toBe("LA NETA <notifications@lanetamailer.com>");
+
+    const logs = await Promise.all(items.map((i) => logOf(i.emailLogId)));
+    expect(logs.map((l) => [l.status, l.resendMessageId])).toEqual([
+      ["sent", "re_a"],
+      ["sent", "re_b"],
+      ["sent", null],
+    ]);
+  });
+
+  it("falls back to one send per email (key email:<id>) when the batch call fails, marking each sent or failed", async () => {
+    const items = await queuedEmails(3);
+    const { sender, sends } = fakeSender({
+      sendBatch: () => ({ ok: false, error: "Batch validation failed", statusCode: 422 }),
+      send: (email) => (email.to === items[1]!.to ? { ok: false, error: "Invalid recipient", statusCode: 422 } : { ok: true, id: `re_${String(email.to)}` }),
+    });
+
+    const result = await processEmailJob({ batch: items }, { db, sender });
+
+    expect(result).toEqual({ kind: "batch", fallback: true, total: 3, sentCount: 2 });
+    expect(sends.map((s) => s.idempotencyKey)).toEqual(items.map((i) => `email:${i.emailLogId}`));
+    const logs = await Promise.all(items.map((i) => logOf(i.emailLogId)));
+    expect(logs.map((l) => [l.status, l.errorMessage])).toEqual([
+      ["sent", null],
+      ["failed", "Invalid recipient"],
+      ["sent", null],
+    ]);
+  });
+
+  it("falls back when the batch call throws, and records a thrown individual send as failed", async () => {
+    const items = await queuedEmails(2);
+    const { sender } = fakeSender({
+      sendBatch: () => {
+        throw new Error("socket hang up");
+      },
+      send: (email) => {
+        if (email.to === items[0]!.to) throw new Error("timeout");
+        return { ok: true, id: "re_ok" };
+      },
+    });
+
+    const result = await processEmailJob({ batch: items }, { db, sender });
+
+    expect(result).toEqual({ kind: "batch", fallback: true, total: 2, sentCount: 1 });
+    expect(await logOf(items[0]!.emailLogId)).toMatchObject({ status: "failed", errorMessage: "timeout" });
+    expect(await logOf(items[1]!.emailLogId)).toMatchObject({ status: "sent", resendMessageId: "re_ok" });
+  });
+
+  it("throws EmailRateLimitedError on a 429 batch answer instead of falling back", async () => {
+    const items = await queuedEmails(2);
+    const { sender, sends } = fakeSender({ sendBatch: () => ({ ok: false, error: "Too many requests", statusCode: 429 }) });
+
+    await expect(processEmailJob({ batch: items }, { db, sender })).rejects.toBeInstanceOf(EmailRateLimitedError);
+    expect(sends).toHaveLength(0);
+    expect((await logOf(items[0]!.emailLogId)).status).toBe("queued");
+  });
+
+  it("sends one by one when the sender has no batch API", async () => {
+    const items = await queuedEmails(2);
+    const { sender, sends } = fakeSender({ sendBatch: null });
+
+    const result = await processEmailJob({ batch: items }, { db, sender });
+
+    expect(result).toMatchObject({ kind: "batch", fallback: true, sentCount: 2 });
+    expect(sends).toHaveLength(2);
+  });
+});
+
+describe("helpers", () => {
+  it("retries network errors, timeouts, conflicts, 429 and 5xx, not other 4xx", () => {
+    for (const status of [undefined, 408, 409, 429, 500, 503]) expect(isRetryableStatus(status)).toBe(true);
+    for (const status of [400, 401, 403, 404, 422]) expect(isRetryableStatus(status)).toBe(false);
+  });
+
+  it("hashes batch keys longer than 256 characters", () => {
+    expect(buildBatchIdempotencyKey(["b", "a"])).toBe("batch:a,b");
+    const long = buildBatchIdempotencyKey(Array.from({ length: 20 }, () => randomUUID()));
+    expect(long).toMatch(/^batch:[0-9a-f]{64}$/);
+  });
+});

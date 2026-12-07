@@ -1,6 +1,7 @@
 import { prisma } from "@laneta/db";
 import { Redis } from "ioredis";
 import { clerkTokenVerifier } from "./auth";
+import { startEmailWorker } from "./email-worker";
 import { createWorkerServer } from "./server";
 
 const redisUrl = process.env.REDIS_URL;
@@ -22,12 +23,16 @@ const { httpServer, close } = createWorkerServer({
   },
 });
 
+// BullMQ consumer of the `email` queue (sends through Resend; needs RESEND_API_KEY).
+const emailWorker = startEmailWorker(redisUrl);
+
 const port = Number(process.env.PORT ?? 4100);
 httpServer.listen(port, () => console.log(`[worker] listening on :${port}`));
 
 async function shutdown(signal: string) {
   console.log(`[worker] ${signal}, shutting down`);
-  await close();
+  // Let in-flight email jobs finish, then drop the sockets.
+  await Promise.allSettled([emailWorker.close(), close()]);
   redis.disconnect();
   process.exit(0);
 }
