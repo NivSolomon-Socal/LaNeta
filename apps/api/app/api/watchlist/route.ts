@@ -1,0 +1,84 @@
+import {
+  MAX_WATCHLIST_ITEMS,
+  addToWatchlist,
+  deleteWatchlistItems,
+  getWatchlist,
+  validateAddToWatchlist,
+} from "@laneta/core/watchlist";
+import { withAuth } from "@/lib/auth";
+import { jsonError } from "@/lib/http";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * GET /api/watchlist: the user's watched selections, as laneta-server returned them:
+ * `{ success, items, finished }`. `items` are events that haven't started, soonest
+ * first; `finished` started in the last 24 hours. Older items are deleted in the
+ * background (a failure is only logged).
+ *
+ * Not ported yet: the oddsWatchlistScheduler, which checks these items' odds and
+ * emails the user (moves to apps/worker with the email queue).
+ */
+export const GET = withAuth(
+  async (_req, auth) => {
+    if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
+    if (auth.kind === "pending") return jsonError(404, "User not found");
+
+    try {
+      const { items, finished, expiredIds } = await getWatchlist(auth.user.id);
+      if (expiredIds.length > 0) {
+        void deleteWatchlistItems(auth.user.id, expiredIds).catch((error: unknown) =>
+          console.error("[watchlist] failed to clean up expired items:", (error as Error).message),
+        );
+      }
+      return Response.json({ success: true, items, finished });
+    } catch (error) {
+      console.error(`[watchlist] fetch failed for user ${auth.user.id}:`, error);
+      return jsonError(500, "Failed to fetch watchlist");
+    }
+  },
+  // A signed-in user whose row doesn't exist yet gets laneta-server's 404, not 401.
+  { allowMissingUser: true },
+);
+
+/**
+ * POST /api/watchlist: watch a selection. Body: `{ eventId, eventName, sportCode,
+ * selectionName, currentOdds, targetOdds?, startTime }`. 201 `{ success, item }`.
+ * Same 400 errors as laneta-server, including "Watchlist limit reached (max 10)".
+ *
+ * Changed on purpose: the limit only applies to new selections, concurrent adds
+ * can't exceed it, and adding a watched selection again also updates its
+ * eventName and startTime.
+ *
+ * Not ported yet: PostHog "watchlist_item_added" (moves with analytics).
+ */
+export const POST = withAuth(
+  async (req, auth) => {
+    if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
+    if (auth.kind === "pending") return jsonError(404, "User not found");
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return jsonError(400, "Request body must be JSON");
+    }
+
+    const validation = validateAddToWatchlist(body);
+    if (!validation.ok) return jsonError(400, validation.error);
+
+    try {
+      const result = await addToWatchlist(auth.user.id, validation.data);
+      if (result.status === "limit_reached") {
+        return jsonError(400, `Watchlist limit reached (max ${MAX_WATCHLIST_ITEMS})`);
+      }
+      // The user was deleted between the auth check and the write.
+      if (result.status === "not_found") return jsonError(404, "User not found");
+      return Response.json({ success: true, item: result.item }, { status: 201 });
+    } catch (error) {
+      console.error(`[watchlist] add failed for user ${auth.user.id}:`, error);
+      return jsonError(500, "Failed to add to watchlist");
+    }
+  },
+  { allowMissingUser: true },
+);
