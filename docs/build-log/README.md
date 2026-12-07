@@ -14,7 +14,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 4 | 2026-12-01 | [Auth load test](2026-12-01-auth-load-test.md) | ⛔ closed | #4 | 2026-12-01 | k6 baseline for `/me` and the webhook; the approach continued in onboarding |
 | 5 | 2026-12-01 | [Onboarding](2026-12-01-onboarding.md) | 🟡 PR open | #20 (#5 merged 2026-12-03, then removed from `main` by a force-push) | 2026-12-06 | `POST /api/user/onboarding`, required E.164 phone number, atomic completion |
 | 6 | 2026-12-01 | [Claude workflow](2026-12-01-claude-workflow.md) | ✅ merged | #6 | 2026-12-02 | `/migrate`, `/next`, `/verify`, `/pr-check` skills, legacy-mapper agent, `MIGRATION.md` |
-| 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 (→ `onboarding`) | 2026-12-03 | Profile/tracking/alerts/subscription routes, robust sync on missed Clerk webhooks |
+| 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 | 2026-12-06 | Profile/tracking/alerts/subscription routes; preferences created without promotional consent |
 | 8 | 2026-12-02 | [Redis](2026-12-02-redis.md) | 🟡 PR open | #8 | 2026-12-06 | `@laneta/redis`, rate limits on `/api/*`, Redis in health, fail-open |
 | 9 | 2026-12-02 | [Sports](2026-12-02-sports.md) | 🟡 PR open | #10 (replaces closed #9) | 2026-12-06 | `/api/sports/*` + `/api/top-events` via a vendor-agnostic provider layer |
 | 10 | 2026-12-02 | [Merge flow](2026-12-02-merge-flow.md) | 🗑️ removed | #11, #12; removed in #13 | 2026-12-02 | `pnpm merge-flow` → live `MERGE-FLOW.md` with the PR merge order and history; removed the same day as not relevant |
@@ -28,7 +28,10 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 18 | 2026-12-06 | [Architecture docs](2026-12-06-architecture-docs.md) | 🔵 branch only | none | 2026-12-06 | Target and current architecture in `docs/architecture/`; `/architecture` skill and a Stop hook keep the current doc updated after each feature |
 | 19 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | 🟡 PR open | #31 | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
 | 20 | 2026-12-07 | [Errors](2026-12-07-errors.md) | 🟡 PR open | #30 | 2026-12-07 | Sentry error reporting in `apps/api` (off without `SENTRY_DSN`, no PII), `withErrors`, `@laneta/core/errors`, JSON 404 for unknown `/api/*`; replaces SMTP error emails |
-| 21 | 2026-12-07 | [Rewards points core](2026-12-07-rewards-points-core.md) | 🟡 PR open | #32 | 2026-12-07 | Single race-free points writer, station unlocks and claims, referrals (once per user, `User.referralAppliedAt`), 7 `/api/rewards` routes, create-only rewards seed |
+| 21 | 2026-12-07 | [Email](2026-12-07-email.md) | 🟡 PR open | #26 | 2026-12-07 | Welcome email and new-signup notification through Resend (`@laneta/core/email`); QStash dropped, testimonial deferred |
+| 22 | 2026-12-07 | [Resend webhook](2026-12-07-resend-webhook.md) | 🟡 PR open | #27 | 2026-12-07 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email |
+| 23 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🟡 PR open | #24 | 2026-12-06 | `user.updated` syncs Clerk's current user, so late or retried events can't overwrite newer data; brief Clerk errors retried in the request |
+| 24 | 2026-12-07 | [Rewards points core](2026-12-07-rewards-points-core.md) | 🟡 PR open | #32 | 2026-12-07 | Single race-free points writer, station unlocks and claims, referrals (once per user, `User.referralAppliedAt`), 7 `/api/rewards` routes, create-only rewards seed |
 
 ## Timeline
 
