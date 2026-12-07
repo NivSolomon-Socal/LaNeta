@@ -35,6 +35,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 25 | 2026-12-07 | [Watchlist](2026-12-07-watchlist.md) | 🟡 PR open | #28 | 2026-12-07 | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; the 10-item limit holds under concurrency and only stops new selections |
 | 26 | 2026-12-07 | [Admin core](2026-12-07-admin-core.md) | 🟡 PR open | #33 | 2026-12-07 | 10 `/api/admin` routes (users, role, ban, preferences, soft delete, stats, trends, audit log, search), `@laneta/core/admin`, audit rows in the change's transaction |
 | 27 | 2026-12-07 | [Worker](2026-12-07-worker.md) | 🔵 branch only | none | 2026-12-07 | `apps/worker` Socket.io (Redis adapter, Clerk-verified, presence), `@laneta/core/realtime` publisher, `@laneta/types` socket events |
+| 28 | 2026-12-07 | [Sports cache](2026-12-07-sports-cache.md) | 🔵 branch only | none (into `dev`) | 2026-12-07 | `withSportsCache` in `@laneta/sports`: Redis (or per-instance memory) cache, 180 s feed reads, 900 s top events, keys per vendor and parameters; errors and empty sports not cached |
 
 ## Timeline
 
