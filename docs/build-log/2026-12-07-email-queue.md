@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `email-queue` (from `dev`) |
-| **PR** | none yet → `dev` |
+| **PR** | [#52](https://github.com/NivSolomon-Socal/LaNeta/pull/52) → `dev` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `f83cee7` email-queue: BullMQ producer in @laneta/core and email consumer in apps/worker |
@@ -98,6 +98,9 @@ No new env vars. `REDIS_URL` (worker, and any app that enqueues), `RESEND_API_KE
 - Worker tests run one file at a time and migrate the test DB when `TEST_REDIS_URL` is set (2026-12-07).
 
 ## Changelog
+
+### 2026-12-07: PR opened
+- **Changed:** PR #52 opened into `dev` (approved in the user's brief). Docs only.
 
 ### 2026-12-07: first version
 - **Why:** port of laneta-server's BullMQ email queue. **Asked by:** the user.
