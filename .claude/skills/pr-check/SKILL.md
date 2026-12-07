@@ -15,7 +15,7 @@ Compare the branch with `main`: `git fetch origin`, then `git diff --stat origin
 Flag each of these with `path:line`:
 
 - **Out-of-scope files:** files that don't belong to this functionality (scaffold remnants, another functionality's code, unrelated refactors or formatting churn).
-- **Generated or local files:** `src/generated/**`, `.next/`, `*.tsbuildinfo`, `.env`/`.env.local`, `.DS_Store`, coverage, k6 or newman output, and Postman environments that contain real values.
+- **Generated or local files:** `src/generated/**`, `.next/`, `*.tsbuildinfo`, `.env`/`.env.local`, `.DS_Store`, coverage, newman output, and Postman environments that contain real values.
 - **Secrets:** grep the diff for `sk_test_`, `sk_live_`, `whsec_`, `Bearer ey`, `postgresql://` with a password, and API keys. If one was ever pushed, say it needs rotating.
 - **Debug leftovers:** `console.log` outside error paths, `debugger`, `.only(`/`.skip(` in tests, commented-out blocks, TODOs without an owner.
 - **Dead exports:** exports, dependencies or `package.json#exports` entries nothing uses (grep the repo for each new export).
