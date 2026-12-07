@@ -19,9 +19,9 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Claude workflow (skills, agent, tracker) | pr | `claude-workflow` #6 | |
 | Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
 | Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
-| Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | None are on `main` yet. `withAuth`, `withRole` and `withApiKey` come with `auth` #3, `withRateLimit` with `redis` #8. `withErrors` isn't started. |
+| Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | `withAuth`, `withRole` and `withApiKey` are on `main` (`auth` #3); `withRateLimit` comes with `redis` #8; `withErrors` is on `errors` (used by `/api/health`; folding it into `withAuth` follows after #8, which also changes `lib/auth.ts`). |
 | `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. `packages/types` exists on `worker` with the socket contracts only. |
-| Sentry error reporting | todo | | Replaces the old SMTP error emails. |
+| Sentry error reporting | pr | `errors` #30 | Replaces the old SMTP error emails and PostHog `captureException`. `@sentry/nextjs` in `apps/api`, off without `SENTRY_DSN`; every `console.error` is reported, plus uncaught route errors; no bodies, query strings, cookies or secret headers, user by id only. `withErrors` (generic 500), `@laneta/core/errors`, JSON 404 for unknown `/api/*`. Not ported: request ids; the deliverability and top-events scheduler alert emails move with the worker. Ops: Sentry project, `SENTRY_DSN` on the `api` service, alert rules. |
 
 ## Player API (`laneta-server/routes`)
 
