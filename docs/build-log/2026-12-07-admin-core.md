@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `admin-core` |
-| **PR** | none |
+| **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
-| **Last logged commit** | `0725469` admin-core: MIGRATION.md - admin core on branch, rest of admin.js split out |
+| **Last logged commit** | `ec7d514` admin-core: MIGRATION.md - PR #33 open |
 | **Tests** | db 2, core 142, api 96 (2026-12-07) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
 
@@ -88,6 +88,11 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Public exports trimmed to what the routes use (2026-12-07).
 
 ## Changelog
+### 2026-12-07: PR #33 opened
+- **Why:** dependency check passed. **Asked by:** the user ("yes, open the PR").
+- **Changed:** status 🔵 branch only → 🟡 PR open (#33 → `main`); `MIGRATION.md` row `branch` → `pr`.
+- **Commits:** `ec7d514` admin-core: MIGRATION.md - PR #33 open
+
 ### 2026-12-07: admin users, stats, trends, audit log and search
 - **Why:** move the admin back office's core API from laneta-server. **Asked by:** the user ("plan admin-core transfer pls", "go ahead with your recommendations": soft delete, last-superadmin rule, unban admins, ignore `segment`, "Internal" stand-in, referred users by `referredBy`).
 - **Changed:** 10 `/api/admin` routes now exist on the new API.
@@ -114,6 +119,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `878f3b3` 2026-12-07 admin-core: admin users, stats, trends, audit log and search
   - `757f557` 2026-12-07 admin-core: architecture - admin routes, @laneta/core/admin, audit log
   - `0725469` 2026-12-07 admin-core: MIGRATION.md - admin core on branch, rest of admin.js split out
+  - `ec7d514` 2026-12-07 admin-core: MIGRATION.md - PR #33 open
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 142, api 96) and `pnpm build` pass.
