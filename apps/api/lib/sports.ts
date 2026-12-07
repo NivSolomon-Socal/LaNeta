@@ -1,3 +1,4 @@
+import { getSharedRedisClient, MemoryCache, RedisCache, type Cache } from "@laneta/redis";
 import {
   createSportsRegistry,
   createSportsServiceClient,
@@ -5,6 +6,8 @@ import {
   parseVendors,
   SportsConfigError,
   SportsError,
+  sportsServiceCacheable,
+  withSportsCache,
   type SportsFeed,
   type SportsProvider,
   type SportsRegistry,
@@ -20,7 +23,32 @@ import {
  * Every vendor is served by the La Neta sports service (SPORTS_API_URL,
  * authenticated with SPORTS_API_KEY). To serve a vendor from another source,
  * implement SportsProvider and return it from providerFor() for that vendor.
+ *
+ * Every provider is wrapped in withSportsCache (keys `sports:<vendor>:...` and
+ * `top-events:<vendor>:...`, TTLs from laneta-server): in Redis when REDIS_URL
+ * is set (shared by all instances; while Redis is down calls just go to the
+ * provider), otherwise in process memory, per instance.
  */
+
+let cache: Cache | undefined;
+
+function sportsCache(): Cache {
+  if (!cache) {
+    const redis = getSharedRedisClient();
+    if (redis) {
+      cache = new RedisCache(redis);
+    } else {
+      console.warn("[sports] REDIS_URL is not set; caching sports answers per instance only");
+      cache = new MemoryCache();
+    }
+  }
+  return cache;
+}
+
+/** Replaces the sports cache (tests). Pass undefined to go back to the default. */
+export function setSportsCache(next: Cache | undefined): void {
+  cache = next;
+}
 
 let registry: SportsRegistry | undefined;
 // A configuration error is kept (env only changes with a restart) and logged once,
@@ -41,7 +69,12 @@ function sportsRegistry(): SportsRegistry {
     registry = createSportsRegistry({
       vendors,
       defaultVendor: process.env.SPORTS_DEFAULT_VENDOR,
-      providerFor: (vendor) => createSportsServiceProvider(client, vendor),
+      providerFor: (vendor) =>
+        withSportsCache(createSportsServiceProvider(client, vendor), {
+          vendor,
+          cache: sportsCache(),
+          cacheable: sportsServiceCacheable,
+        }),
     });
     return registry;
   } catch (err) {

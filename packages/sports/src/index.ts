@@ -1,3 +1,11 @@
+export {
+  SPORTS_CACHE_TTL,
+  sportsCacheKey,
+  withSportsCache,
+  type SportsCache,
+  type SportsCacheOptions,
+  type SportsOperation,
+} from "./cache";
 export { SportsError, type SportsErrorDetails } from "./errors";
 export type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from "./provider";
 export {
@@ -13,4 +21,4 @@ export {
   type SportsServiceClient,
   type SportsServiceClientOptions,
 } from "./sports-service/client";
-export { createSportsServiceProvider } from "./sports-service/provider";
+export { createSportsServiceProvider, sportsServiceCacheable } from "./sports-service/provider";

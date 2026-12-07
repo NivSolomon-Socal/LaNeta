@@ -1,3 +1,4 @@
+import type { SportsOperation } from "../cache";
 import { SportsError } from "../errors";
 import type { SportsBody, SportsProvider } from "../provider";
 import type { SportsServiceClient } from "./client";
@@ -183,4 +184,16 @@ export function createSportsServiceProvider(
       },
     },
   };
+}
+
+/**
+ * For withSportsCache: which successful answers may be stored. A sport's
+ * events answer with no events at all (the empty sport this provider answers
+ * with) isn't stored: laneta-server treated that answer as an error, so it was
+ * never cached, and new events show up on the next call.
+ */
+export function sportsServiceCacheable(operation: SportsOperation, body: SportsBody): boolean {
+  if (operation !== "eventsForSport") return true;
+  const sports = arr(dataOf(body).Sport as { SBClass?: unknown } | { SBClass?: unknown }[]);
+  return sports.some((sport) => arr(sport.SBClass).length > 0);
 }
