@@ -36,7 +36,11 @@ export async function signedWebhook(baseUrl, payload, params = {}) {
   });
 }
 
-/** user.created payload for a Clerk user (lets us create DB rows without calling Clerk). */
+/**
+ * user.created payload for a Clerk user (lets us create DB rows without calling Clerk).
+ * The email is marked verified: the webhook only creates users with a verified primary email,
+ * and otherwise answers 200 without creating anything.
+ */
 export function userCreatedPayload(clerkId, email, firstName = "Load", lastName = "Test") {
   return {
     type: "user.created",
@@ -47,7 +51,7 @@ export function userCreatedPayload(clerkId, email, firstName = "Load", lastName 
       last_name: lastName,
       image_url: "",
       primary_email_address_id: "em_1",
-      email_addresses: [{ id: "em_1", email_address: email }],
+      email_addresses: [{ id: "em_1", email_address: email, verification: { status: "verified" } }],
       external_accounts: [],
       unsafe_metadata: {},
       last_sign_in_at: null,

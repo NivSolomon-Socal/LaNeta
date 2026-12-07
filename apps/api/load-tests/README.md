@@ -6,8 +6,24 @@ Load tests for the La Neta API, written for [k6](https://grafana.com/docs/k6/).
 |---|---|---|
 | Onboarding | `onboarding.k6.js` | `pnpm load:onboarding` |
 
-Shared helpers live in `lib/`: `clerk.js` (Clerk Backend API calls, paced under Clerk's rate limit, retried on 429)
-and `webhook.js` (Svix-style webhook signing with WebCrypto).
+Shared helpers live in `lib/`: `clerk.js` (Clerk Backend API calls, paced under Clerk's rate limit, retried on 429),
+`webhook.js` (Svix-style webhook signing with WebCrypto) and `pool.js` (the pool of test users, below).
+
+## The test-user pool
+
+The tests share a pool of Clerk test users, `laneta-load-NNN+clerk_test@example.com` (Clerk sends no email to
+`+clerk_test` addresses). They are created in Clerk on the first run and reused. Each test needs them **new**: not
+onboarded and with an empty watchlist.
+
+The API keeps a user that was soft-deleted (`user.deleted`) and doesn't bring it back, so a pool user can't be reset
+through the API. `reset-pool.sh` (`pnpm load:reset`) deletes the pool's rows from the database instead, and
+`run.sh` (which every `pnpm load:<test>` command goes through) runs it **before and after** the test, also when the
+test fails or is interrupted. A crashed run therefore can't leave the next one with dirty users.
+
+- It deletes only `laneta-load-NNN+clerk_test@example.com` rows, and refuses to run unless `DATABASE_URL` points to `localhost`.
+- It needs `psql` (`brew install libpq`).
+- With a `BASE_URL` that isn't local, `run.sh` skips the reset (the database isn't reachable): a pool user then works once per
+  environment, and setup stops with a message if it finds a user that isn't new.
 
 ## Run them
 
@@ -22,31 +38,33 @@ and `webhook.js` (Svix-style webhook signing with WebCrypto).
    set -a; . ./.env.local; set +a
    PROFILE=smoke pnpm load:onboarding
    ```
-   Needs `CLERK_SECRET_KEY` (development instance) and `CLERK_WEBHOOK_SECRET` (the same values the API uses).
+   Needs `CLERK_SECRET_KEY` (development instance), `CLERK_WEBHOOK_SECRET` (the same values the API uses) and
+   `DATABASE_URL` (local; the pool reset uses it).
    To target another environment, add `BASE_URL=https://...` (its webhook secret must match).
 
-Every test cleans up after itself: no test users are left in the database.
+Every test cleans up after itself: no test users are left in the database. If a run was killed hard
+(for example `kill -9`), run `pnpm load:reset`.
 
 ---
 
 ## Onboarding test
 
-Onboarding happens **once per user**, so the test needs many users who haven't onboarded yet. It uses a pool of
-Clerk test users, `laneta-load-NNN+clerk_test@example.com` (Clerk sends no email to `+clerk_test` addresses),
-created on the first run and reused afterwards:
+Onboarding happens **once per user**, so the test needs many users who haven't onboarded yet. It uses the pool
+of test users (above):
 
 - `001`–`080`: burst users (each completes onboarding once per run)
 - `101`–`110`: invalid-input users (never complete, so their requests always reach validation)
 
-**Setup:** finds (or creates) the pool users in Clerk, resets each one in our database to "not onboarded"
-(signed `user.deleted` + `user.created` webhooks, no Clerk calls), and gets a real session token per user. Clerk calls
-are paced, so setup takes about 2 seconds per user.
-**Teardown:** revokes the sessions and removes the pool users from our database (they stay in Clerk for the next run).
+**Setup:** finds (or creates) the pool users in Clerk, creates each one in our database (a signed `user.created`
+webhook, no Clerk call), gets a real session token per user and checks the user is new. Clerk calls are paced, so setup
+takes about 2 seconds per user.
+**Teardown:** counts the invalid users that ended up onboarded, revokes the sessions and soft-deletes the users with a
+`user.deleted` webhook (they stay in Clerk for the next run). `run.sh` then removes their rows from the database.
 
 | Scenario | Requests | Expected |
 |---|---|---|
 | `burst` | all burst users submit valid onboarding **at the same moment** (a signup wave), then each submits again | 200 with phone normalized to E.164, then 400 "Onboarding already completed" |
-| `invalid` | continuous invalid submissions: empty body, bad / missing phone, negative amount, unknown brand, unknown time zone | 400 "Validation failed" |
+| `invalid` | continuous invalid submissions: empty body, bad / missing phone, negative amount, unknown brand, more than 1440 minutes, unknown email preference | 400 "Validation failed" |
 
 | Profile | Burst users | Invalid-input VUs | Duration |
 |---|---|---|---|
@@ -55,7 +73,10 @@ are paced, so setup takes about 2 seconds per user.
 | `spike` | 80 | jump to 50 | ~1.5 min + setup |
 
 Thresholds (the run fails if any is broken): complete p95 < 500 ms · resubmit p95 < 300 ms · invalid p95 < 200 ms ·
-**exactly one completion per burst user** (`onboarding_completed` count) · unexpected status codes < 1% · checks > 99%.
+**exactly one completion per burst user** (`onboarding_completed` count) · **no invalid user ends up onboarded**
+(`invalid_users_onboarded` count = 0) · unexpected status codes < 1% · checks > 99%.
+
+An unknown time zone is not an invalid value: onboarding drops it and succeeds, so it can't be used as an invalid body.
 
 **Clerk limit:** development instances allow **100 users in total**. The pool plus existing users must stay under it,
 which is why the spike burst is 80.

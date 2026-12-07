@@ -6,8 +6,7 @@ import http from "k6/http";
 import exec from "k6/execution";
 import { Counter } from "k6/metrics";
 import { check, sleep } from "k6";
-import { findUsersByEmail, ensureUser, revokeSession, sessionToken } from "./lib/clerk.js";
-import { signedWebhook, userCreatedPayload, userDeletedPayload } from "./lib/webhook.js";
+import { highPool, lowPool, setUpPoolUsers, tearDownPoolUsers } from "./lib/pool.js";
 
 const BASE_URL = __ENV.BASE_URL || "http://localhost:4000";
 const PROFILE = __ENV.PROFILE || "smoke";
@@ -41,9 +40,10 @@ if (!profile) throw new Error(`Unknown PROFILE "${PROFILE}". Use one of: ${Objec
 // (an onboarded user would get "already completed" before validation runs).
 // Pool users: laneta-load-001..080 for bursts, 101..110 for invalid submissions.
 const INVALID_POOL = 10;
-const poolEmail = (i) => `laneta-load-${String(i + 1).padStart(3, "0")}+clerk_test@example.com`;
 
 const onboardingCompleted = new Counter("onboarding_completed");
+// Invalid users that ended up onboarded: one of the "invalid" bodies was valid after all.
+const invalidUsersOnboarded = new Counter("invalid_users_onboarded");
 
 export const options = {
   scenarios: {
@@ -68,6 +68,8 @@ export const options = {
     "http_req_duration{name:onboarding invalid}": ["p(95)<200"],
     // Every user in the burst completed exactly once.
     onboarding_completed: [`count==${profile.burst}`],
+    // The invalid submissions must never succeed (a valid body would onboard the user and skew every later request).
+    invalid_users_onboarded: ["count==0"],
     http_req_failed: ["rate<0.01"],
     checks: ["rate>0.99"],
   },
@@ -91,33 +93,18 @@ export async function setup() {
   const health = http.get(`${BASE_URL}/api/health`);
   if (health.status !== 200) throw new Error(`API not healthy at ${BASE_URL}: ${health.status} ${health.body}`);
 
-  // Only the users this profile needs: the burst plus the invalid pool.
-  const indexes = [...Array(profile.burst).keys(), ...[...Array(INVALID_POOL).keys()].map((i) => 100 + i)];
-  const emails = indexes.map(poolEmail);
-
-  // 1. Pool users in Clerk: find them, create any missing (first run only).
-  const ids = findUsersByEmail(emails);
-  for (const email of emails) ids[email] ??= ensureUser(email, "Load", email.slice(12, 15));
-
-  const users = [];
-  for (const email of emails) {
-    const clerkId = ids[email];
-    // 2. Fresh, not-onboarded row in our DB (signed webhooks; no Clerk calls needed).
-    await signedWebhook(BASE_URL, userDeletedPayload(clerkId));
-    const created = await signedWebhook(BASE_URL, userCreatedPayload(clerkId, email));
-    if (created.status !== 200) throw new Error(`reset failed for ${email}: ${created.status} ${created.body}`);
-    // 3. A real session token per user.
-    users.push({ clerkId, email, ...sessionToken(clerkId) });
-  }
+  // Only the users this profile needs: the burst plus the invalid pool. Each is new and has a session token.
+  const users = await setUpPoolUsers(BASE_URL, [...lowPool(profile.burst), ...highPool(INVALID_POOL)]);
   return { burstUsers: users.slice(0, profile.burst), invalidUsers: users.slice(profile.burst) };
 }
 
 export async function teardown(data) {
-  for (const u of [...data.burstUsers, ...data.invalidUsers]) {
-    revokeSession(u.sessionId);
-    // Clerk users stay for the next run; our DB rows go.
-    await signedWebhook(BASE_URL, userDeletedPayload(u.clerkId));
+  for (const u of data.invalidUsers) {
+    const me = http.get(`${BASE_URL}/api/user/me`, { headers: { Authorization: `Bearer ${u.token}` }, tags: { name: "teardown me" } });
+    if (me.status === 200 && me.json().user.onboardingCompleted) invalidUsersOnboarded.add(1);
   }
+  // Clerk users stay for the next run; run.sh removes our DB rows.
+  await tearDownPoolUsers(BASE_URL, [...data.burstUsers, ...data.invalidUsers]);
 }
 
 // ---------- scenarios ----------
@@ -158,7 +145,9 @@ const INVALID_BODIES = [
   { ...validBody(0), phoneNumber: undefined },
   { ...validBody(0), amountToBet: -1, alerts: "yes" },
   { ...validBody(0), existingAccounts: ["fakebook"] },
-  { ...validBody(0), timeZone: "Mars/Olympus" },
+  // Not a time zone: an unknown one is dropped, not rejected, so it can't serve as an invalid value.
+  { ...validBody(0), timeToSpendMinutes: 1441 }, // more than a day
+  { ...validBody(0), emailPreferences: { unknownPreference: true } },
 ];
 
 export function invalidSubmissions(data) {
