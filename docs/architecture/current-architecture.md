@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-06, branch `architecture-docs` (state of `main` at `04fc56b`).
+**Last updated:** 2026-12-07, branch `remove-load-tests` (based on `main` at `50a6d54`).
 
 ## Summary
 
@@ -52,7 +52,7 @@ flowchart TB
 | Node | `>=20.9.0` |
 | TypeScript | 6.0.3, shared `tsconfig.base.json` (ES2022, `moduleResolution: Bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`) |
 | Lint | `tsc --noEmit` per workspace (no ESLint yet) |
-| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). k6 load test for onboarding in `apps/api/load-tests/` |
+| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). |
 | Packages | Consumed as TypeScript source (`exports` → `./src/*.ts`); no build step |
 | Claude workflow | `.claude/` skills (`/migrate`, `/next`, `/verify`, `/pr-check`, `/build-log`, `/architecture`, …), hooks, `docs/build-log/`, `docs/architecture/` |
 

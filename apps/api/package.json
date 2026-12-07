@@ -8,8 +8,7 @@
     "build": "next build",
     "start": "next start --port 4000",
     "lint": "tsc --noEmit",
-    "test": "vitest run",
-    "load:onboarding": "k6 run load-tests/onboarding.k6.js"
+    "test": "vitest run"
   },
   "dependencies": {
     "@clerk/backend": "3.34.0",
