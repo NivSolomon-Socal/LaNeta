@@ -20,7 +20,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
 | Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
 | Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | None are on `main` yet. `withAuth`, `withRole` and `withApiKey` come with `auth` #3, `withRateLimit` with `redis` #8. `withErrors` isn't started. |
-| `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. |
+| `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. `packages/types` exists on `worker` with the socket contracts only. |
 | Sentry error reporting | todo | | Replaces the old SMTP error emails. |
 
 ## Player API (`laneta-server/routes`)
@@ -62,7 +62,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old code | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
+| Worker app scaffold: Socket.io + Redis adapter | `services/socketService.js` | branch | `worker` | `apps/worker`, `@laneta/core/realtime` (publish + presence), `@laneta/types` (socket events). Clerk-verified connections. Tested end to end against a real Redis. Not yet: deploy config, callers (each moves with its own functionality), `onlineUsers` in admin stats. |
+| Worker: node-cron schedulers, BullMQ consumers | `services/scheduler/*` | todo | | Port each with the functionality it serves. |
 | Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
 | Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
 

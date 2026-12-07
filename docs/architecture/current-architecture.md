@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-07, branch `remove-load-tests` (based on `main` at `50a6d54`).
+**Last updated:** 2026-12-07, branch `worker` (based on `main` at `876573e`).
 
 ## Summary
 
@@ -15,10 +15,12 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 |---|---|---|
 | `apps/api` | `GET /api/health`, `GET /api/user/me`, `POST /api/user/onboarding`, `POST /api/webhooks/clerk`; wrappers `withAuth`, `withRole`, `withApiKey` | sports, top events, rest of `/api/user`, rewards, watchlist, comments, unsubscribe, support, all admin routes, other webhooks; `withRateLimit`, `withErrors` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 31 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding` | everything else |
-| `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
-| `packages/types`, `markets`, `ui`, `config` | — | all |
-| Data stores | PostgreSQL | Redis |
+| `packages/core` | `users`, `onboarding`, `realtime` (publish live events, presence reads) | everything else |
+| `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health` | node-cron schedulers, BullMQ consumers |
+| `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
+| `packages/types` | Socket event contracts, room names | API request/response types |
+| `packages/markets`, `ui`, `config` | — | all |
+| Data stores | PostgreSQL, Redis (socket adapter and presence, used by the worker only) | Redis for cache, rate limits, BullMQ |
 | Deployment / CI | none in repo | Railway services, Cloudflare, GitHub Actions, Sentry, Better Stack |
 
 ```mermaid
@@ -26,9 +28,11 @@ flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk webhook]
+      WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding]
+      CORE[@laneta/core<br/>users · onboarding · realtime]
+      TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
     end
   end
@@ -41,6 +45,14 @@ flowchart TB
   API --> DB
   CORE --> DB
   DB -- SQL --> PG[(PostgreSQL)]
+
+  CORE -- publish live events --> REDIS[(Redis)]
+  REDIS -- Socket.io adapter --> WORKER
+  WORKER --> TYPES
+  CORE --> TYPES
+  WORKER --> DB
+  WORKER -- verifyToken --> CLERK
+  FE -. Socket.io · Clerk token .-> WORKER
 ```
 
 ## Tooling
@@ -83,6 +95,17 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 
 Deferred to later features: welcome/testimonial emails, PostHog events (`user_logged_in`, `onboarding_completed`), referral processing, the `user:created` admin socket event.
 
+## apps/worker
+
+Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `ioredis`. Replaces `services/socketService.js` of the old server. Cron schedulers and BullMQ consumers are not here yet.
+
+- **`src/server.ts`** `createWorkerServer(deps)`: HTTP server with `GET /health` and Socket.io at `/socket.io` (`polling` + `websocket`) on the Redis adapter. Dependencies (Redis, token verifier, role lookup) are injected, so tests run it without Clerk or Postgres.
+- **Auth:** the handshake needs `auth.token`; the Clerk user id comes from the verified token (`src/auth.ts`, same key rules as `apps/api`), never from a client-sent `clerkId`. Without a valid token the connection is refused.
+- **Rooms and events:** every socket joins `user:<clerkId>`. Client events: `ping` (→ `pong`), `subscribe:alerts` / `unsubscribe:alerts` (`alerts:sports`), `join:comments` / `leave:comments` (`comments:<eventId>`), `join:admin` (only `admin` and `superadmin` roles, answered with `admin:joined`). Sends `connected` on connect.
+- **On connect:** `User.lastSignedInAt` is updated with `updateMany` (the row may not exist yet while signup syncs from Clerk).
+- **Presence:** Redis sorted set `presence:sockets` (member `<clerkId>|<socketId>`, score = expiry, TTL 60 s). The worker refreshes its live sockets every 20 s and removes them on disconnect and on shutdown, so a crashed worker's users go offline within a minute.
+- **Shutdown:** SIGTERM/SIGINT removes presence, closes Socket.io and the Redis connections.
+
 ## Packages
 
 ### @laneta/core
@@ -93,6 +116,11 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 |---|---|
 | `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError` |
 | `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding`, phone normalisation, brand list |
+| `@laneta/core/realtime` | Publishing side of live events: `emitToUser`, `emitToRoom`, `emitToAdmins`, `emitToAll` (typed by `@laneta/types`, delivered by the worker through Redis; they never throw and do nothing without `REDIS_URL`), and presence reads `isUserOnline`, `getOnlineUserIds`, `getOnlineUsersCount`, `getUserSocketCount`. Uses `@socket.io/redis-emitter`; its publish is wrapped because the emitter drops the promise, so a Redis outage would otherwise be an unhandled rejection. |
+
+### @laneta/types
+
+Shared by the API, the worker and the browsers: `ServerEventPayloads` / `ServerToClientEvents` (the 24 events the server sends), `ClientToServerEvents`, and `rooms` (the one place room names are spelled). Only `rooms` exists at runtime.
 
 ### @laneta/db
 
@@ -130,7 +158,7 @@ Every query by email must filter on `status`.
 | Store | Status | Used by |
 |---|---|---|
 | PostgreSQL | In use (local `laneta_dev` / `laneta_test`) | `@laneta/db` |
-| Redis | Not in `main` yet | — |
+| Redis | In use by the worker and `@laneta/core/realtime` (Socket.io adapter and pub/sub, presence). Cache, rate limits and BullMQ not yet (the `redis` branch adds cache and rate limits) | `apps/worker`, `@laneta/core` |
 
 ## External services
 
@@ -145,11 +173,15 @@ Every query by email must filter on `status`.
 |---|---|---|
 | `DATABASE_URL` | api, db | PostgreSQL |
 | `TEST_DATABASE_URL` | db (tests) | Test database; name must contain `test` |
-| `CLERK_SECRET_KEY` | api | Clerk API; token verification when no JWT key |
-| `CLERK_JWT_KEY` | api | Optional: verify session tokens locally |
+| `CLERK_SECRET_KEY` | api, worker | Clerk API; token verification when no JWT key |
+| `CLERK_JWT_KEY` | api, worker | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
-| `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
+| `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
 | `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers |
+| `REDIS_URL` | worker (required), api / core (realtime publish; without it emits do nothing) | Redis |
+| `PORT` | worker | Port, default 4100 |
+| `CORS_ORIGINS` | worker | Allowed browser origins, comma-separated; empty allows any (development) |
+| `TEST_REDIS_URL` | worker (tests) | Redis for the end-to-end socket tests; without it they are skipped |
 
 ## Deployment and CI
 
@@ -173,9 +205,9 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | `withRateLimit` | On `redis` (#8) |
 | `withErrors` | Not started |
 | `@laneta/core` services: email, campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
-| `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
+| `apps/worker` (Socket.io, cron, BullMQ) | Socket.io done (`worker` branch). Not started: node-cron schedulers, BullMQ consumers, deploy config. No API route publishes events yet and no frontend connects; the old server still runs all background work. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
-| `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
+| `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
 | Packages not in the target: `@laneta/redis`, `@laneta/sports` | On branches #8 and #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
 | Redis, Sentry, Cloudflare, Railway services, CI, backups | Not started |
