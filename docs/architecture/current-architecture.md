@@ -84,9 +84,11 @@ Per-route wrappers on the Node runtime (not edge middleware), replacing the old 
 
 | Wrapper | Behavior |
 |---|---|
-| `withAuth(handler, { allowApiKey?, allowMissingUser? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
-| `withRole(roles, handler, { allowApiKey? })` | `withAuth` + role check (403) |
-| `withApiKey(handler)` | Internal only: timing-safe `X-API-Key` vs `INTERNAL_API_KEY` |
+| `withAuth(handler, { allowApiKey?, allowMissingUser?, where? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
+| `withRole(roles, handler, { allowApiKey?, where? })` | `withAuth` + role check (403) |
+| `withApiKey(handler, { where? })` | Internal only: timing-safe `X-API-Key` vs `INTERNAL_API_KEY` |
+
+All three include `withErrors`: an error thrown by the auth step (e.g. the database is down while loading the user) or by the handler answers the generic JSON 500 and is reported once, with the signed-in user's id (or the Clerk id of a `pending` user) and `where` (the option, else the request path). `withRole` reuses `withAuth`'s, so nothing is reported twice. 401/403 answers are unchanged, and errors a route catches itself keep the route's own status and message.
 
 Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server so the existing frontends keep working. `lib/clerk.ts` maps Clerk users and webhook payloads to `@laneta/core/users` inputs.
 
@@ -94,11 +96,11 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 
 | Piece | Behavior |
 |---|---|
-| `withErrors(handler, where?)` | Catches anything the handler throws, reports it, answers `500 { success: false, error: "Internal server error" }`. The error's message never reaches the client. Used by `/api/health`; `withAuth` doesn't include it yet |
+| `withErrors(handler, where?)` | Catches anything the handler throws, reports it, answers `500 { success: false, error: "Internal server error" }`. The error's message never reaches the client. The handler gets a `scope` to add `userId` / `clerkId` to the report. Inside `withAuth`, `withRole` and `withApiKey`; used directly by `/api/health` |
 | `reportError(error, { where, method?, userId?, … })` | Sets Sentry tags `where` / `method` and the user id on a scope, then logs once through `@laneta/core/errors` |
 | Sentry init (`sentry.server.config.ts`, from `instrumentation.ts` `register`) | Only when `SENTRY_DSN` is set; Node runtime only. Errors only (no tracing). `dataCollection` off for user info, cookies, bodies and query strings; request headers minus `authorization`, `cookie`, `x-api-key`, `svix-signature`; `beforeSend` (`scrubEvent`) removes the same again and keeps only `user.id`. Environment: `SENTRY_ENVIRONMENT` → `RAILWAY_ENVIRONMENT_NAME` → `NODE_ENV`; release: `SENTRY_RELEASE` → `RAILWAY_GIT_COMMIT_SHA` |
 | `captureConsoleIntegration` (level `error`) | Every `console.error` becomes a Sentry event (an `Error` argument keeps its stack), so the routes' own catch-and-log blocks are reported unchanged |
-| `onRequestError = captureRequestError` | Reports errors a route throws without catching |
+| `onRequestError = captureRequestError` | Reports errors a route throws without catching, in routes without a wrapper (the wrappers catch first) |
 | Source maps | `withSentryConfig` uploads them at build time only when `SENTRY_AUTH_TOKEN` is set |
 
 ### Routes
@@ -278,7 +280,6 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withRateLimit` | On `redis` (#8) |
-| `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up now that `lib/auth.ts` has the `redis` changes) |
 | `@laneta/core` services: email beyond signup and delivery events (testimonial, unsubscribe, queued alerts), campaigns, segments, rewards (points, stations and referrals are in the code; social tasks, admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications (audit is in the code: `@laneta/core/admin`, written by admin core) | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Socket.io done (`worker` branch). Not started: node-cron schedulers, BullMQ consumers, deploy config. No API route publishes events yet and no frontend connects; the old server still runs all background work. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
