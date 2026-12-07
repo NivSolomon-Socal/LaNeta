@@ -1,4 +1,5 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
+import { sendSignupEmails } from "@laneta/core/email";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
@@ -22,6 +23,10 @@ class ClerkUpdateError extends Error {
  * Clients must call this first after sign-in: other routes answer 401/404
  * until the user row exists, and this is the only place that creates it
  * without the webhook.
+ *
+ * When it creates the user, it sends the signup emails (welcome + team
+ * notification) instead of the webhook, which then finds the row and sends
+ * nothing.
  */
 export const GET = withAuth(
   async (_req, auth) => {
@@ -38,7 +43,8 @@ export const GET = withAuth(
       console.info(`[user/me] fallback ${created ? "created" : "linked"} user for ${auth.clerkId}`);
       // withAuth checked the ban before this row was linked to the Clerk id, so check it again.
       if (user.isBanned) return jsonError(403, "Your account has been suspended");
-      // Welcome/testimonial emails for newly created users move with the email feature.
+      // Not ported yet: the testimonial email (deferred, see @laneta/core/email).
+      if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
       if (error instanceof EmailInUseError) {

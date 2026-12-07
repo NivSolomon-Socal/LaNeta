@@ -1,11 +1,12 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
+import { sendSignupEmails } from "@laneta/core/email";
 import {
   deleteUserByClerkId,
   EmailInUseError,
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
-import { clerkUserExists, clerkUserInputFromJSON, clerkUserUpdateFromJSON } from "@/lib/clerk";
+import { clerkUserExists, clerkUserInputFromJSON, currentClerkUserUpdate } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +19,13 @@ export const dynamic = "force-dynamic";
  * is answered 500, so Svix retries the delivery on its schedule (about a day, then
  * it is marked failed in the Clerk dashboard). Every handler is safe to repeat.
  *
- * Not ported yet (each moves with its own feature): welcome/testimonial/admin
- * emails, PostHog identify/capture/alias, referral processing, and the
- * admin "user:created" socket event.
+ * A newly created user gets the welcome email and the team gets a new-signup
+ * notification (sendSignupEmails; an email failure is logged, never a 500).
+ *
+ * Not ported yet (each moves with its own feature): the testimonial email
+ * (deferred; QStash replaced by Resend scheduledAt), PostHog
+ * identify/capture/alias, referral processing, and the admin "user:created"
+ * socket event.
  */
 export async function POST(req: Request): Promise<Response> {
   const signingSecret = process.env.CLERK_WEBHOOK_SECRET;
@@ -48,12 +53,22 @@ export async function POST(req: Request): Promise<Response> {
         }
         // Links by email when a row already has it, so a missed user.deleted for an
         // earlier Clerk account doesn't make this fail on the unique email forever.
-        const { created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
+        const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
+        // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
+        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
         break;
       }
       case "user.updated": {
-        const user = await updateUserFromClerk(clerkUserUpdateFromJSON(event.data));
+        // The payload can be older than what we stored (deliveries aren't ordered and a
+        // failed one is retried later), so sync Clerk's current state instead of it.
+        const update = await currentClerkUserUpdate(event.data.id);
+        if (!update) {
+          // Known case, 200: deleted in Clerk since; its user.deleted event handles our row.
+          console.info(`[clerk-webhook] user.updated ${event.data.id} (gone from Clerk; ignored)`);
+          break;
+        }
+        const user = await updateUserFromClerk(update);
         console.info(`[clerk-webhook] user.updated ${event.data.id} (${user ? "synced" : "not found"})`);
         break;
       }
