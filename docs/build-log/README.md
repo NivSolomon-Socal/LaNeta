@@ -37,6 +37,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 27 | 2026-12-07 | [Worker](2026-12-07-worker.md) | 🔵 branch only | none | 2026-12-07 | `apps/worker` Socket.io (Redis adapter, Clerk-verified, presence), `@laneta/core/realtime` publisher, `@laneta/types` socket events |
 | 28 | 2026-12-07 | [Route errors](2026-12-07-route-errors.md) | 🟡 PR open | #48 → `dev` | 2026-12-07 | `withErrors` inside `withAuth` / `withRole` / `withApiKey`: thrown errors (incl. the user lookup) answer the generic JSON 500, reported once with the user id |
 | 29 | 2026-12-07 | [Route rate limits](2026-12-07-route-rate-limits.md) | 🟡 PR open | into `dev` | 2026-12-07 | Per-user limits: strict 2/hour on the station claim, sensitive 10/min on `PATCH /api/user/me` and admin role/delete (`withUserRateLimit`, after auth) |
+| 30 | 2026-12-07 | [Signup referral](2026-12-07-signup-referral.md) | 🟡 PR open | #46 (→ `dev`) | 2026-12-07 | The Clerk `user.created` webhook (and the `/me` fallback create) applies the sign-up referral code through `applyReferral`, awaited, never failing the webhook |
 
 ## Timeline
 

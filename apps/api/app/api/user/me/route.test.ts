@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
 import { outbox, setEmailEnv } from "@/test/email";
+import { referralControls } from "@/test/referral";
 
 // Real signup-email logic; the fake sender stands in for Resend.
 vi.mock("@laneta/core/email", async (importOriginal) =>
@@ -20,6 +22,10 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
     },
   }),
 }));
+
+// Real referral logic; a test can make the referral task count as active, or make it throw.
+vi.mock("@laneta/core/rewards", async (importOriginal) =>
+  (await import("@/test/referral")).withReferralControls(await importOriginal()));
 
 const { GET, PATCH } = await import("./route");
 
@@ -49,6 +55,7 @@ beforeEach(() => {
   updateUser.mockReset();
   setEmailEnv();
   outbox.reset();
+  referralControls.reset();
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -112,6 +119,37 @@ describe("GET /api/user/me", () => {
     const res = await GET(meRequest(), routeCtx);
     expect(res.status).toBe(200);
     expect((await res.json()).user.clerkId).toBe(clerkId);
+  });
+
+  it("applies the signup referral code from Clerk's unsafeMetadata when it creates the user, once", async () => {
+    referralControls.taskActive = true;
+    const referrer = await createTestUser();
+    const code = randomBytes(4).toString("hex").toUpperCase();
+    await testDb.referralCode.create({ data: { userId: referrer.id, code } });
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockResolvedValue({ ...clerkUser(clerkId, `${clerkId}@example.com`), unsafeMetadata: { referralCode: code } });
+
+    expect((await GET(meRequest(), routeCtx)).status).toBe(200);
+    expect((await GET(meRequest(), routeCtx)).status).toBe(200);
+
+    const row = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(row).toMatchObject({ referredBy: code, referralAppliedAt: expect.any(Date) });
+    expect((await testDb.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
+    expect(await testDb.pointTransaction.count({ where: { userId: referrer.id, dedupKey: `referral:${row.id}` } })).toBe(1);
+  });
+
+  it("still returns the new user when applying the referral fails; the error is reported", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    referralControls.failNext = true;
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockResolvedValue({ ...clerkUser(clerkId, `${clerkId}@example.com`), unsafeMetadata: { referralCode: "ABCD1234" } });
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.clerkId).toBe(clerkId);
+    expect(logged).toHaveBeenCalledWith("[user/me]", expect.objectContaining({ message: "rewards unavailable" }), { step: "signup-referral" });
   });
 
   // Clerk knows only the signed-in account; any other id (the old row's account) is gone.
