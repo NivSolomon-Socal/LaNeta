@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `load-tests-fix` |
-| **PR** | none |
+| **PR** | [#29](https://github.com/NivSolomon-Socal/LaNeta/pull/29) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `c3627fd` load-tests-fix: make the k6 load tests repeatable |
@@ -54,6 +54,10 @@ Uses the library. The invalid bodies are now: empty, bad or missing phone, negat
 - Setup no longer sends `user.deleted` before `user.created`: on a leftover row it would have made things worse, and the precondition check reports it. (2026-12-07)
 
 ## Changelog
+
+### 2026-12-07: PR opened
+- **Why:** verify and the dependency check passed (up to date with `main`, only this step's commits). **Asked by:** the user.
+- **Changed:** opened [#29](https://github.com/NivSolomon-Socal/LaNeta/pull/29) against `main`.
 
 ### 2026-12-07: first version
 - **Why:** the three problems above. **Asked by:** the user, on the plan Claude proposed (this replaces the branch `webhook-helper-verified-email`, deleted before it had a PR).
