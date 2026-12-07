@@ -20,7 +20,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Build log (`/build-log` skill + `docs/build-log/`) | merged | `build-log` #14 | Follow-up #15 (open) updates the log after #13. |
 | Redis (`@laneta/redis`, rate limits, Redis health) | pr | `redis` #8 | Per-IP limits on `/api/*`; the per-user limit on `PATCH /api/user/me` follows once #7 is on `main`. |
 | Shared route wrappers: `withRole`, `withRateLimit`, `withApiKey`, `withErrors` | todo | | `withAuth`, `withRole` and `withApiKey` are on `main` (`auth` #3); `withRateLimit` comes with `redis` #8; `withErrors` is on `errors` (used by `/api/health`; folding it into `withAuth` follows after #8, which also changes `lib/auth.ts`). |
-| `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. |
+| `packages/types`, `packages/markets`, `packages/ui`, `packages/config` | todo | | Create each one when a functionality first needs it. `packages/types` exists on `worker` with the socket contracts only. |
 | Sentry error reporting | pr | `errors` #30 | Replaces the old SMTP error emails and PostHog `captureException`. `@sentry/nextjs` in `apps/api`, off without `SENTRY_DSN`; every `console.error` is reported, plus uncaught route errors; no bodies, query strings, cookies or secret headers, user by id only. `withErrors` (generic 500), `@laneta/core/errors`, JSON 404 for unknown `/api/*`. Not ported: request ids; the deliverability and top-events scheduler alert emails move with the worker. Ops: Sentry project, `SENTRY_DSN` on the `api` service, alert rules. |
 
 ## Player API (`laneta-server/routes`)
@@ -66,7 +66,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old code | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
+| Worker app scaffold: Socket.io + Redis adapter | `services/socketService.js` | branch | `worker` | `apps/worker`, `@laneta/core/realtime` (publish + presence), `@laneta/types` (socket events). Clerk-verified connections. Tested end to end against a real Redis. Not yet: deploy config, callers (each moves with its own functionality), `onlineUsers` in admin stats. |
+| Worker: node-cron schedulers, BullMQ consumers | `services/scheduler/*` | todo | | Port each with the functionality it serves. |
 | Email: signup emails (Resend) | `services/email/emailService.js` `sendWelcomeEmail`, `sendNewUserAdminNotification` | pr | `email` #26 | Step 1 of 3. `@laneta/core/email`; sent from the Clerk webhook and `/user/me` when they create the user. New env: `RESEND_API_KEY`, `UNSUBSCRIBE_SECRET` (required, no fallback), `ADMIN_NOTIFY_EMAILS`. Testimonial deferred by the user (old content had invented testimonials); it will use Resend `scheduledAt`. Next: Resend webhook (step 2), unsubscribe route (step 3). |
 | Email queue (BullMQ) + queued emails | `emailQueue.js`, `emailWorker.js`; hot-game, odds-movement, reward-delivered, campaign emails | todo | | Needs Redis (#8) and `apps/worker`. No SMTP. |
 | Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |

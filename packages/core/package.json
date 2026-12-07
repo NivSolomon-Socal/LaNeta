@@ -11,10 +11,9 @@
     "./profile": "./src/profile/index.ts",
     "./rewards": "./src/rewards/index.ts",
     "./errors": "./src/errors/index.ts",
-    "./errors": "./src/errors/index.ts",
     "./watchlist": "./src/watchlist/index.ts",
     "./admin": "./src/admin/index.ts",
-    "./errors": "./src/errors/index.ts"
+    "./realtime": "./src/realtime/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
@@ -24,7 +23,10 @@
     "@laneta/db": "workspace:*",
     "libphonenumber-js": "1.13.17",
     "resend": "6.42.0",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@laneta/types": "workspace:*",
+    "@socket.io/redis-emitter": "5.1.0",
+    "ioredis": "5.11.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

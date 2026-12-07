@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-07, branch `admin-core` (integration into `dev`; state of `main` at `50a6d54` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`).
+**Last updated:** 2026-12-07, branch `worker` (integration into `dev`; state of `main` at `50a6d54` plus `errors`, `redis`, `email`, `resend-webhook`, `clerk-webhook-order`, `user-profile`, `rewards-points-core`, `watchlist`, `admin-core`, `sports`).
 
 ## Summary
 
@@ -15,10 +15,13 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 |---|---|---|
 | `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/user/onboarding`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `stats/trends`, `audit-log`, `search`), 7 player routes under `/api/rewards`, JSON 404 for unknown `/api/*`; wrappers `withAuth`, `withRole`, `withApiKey`, `withErrors`; Sentry error reporting | sports, top events, rest of `/api/user` (delete), rewards social tasks (social-follow, upload-post, telegram-join), comments, unsubscribe, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks; `withRateLimit` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `admin`, `errors`, `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
-| `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
-| `packages/types`, `markets`, `ui`, `config` | — | all |
-| Data stores | PostgreSQL | Redis |
+| `packages/core` | `users`, `onboarding`, `profile`, `rewards`, `admin`, `errors`, `realtime` (publish live events, presence reads), `watchlist`, `email` (signup emails), `email-events` (Resend delivery events) | everything else |
+| `packages/redis` | `@laneta/redis`: fail-fast client, cache, rate limiter | — |
+| `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health` | node-cron schedulers, BullMQ consumers |
+| `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
+| `packages/types` | Socket event contracts, room names | API request/response types |
+| `packages/markets`, `ui`, `config` | — | all |
+| Data stores | PostgreSQL, Redis (rate limits and health in `apps/api` through `@laneta/redis`; Socket.io adapter, pub/sub and presence through `apps/worker` and `@laneta/core/realtime`) | Redis cache use, BullMQ |
 | Ops | Sentry (errors, `apps/api`) | Railway services, Cloudflare, GitHub Actions, Better Stack |
 
 ```mermaid
@@ -26,9 +29,11 @@ flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · tracking · alerts · subscription · onboarding · Clerk + Resend webhooks · rewards · watchlist · admin]
+      WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · rewards · errors · email · email-events · watchlist · admin]
+      CORE[@laneta/core<br/>users · onboarding · profile · rewards · errors · email · email-events · watchlist · admin · realtime]
+      TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
     end
   end
@@ -44,6 +49,15 @@ flowchart TB
   CORE --> DB
   DB -- SQL --> PG[(PostgreSQL)]
   CORE -- emails.send · idempotency key --> RESEND[Resend]
+
+  API -- rate limits · health --> REDIS[(Redis)]
+  CORE -- publish live events --> REDIS
+  REDIS -- Socket.io adapter --> WORKER
+  WORKER --> TYPES
+  CORE --> TYPES
+  WORKER --> DB
+  WORKER -- verifyToken --> CLERK
+  FE -. Socket.io · Clerk token .-> WORKER
   API -. errors · when SENTRY_DSN is set .-> SENTRY[Sentry]
 ```
 
@@ -126,7 +140,20 @@ Admin routes keep laneta-server's response style: plain objects (`{ success: tru
 
 Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
+Rate limits: `proxy.ts` limits every `/api/*` request to 100 per minute per IP through `@laneta/redis` (webhooks, `/api/health` and calls with a valid `X-API-Key` are exempt; in-memory without `REDIS_URL`); `withRateLimit` adds per-route limits. `/api/health` also reports Redis.
+
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), PostHog events (`user_logged_in`, `onboarding_completed`, `reward_points_earned`), applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, the claim rate limit (2/hour, with Redis), watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`), the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`), rate limits on admin role changes and deletes (with Redis).
+
+## apps/worker
+
+Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `ioredis`. Replaces `services/socketService.js` of the old server. Cron schedulers and BullMQ consumers are not here yet.
+
+- **`src/server.ts`** `createWorkerServer(deps)`: HTTP server with `GET /health` and Socket.io at `/socket.io` (`polling` + `websocket`) on the Redis adapter. Dependencies (Redis, token verifier, role lookup) are injected, so tests run it without Clerk or Postgres.
+- **Auth:** the handshake needs `auth.token`; the Clerk user id comes from the verified token (`src/auth.ts`, same key rules as `apps/api`), never from a client-sent `clerkId`. Without a valid token the connection is refused.
+- **Rooms and events:** every socket joins `user:<clerkId>`. Client events: `ping` (→ `pong`), `subscribe:alerts` / `unsubscribe:alerts` (`alerts:sports`), `join:comments` / `leave:comments` (`comments:<eventId>`), `join:admin` (only `admin` and `superadmin` roles, answered with `admin:joined`). Sends `connected` on connect.
+- **On connect:** `User.lastSignedInAt` is updated with `updateMany` (the row may not exist yet while signup syncs from Clerk).
+- **Presence:** Redis sorted set `presence:sockets` (member `<clerkId>|<socketId>`, score = expiry, TTL 60 s). The worker refreshes its live sockets every 20 s and removes them on disconnect and on shutdown, so a crashed worker's users go offline within a minute.
+- **Shutdown:** SIGTERM/SIGINT removes presence, closes Socket.io and the Redis connections.
 
 ## Packages
 
@@ -144,7 +171,12 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped. Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`), validation, and `format*` / `toPoints` (Decimal → number) |
 | `@laneta/core/watchlist` | `validateAddToWatchlist`, `validateTargetOdds` (zod), `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist` (locked transaction, `MAX_WATCHLIST_ITEMS` 10), `updateTargetOdds`, `removeFromWatchlist` |
 | `@laneta/core/admin` | Admin users (`listUsers`, `usersCsv`, `getUserDetail`, `changeUserRole`, `setUserBan`, `overrideUserPreferences`, `checkUserDelete`, `softDeleteUser`, `searchUsers`), `getAdminStats`, `getStatsTrends`, `listAuditLog` / `auditLogCsv`; audit rows written in the change's transaction. Active users only |
+| `@laneta/core/realtime` | Publishing side of live events: `emitToUser`, `emitToRoom`, `emitToAdmins`, `emitToAll` (typed by `@laneta/types`, delivered by the worker through Redis; they never throw and do nothing without `REDIS_URL`), and presence reads `isUserOnline`, `getOnlineUserIds`, `getOnlineUsersCount`, `getUserSocketCount`. Uses `@socket.io/redis-emitter`; its publish is wrapped because the emitter drops the promise, so a Redis outage would otherwise be an unhandled rejection. |
 | `@laneta/core/errors` | `reportError(error, { where, … })` (never throws), `setErrorReporter` (for apps without Sentry's console integration). Default: `console.error("[where]", error)` |
+
+### @laneta/types
+
+Shared by the API, the worker and the browsers: `ServerEventPayloads` / `ServerToClientEvents` (the 24 events the server sends), `ClientToServerEvents`, and `rooms` (the one place room names are spelled). Only `rooms` exists at runtime.
 
 ### @laneta/db
 
@@ -183,7 +215,7 @@ Every query by email must filter on `status`.
 | Store | Status | Used by |
 |---|---|---|
 | PostgreSQL | In use (local `laneta_dev` / `laneta_test`) | `@laneta/db` |
-| Redis | Not in `main` yet | — |
+| Redis | In use: rate limits and the health check (`apps/api`, `@laneta/redis`); Socket.io adapter, pub/sub and presence (`apps/worker`, `@laneta/core/realtime`). The cache exists in `@laneta/redis` but nothing uses it yet; BullMQ not yet | `apps/api`, `apps/worker`, `@laneta/core`, `@laneta/redis` |
 
 ## External services
 
@@ -201,10 +233,10 @@ Every query by email must filter on `status`.
 |---|---|---|
 | `DATABASE_URL` | api, db | PostgreSQL |
 | `TEST_DATABASE_URL` | db (tests) | Test database; name must contain `test` |
-| `CLERK_SECRET_KEY` | api | Clerk API; token verification when no JWT key |
-| `CLERK_JWT_KEY` | api | Optional: verify session tokens locally |
+| `CLERK_SECRET_KEY` | api, worker | Clerk API; token verification when no JWT key |
+| `CLERK_JWT_KEY` | api, worker | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
-| `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
+| `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
 | `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers |
 | `RESEND_API_KEY` | api | Resend; without it signup emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api | Signs unsubscribe links; required for user emails (no fallback) |
@@ -213,6 +245,11 @@ Every query by email must filter on `status`.
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
+| `REDIS_URL` | worker (required), api (rate limits, health; works without it, each instance counting on its own), core (realtime publish; without it emits do nothing) | Redis |
+| `RATE_LIMIT_ENABLED` | api | Set to `false` to turn rate limits off; on by default |
+| `PORT` | worker | Port, default 4100 |
+| `CORS_ORIGINS` | worker | Allowed browser origins, comma-separated; empty allows any (development) |
+| `TEST_REDIS_URL` | worker, redis (tests) | Redis for the end-to-end socket tests (skipped without it); `@laneta/redis` tests use database 15 and refuse any other |
 | `SENTRY_DSN` | api | Turns Sentry on; empty = nothing sent |
 | `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | api | Optional; default to Railway's environment name and commit SHA |
 | `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | api (build) | Source map upload; skipped without the token |
@@ -227,6 +264,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 
 | PR | Branch | Adds |
 |---|---|---|
+| #7 | `user-profile` | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`; `@laneta/core/profile` |
 | #8 | `redis` | `@laneta/redis` (client, cache, rate limiter), rate limits on `/api/*`, `withRateLimit`, Redis in `/api/health` |
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #24 | `clerk-webhook-order` | `user.updated` re-reads the current Clerk user, so out-of-order deliveries can't overwrite newer data |
@@ -240,14 +278,13 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withRateLimit` | On `redis` (#8) |
-| `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up after `redis` #8, which also changes `lib/auth.ts`) |
+| `withErrors` | In the code; not yet inside `withAuth` / `withRole` (follow-up now that `lib/auth.ts` has the `redis` changes) |
 | `@laneta/core` services: email beyond signup and delivery events (testimonial, unsubscribe, queued alerts), campaigns, segments, rewards (points, stations and referrals are in the code; social tasks, admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications (audit is in the code: `@laneta/core/admin`, written by admin core) | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
-
-| `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
+| `apps/worker` (Socket.io, cron, BullMQ) | Socket.io done (`worker` branch). Not started: node-cron schedulers, BullMQ consumers, deploy config. No API route publishes events yet and no frontend connects; the old server still runs all background work. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
-| `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
+| `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
-| Packages not in the target: `@laneta/redis`, `@laneta/sports` | On branches #8 and #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
-| Redis, Cloudflare, Railway services, CI, backups | Not started |
+| Packages not in the target: `@laneta/redis`, `@laneta/sports` | `@laneta/redis` is in the code; `@laneta/sports` is on branch #10; an intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
+| Cloudflare, Railway services (incl. Redis), CI, backups | Not started |
 | Sentry | Wired in `apps/api`; the Sentry project, `SENTRY_DSN` and alert rules are ops steps. Not in the worker or frontends yet |
 | QStash (listed among the target's external services) | **Deliberately not used**: Resend `scheduledAt` covers the only delayed email; BullMQ covers queued work |
