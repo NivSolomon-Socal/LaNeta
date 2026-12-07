@@ -59,4 +59,4 @@ Questions: <old bugs to keep or fix, ambiguous behaviour>
 6. Update `MIGRATION.md`: set the status to `branch` and list the new routes. Commit it on the same branch.
 7. Report briefly: what was ported, what was deferred, and test counts.
 8. **Ask before opening the PR.** Include the dependency-check result. Open it with `gh pr create --base main`; the base is always `main`. Never merge. After the PR exists, put its number in the step's build-log file and the index.
-9. Offer, without running them: `/api-checks <functionality>` for the Postman collection and k6 test, and `/manual-test` for hands-on checks.
+9. Offer, without running them: `/api-checks <functionality>` for the Postman collection, and `/manual-test` for hands-on checks.
