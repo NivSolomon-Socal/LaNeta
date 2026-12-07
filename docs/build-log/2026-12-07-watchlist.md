@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `watchlist` |
-| **PR** | none |
+| **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `09f00a8` watchlist: MIGRATION.md - watchlist on branch |
@@ -97,6 +97,10 @@ The user approved all 4 on 2026-12-07.
 - The expired-item cleanup on GET stays fire-and-forget. The API is a long-running Node server on Railway, so it finishes after the response. (2026-12-07)
 
 ## Changelog
+
+### 2026-12-07: PR opened
+- **Why:** the branch passed verify and pr-check. **Asked by:** the user.
+- **Changed:** opened [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) against `main`.
 
 ### 2026-12-07: architecture doc and tracker
 - **Why:** `/migrate` Phase 4. **Asked by:** the user (the approved plan).
