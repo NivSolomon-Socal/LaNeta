@@ -6,7 +6,8 @@
   "exports": {
     "./users": "./src/users/index.ts",
     "./onboarding": "./src/onboarding/index.ts",
-    "./admin": "./src/admin/index.ts"
+    "./admin": "./src/admin/index.ts",
+    "./errors": "./src/errors/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
