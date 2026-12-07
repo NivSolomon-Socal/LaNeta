@@ -1,0 +1,171 @@
+import { randomUUID } from "node:crypto";
+import { createPrismaClient } from "@laneta/db";
+import { testDatabaseUrl } from "@laneta/db/testing";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import {
+  MAX_WATCHLIST_ITEMS,
+  addToWatchlist,
+  deleteWatchlistItems,
+  getWatchlist,
+  removeFromWatchlist,
+  updateTargetOdds,
+} from "./service";
+import type { AddWatchlistInput } from "./validation";
+
+const db = createPrismaClient(testDatabaseUrl());
+const clerkIds: string[] = [];
+
+async function newUser() {
+  const clerkId = `user_test_${randomUUID()}`;
+  clerkIds.push(clerkId);
+  return db.user.create({ data: { clerkId, email: `${clerkId}@example.com` } });
+}
+
+const HOUR = 60 * 60 * 1000;
+const now = new Date("2026-12-10T12:00:00.000Z");
+
+const selection = (n: number, startTime = new Date(now.getTime() + HOUR)): AddWatchlistInput => ({
+  eventId: `evt-${n}`,
+  eventName: `Event ${n}`,
+  sportCode: "FOOT",
+  selectionName: "Home",
+  currentOdds: 2,
+  targetOdds: null,
+  startTime,
+});
+
+async function fill(userId: string, count: number) {
+  for (let i = 0; i < count; i++) {
+    const result = await addToWatchlist(userId, selection(i), db);
+    expect(result.status).toBe("saved");
+  }
+}
+
+afterEach(async () => {
+  await db.user.deleteMany({ where: { clerkId: { in: clerkIds.splice(0) } } });
+});
+afterAll(() => db.$disconnect());
+
+describe("addToWatchlist", () => {
+  it("creates an item", async () => {
+    const user = await newUser();
+    const result = await addToWatchlist(user.id, { ...selection(1), targetOdds: 3 }, db);
+    expect(result).toMatchObject({
+      status: "saved",
+      item: { userId: user.id, eventId: "evt-1", selectionName: "Home", initialOdds: 2, targetOdds: 3 },
+    });
+  });
+
+  it("adding the same selection again updates it, including eventName and startTime", async () => {
+    const user = await newUser();
+    await addToWatchlist(user.id, { ...selection(1), targetOdds: 3 }, db);
+    const rescheduled = new Date(now.getTime() + 5 * HOUR);
+    const result = await addToWatchlist(
+      user.id,
+      { ...selection(1), eventName: "Renamed", currentOdds: 2.4, targetOdds: null, startTime: rescheduled, sportCode: "BASK" },
+      db,
+    );
+
+    expect(result).toMatchObject({
+      status: "saved",
+      item: { eventName: "Renamed", initialOdds: 2.4, targetOdds: null, startTime: rescheduled, sportCode: "FOOT" },
+    });
+    expect(await db.watchlistItem.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it(`refuses a new selection beyond ${MAX_WATCHLIST_ITEMS} items`, async () => {
+    const user = await newUser();
+    await fill(user.id, MAX_WATCHLIST_ITEMS);
+    expect(await addToWatchlist(user.id, selection(99), db)).toEqual({ status: "limit_reached" });
+  });
+
+  it("at the limit, still updates a selection already watched (laneta-server refused)", async () => {
+    const user = await newUser();
+    await fill(user.id, MAX_WATCHLIST_ITEMS);
+    const result = await addToWatchlist(user.id, { ...selection(0), targetOdds: 4 }, db);
+    expect(result).toMatchObject({ status: "saved", item: { eventId: "evt-0", targetOdds: 4 } });
+  });
+
+  it("concurrent adds can't take the list past the limit", async () => {
+    const user = await newUser();
+    await fill(user.id, MAX_WATCHLIST_ITEMS - 1);
+    const results = await Promise.all([100, 101, 102, 103].map((n) => addToWatchlist(user.id, selection(n), db)));
+
+    expect(results.filter((r) => r.status === "saved")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "limit_reached")).toHaveLength(3);
+    expect(await db.watchlistItem.count({ where: { userId: user.id } })).toBe(MAX_WATCHLIST_ITEMS);
+  });
+
+  it("concurrent adds of the same selection leave one row", async () => {
+    const user = await newUser();
+    const results = await Promise.all([1, 2, 3].map(() => addToWatchlist(user.id, selection(7), db)));
+    expect(results.every((r) => r.status === "saved")).toBe(true);
+    expect(await db.watchlistItem.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("not_found for a soft-deleted or unknown user", async () => {
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { status: "DELETED" } });
+    expect(await addToWatchlist(user.id, selection(1), db)).toEqual({ status: "not_found" });
+    expect(await addToWatchlist(randomUUID(), selection(1), db)).toEqual({ status: "not_found" });
+  });
+
+  it("the limit is per user", async () => {
+    const [a, b] = [await newUser(), await newUser()];
+    await fill(a.id, MAX_WATCHLIST_ITEMS);
+    expect((await addToWatchlist(b.id, selection(1), db)).status).toBe("saved");
+  });
+});
+
+describe("getWatchlist", () => {
+  it("splits items into upcoming, finished in the last 24h and expired", async () => {
+    const user = await newUser();
+    const at = (offset: number) => new Date(now.getTime() + offset);
+    await addToWatchlist(user.id, selection(1, at(3 * HOUR)), db);
+    await addToWatchlist(user.id, selection(2, at(HOUR)), db);
+    await addToWatchlist(user.id, selection(3, at(-2 * HOUR)), db);
+    await addToWatchlist(user.id, selection(4, at(-25 * HOUR)), db);
+    await addToWatchlist(user.id, selection(5, now), db); // starting now counts as started
+
+    const view = await getWatchlist(user.id, now, db);
+    expect(view.items.map((i) => i.eventId)).toEqual(["evt-2", "evt-1"]);
+    expect(view.finished.map((i) => i.eventId)).toEqual(["evt-3", "evt-5"]);
+    expect(view.expiredIds).toHaveLength(1);
+
+    expect(await deleteWatchlistItems(user.id, view.expiredIds, db)).toBe(1);
+    expect((await getWatchlist(user.id, now, db)).expiredIds).toEqual([]);
+  });
+
+  it("returns only the user's own items, and deletes only their own", async () => {
+    const [a, b] = [await newUser(), await newUser()];
+    await addToWatchlist(a.id, selection(1, new Date(now.getTime() - 48 * HOUR)), db);
+    const theirs = await getWatchlist(a.id, now, db);
+
+    expect((await getWatchlist(b.id, now, db)).expiredIds).toEqual([]);
+    expect(await deleteWatchlistItems(b.id, theirs.expiredIds, db)).toBe(0);
+    expect(await deleteWatchlistItems(b.id, [], db)).toBe(0);
+  });
+});
+
+describe("updateTargetOdds and removeFromWatchlist", () => {
+  it("update sets and clears target odds; 0 when the selection isn't watched", async () => {
+    const user = await newUser();
+    await addToWatchlist(user.id, selection(1), db);
+
+    expect(await updateTargetOdds(user.id, "evt-1", "Home", 3.5, db)).toBe(1);
+    expect((await db.watchlistItem.findFirstOrThrow({ where: { userId: user.id } })).targetOdds).toBe(3.5);
+    expect(await updateTargetOdds(user.id, "evt-1", "Home", null, db)).toBe(1);
+    expect((await db.watchlistItem.findFirstOrThrow({ where: { userId: user.id } })).targetOdds).toBeNull();
+    expect(await updateTargetOdds(user.id, "evt-1", "Away", 3, db)).toBe(0);
+  });
+
+  it("remove deletes one selection; other users' items are untouched", async () => {
+    const [a, b] = [await newUser(), await newUser()];
+    await addToWatchlist(a.id, selection(1), db);
+    await addToWatchlist(b.id, selection(1), db);
+
+    expect(await removeFromWatchlist(b.id, "evt-1", "Home", db)).toBe(1);
+    expect(await removeFromWatchlist(b.id, "evt-1", "Home", db)).toBe(0);
+    expect(await db.watchlistItem.count({ where: { userId: a.id } })).toBe(1);
+  });
+});
