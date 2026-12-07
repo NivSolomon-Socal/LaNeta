@@ -1,0 +1,126 @@
+# Admin core: users, stats, trends, audit log and search
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only |
+| **Branch** | `admin-core` |
+| **PR** | none |
+| **Dates** | started 2026-12-07 |
+| **Last updated** | 2026-12-07 |
+| **Last logged commit** | `0725469` admin-core: MIGRATION.md - admin core on branch, rest of admin.js split out |
+| **Tests** | db 2, core 142, api 96 (2026-12-07) |
+| **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
+
+## Why
+The admin back office still talks to laneta-server for everything. User management, the dashboard stats and the audit log are its core and need nothing that isn't on `main`. The old code also hard-deleted users (the new API soft-deletes everywhere) and wrote audit rows after the fact, fire-and-forget.
+
+## What we verified (2026-12-07)
+Old code (legacy map plus reading `routes/admin.js`, `utils/adminFilters.js`, `services/auditLog.js`, `middleware/internalApiKey.js`) and the admin app (`laneta-admin-main`):
+- Router guard: internal API key, or a signed-in `admin`/`superadmin`; role and delete are superadmin only. The API key acts as a superadmin with no user id, so its audit rows have `adminId` null.
+- Responses are plain objects (`{ success: true }` only for ban and delete) and errors `{ error }`; the admin app reads them directly.
+- The users list filters, sort and paging (limit 1–100, invalid values dropped), and `?format=csv` exports only the current page.
+- Delete: Clerk `users.deleteUser` (404 ignored, other errors 502), then a **hard** `user.delete`.
+- Ban: banning admins is refused, and so is unbanning them, so a banned admin stays banned.
+- Role: only your own demotion is refused; nothing protects the last superadmin.
+- The admin audit-log page reads `log.admin.firstName` without a null check, so rows without an admin (API key, deleted admin) break it.
+- `referredUsers` in the detail comes from referral point transactions, empty while the referral task is inactive.
+- The engagement segment (list filter and detail) is computed from `EmailLog` by the email services, not ported.
+
+## Goals
+1. The same 10 routes, responses and error strings, for active users only.
+2. Every admin change and its audit row commit together.
+3. Deleting a user from the admin leaves the same state as Clerk's `user.deleted` (soft delete).
+4. No way to lock the platform out of superadmins.
+
+## Non-goals
+- The rest of `routes/admin.js`: email logs/stats/suppress/test (with email), watchlist stats, hot games (with sports), notifications and system health (worker), comment moderation (with comments). Reports and support tickets are gone for good.
+- Admin rewards, campaigns, segments, email templates.
+- The engagement `segment`, the `audit:action` socket event, `onlineUsers`, rate limits on role and delete (Redis), the daily stats snapshot job (worker).
+
+## Anti-goals
+- A deleted user showing up in a list, search, stats or detail. Tested.
+- An admin change without its audit row, or an audit row for a change that didn't happen. Tested (same transaction; refused changes write nothing).
+- The last superadmin demoted, including by two superadmins demoting each other at once (serialized with an advisory lock).
+- A Clerk failure leaving the user soft-deleted here but alive in Clerk. Tested (502, nothing deleted).
+
+## Design
+### API (`apps/api/app/api/admin/`)
+All routes use `withRole([...], handler, { allowApiKey: true })`; role and delete use `["superadmin"]`.
+
+| Route | Success | Errors |
+|---|---|---|
+| `GET /users` | `{ total, page, limit, totalPages, users }` or CSV (`users-YYYY-MM-DD.csv`) | 500 `Failed to list users` |
+| `GET /users/:id` | user + `segment: null`, `referredByUser`, `referredUsers` | 404 `User not found`, 500 `Failed to get user detail` |
+| `PATCH /users/:id/role` | `{ id, email, role }` | 400 `Invalid role. Must be: user, admin, superadmin`, 400 `Cannot change your own role`, 400 `Cannot demote the last superadmin` (new), 404, 500 `Failed to update role` |
+| `PATCH /users/:id/ban` | `{ success: true }` | 400 `isBanned must be a boolean`, 400 `Cannot ban yourself`, 400 `Cannot ban admin users`, 404, 500 `Failed to update ban status` |
+| `PATCH /users/:id/preferences` | `{ alerts, sportsAlerts, weeklyDigest, promotions }` | 400 `No valid preference fields provided`, 404, 500 `Failed to update preferences` |
+| `DELETE /users/:id` | `{ success: true }` | 400 `Cannot delete yourself`, 400 `Cannot delete admin users`, 404, 502 `Failed to delete user from auth provider`, 500 `Failed to delete user` |
+| `GET /stats` | the 9 old keys, `onlineUsers: 0` | 500 `Failed to get stats` |
+| `GET /stats/trends` | `{ days, snapshots }` (7–365, default 30) | 500 `Failed to get stats trends` |
+| `GET /audit-log` | `{ total, page, limit, totalPages, logs }` or CSV | 500 `Failed to get audit log` |
+| `GET /search` | `{ users }` (2+ characters, top 5) | 500 `Failed to search` |
+
+Error bodies come from `jsonError`, so they also carry `success: false`.
+
+### Core (`@laneta/core/admin`)
+- `filters.ts`: `parseList`, `parseBool`, `parseDateRange`, `parseSort`, `parseAdminPaging`, `wantsCsv` (laneta-server's rules). `csv.ts`: `toCsv`, `csvFilename`.
+- `users.ts`: every query filters `status: "ACTIVE"`. Role, ban and preferences run in one transaction with `recordAdminAction`. Role changes take `pg_advisory_xact_lock('admin:roles')` and refuse to demote the last active superadmin (`canDemoteSuperadmin`). Delete: `checkUserDelete`, the route deletes the Clerk account, then `softDeleteUser` (`deleteUserByClerkId`, then the audit row; a webhook that got there first is fine).
+- `audit.ts`: `recordAdminAction(db | tx, actor, { action, targetId, targetType, details })`; `listAuditLog` with filters, an `{ email: "internal", firstName: "Internal" }` stand-in for rows without an admin, and CSV.
+- `stats.ts`: `getAdminStats` (active users; filtered relation counts per subscription), `getStatsTrends`.
+- `apps/api/lib/admin.ts`: `adminActor` (user id or null for the API key, IP from the first `x-forwarded-for` hop), `csvResponse`, `readJson`, `routeId`.
+
+### Changes from laneta-server
+- Delete is a soft delete after the Clerk delete (was a hard delete).
+- The last superadmin can't be demoted.
+- Admins can be unbanned (banning them is still refused).
+- A user without a preferences row gets one (was 404 `User not found`).
+- Audit rows are written with the change, in its transaction (were fire-and-forget afterwards).
+- Audit rows without an admin get the "Internal" stand-in (the admin page crashed).
+- `referredUsers` come from `referredBy` (`points: null`, `referredAt` = signup) instead of referral point transactions.
+- The detail returns at most 100 watchlist items (was all).
+- `segment` is null and the `segment` list filter is ignored until email engagement is ported.
+
+## Calls made by Claude
+- Role, ban and preference changes audited inside their transaction; the delete audits after the Clerk and database steps (2026-12-07).
+- Role changes serialized with an advisory lock, so the last-superadmin rule holds under concurrency (2026-12-07).
+- Missing preferences rows created on override (2026-12-07).
+- Detail watchlist capped at 100 (2026-12-07).
+- Public exports trimmed to what the routes use (2026-12-07).
+
+## Changelog
+### 2026-12-07: admin users, stats, trends, audit log and search
+- **Why:** move the admin back office's core API from laneta-server. **Asked by:** the user ("plan admin-core transfer pls", "go ahead with your recommendations": soft delete, last-superadmin rule, unban admins, ignore `segment`, "Internal" stand-in, referred users by `referredBy`).
+- **Changed:** 10 `/api/admin` routes now exist on the new API.
+- **Commits:** `878f3b3` admin-core: admin users, stats, trends, audit log and search
+  `757f557` admin-core: architecture - admin routes, @laneta/core/admin, audit log
+  `0725469` admin-core: MIGRATION.md - admin core on branch, rest of admin.js split out
+- **Files:** `packages/core/src/admin/*` (new), `packages/core/package.json` (`./admin`), `apps/api/app/api/admin/**` (new), `apps/api/lib/admin.ts` (new), `docs/architecture/current-architecture.md`, `MIGRATION.md`.
+- **Tests:** core 122 → 142 (`admin/users.test.ts`, `admin/audit-stats.test.ts`), api 84 → 96 (`app/api/admin/routes.test.ts`).
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, core 142, api 96), `pnpm build` ✅.
+
+## Implementation
+| Path | Role |
+|---|---|
+| `packages/core/src/admin/users.ts` | list, CSV, detail, role, ban, preferences, delete, search |
+| `packages/core/src/admin/audit.ts` | audit writer and reader |
+| `packages/core/src/admin/stats.ts` | stats and trends |
+| `packages/core/src/admin/filters.ts`, `csv.ts` | query parsing, CSV |
+| `apps/api/lib/admin.ts` | actor, CSV response, body and id helpers |
+| `apps/api/app/api/admin/**/route.ts` | the 10 routes |
+
+- No new dependencies.
+- Tests scope their data by a unique token or their own ids, because other workspaces' tests share the database.
+- Commits (oldest first):
+  - `878f3b3` 2026-12-07 admin-core: admin users, stats, trends, audit log and search
+  - `757f557` 2026-12-07 admin-core: architecture - admin routes, @laneta/core/admin, audit log
+  - `0725469` 2026-12-07 admin-core: MIGRATION.md - admin core on branch, rest of admin.js split out
+
+## Verification
+- `pnpm lint`, `pnpm test` (db 2, core 142, api 96) and `pnpm build` pass.
+- Route tests cover access (401, 403, superadmin-only, API key), every error string above, the Clerk 404 and 500 cases, and a ban blocking the user's next `/api/user/me` (403).
+- Not checked against the real admin app yet (needs a deployed API).
+
+## Open issues & follow-ups
+- The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker), rate limits on role and delete (redis), trends data (snapshot job in the worker).
+- The rest of `routes/admin.js` (see the tracker).
+- Shared-file overlap with open PRs: `packages/core/package.json` (#7, #26, #27, #28, #30, #32), `MIGRATION.md`, the architecture doc and the build-log index.
