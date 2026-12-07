@@ -39,7 +39,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
 | Sports / odds | `routes/sports.js`: 8 routes | pr | `sports` #10 (replaces closed #9) | Through the La Neta sports service with a vendor-agnostic provider layer. Redis cache done on `sports-cache` (into `dev`): 180 s per vendor and parameters, like laneta-server; errors and empty sport answers not cached. |
 | Top events | `routes/topEvents.js`: 2 routes | pr | `sports` #10 | `GET /api/top-events` is ported, its answer cached 900 s per vendor and options (`sports-cache`; laneta-server's response cache). `POST /populate` stays on the sports service; no cache invalidation route yet. Paired with `topEventsScheduler` (worker). |
-| Unsubscribe | `routes/unsubscribe.js`: 1 route | todo | | Email preferences. |
+| Unsubscribe | `routes/unsubscribe.js`: 1 route | pr | `unsubscribe` (into `dev`) | Email step 3. `POST /api/unsubscribe` (public, signed link) with laneta-server's HMAC tokens, so links in emails it sent keep working; logic in `@laneta/core/email` `unsubscribeWithToken`. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`. Changed: a missing `UserPreferences` row is created with them off (was 500); deleted users get 404; no fallback secret. The client's `/unsubscribe` page is in `apps/client` (not migrated). |
 
 ## Webhooks
 
