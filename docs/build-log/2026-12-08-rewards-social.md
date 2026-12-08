@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 draft PR open (review only, into the base) |
 | **Branch** | `rewards-social` |
-| **PR** | none (no PR into `main` until #32 merges) |
+| **PR** | [#58](https://github.com/NivSolomon-Socal/LaNeta/pull/58) → `rewards-points-core`, draft for review only; never merged into the base. Moves to `main` after #32 merges |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `fc208d0` rewards-social: architecture - social-follow, upload-post and telegram-join routes |
@@ -76,6 +76,10 @@ Changes from laneta-server, approved by the user 2026-12-08: a parallel duplicat
 
 ## Changelog
 
+### 2026-12-08: draft PR #58 opened
+- **Why:** early review while #32 is open. **Asked by:** the user.
+- **Changed:** branch pushed; draft PR #58 with base `rewards-points-core`. No code change.
+
 ### 2026-12-08: first version
 - **Why:** port the last four player rewards routes. **Asked by:** the user; changes 1–4 approved by the user.
 - **Changed:** the four routes added as described in Design; `MIGRATION.md` row set to `branch`; `docs/architecture/current-architecture.md` lists the four routes and the new core functions.
@@ -105,6 +109,6 @@ Commits on this branch (after `rewards-points-core`'s `ff65312`), oldest first:
 2026-12-08: `pnpm install --frozen-lockfile`, `db:generate`, `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 379, api 284, all passing) and `pnpm build` (the three new routes built).
 
 ## Open issues & follow-ups
-- Waits for #32 to merge (merge commit), then `main` merged in, `/verify`, `/pr-check`, and the PR into `main`.
+- Waits for #32 to merge (merge commit), then `main` merged in, `/verify`, `/pr-check`, #58 retargeted to `main`, and marked ready after the user approves.
 - The success path of `telegram-join` (200 with points) has no route test: the seeded task is inactive and tests don't change seeded tasks. `awardPoints` itself is tested in core with active tasks.
 - Admin review and approval points for social follows and post submissions come with admin rewards.
