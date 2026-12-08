@@ -7,8 +7,8 @@
 | **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `879a5fa` admin-core: trusted audit IP, CSV formula guard, referred users cap, rate limit and Clerk retries |
-| **Tests** | db 2, redis 38, core 223, api 227 (2026-12-08, with `main` at `f739990` merged in) |
+| **Last logged commit** | `b6c01d0` Merge origin/main into admin-core |
+| **Tests** | db 2, redis 38, core 299, api 271 (2026-12-08, with `main` at `ddd457f` merged in) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -95,6 +95,14 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Referred users capped at 100, like the watchlist (2026-12-08).
 
 ## Changelog
+### 2026-12-08: main merged in again (user-profile)
+- **Why:** `main` moved 36 commits (user-profile merged) after the review fixes; the branch must contain the latest `main` before review. **Asked by:** the user ("yes, do both": merge `main` and update the PR description).
+- **Merge:** `origin/main` at `ddd457f` merged in. One conflict, `docs/architecture/current-architecture.md`, resolved by keeping both (profile routes, `@laneta/core/profile` and its deferred PostHog events next to admin core). The `packages/core` summary row and the diagram now also list `profile`, which `main`'s copy left out. `packages/core/package.json` merged on its own (`./profile` and `./admin`).
+- **Commits:** `3700a0e` admin-core: architecture, tracker and build log - review fixes, rate limit, Clerk retries, `b6c01d0` Merge origin/main into admin-core
+- **Files:** the architecture doc; no admin code changed.
+- **Tests:** db 2, redis 38, core 299, api 271. `pnpm lint` ✅, `pnpm test` ✅, `pnpm build` ✅.
+- **PR:** #33's description rewritten to match the branch (rate limit and retries now in the PR, review fixes, current test counts).
+
 ### 2026-12-08: review fixes, rate limit and Clerk retries
 - **Why:** a review for potential issues. **Asked by:** the user ("fix 1, 2 and 3a, and check the rate limit & retries -> only if needed").
 - **Fixed:**
@@ -150,9 +158,11 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `80f974b` 2026-12-08 Merge origin/main into admin-core
   - `8e073ba` 2026-12-08 admin-core: build log - main merged in
   - `879a5fa` 2026-12-08 admin-core: trusted audit IP, CSV formula guard, referred users cap, rate limit and Clerk retries
+  - `3700a0e` 2026-12-08 admin-core: architecture, tracker and build log - review fixes, rate limit, Clerk retries
+  - `b6c01d0` 2026-12-08 Merge origin/main into admin-core
 
 ## Verification
-- `pnpm lint`, `pnpm test` (db 2, redis 38, core 223, api 227) and `pnpm build` pass.
+- `pnpm lint`, `pnpm test` (db 2, redis 38, core 299, api 271) and `pnpm build` pass.
 - Route tests cover access (401, 403, superadmin-only, API key), every error string above, the Clerk 404, 500 and retry cases, the rate limit, the audit IP, and a ban blocking the user's next `/api/user/me` (403).
 - Not checked against the real admin app yet (needs a deployed API).
 
