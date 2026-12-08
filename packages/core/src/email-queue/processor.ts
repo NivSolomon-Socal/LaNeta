@@ -1,0 +1,225 @@
+import { createHash } from "node:crypto";
+import { prisma, type PrismaClient } from "@laneta/db";
+import { UnrecoverableError } from "bullmq";
+import { getEmailConfig } from "../email/config";
+import { resendSender, type EmailSender, type OutgoingEmail, type SendFailure } from "../email/sender";
+import { EmailSendError } from "../email/service";
+import { isBatchEmailJob, type EmailJobData, type EmailJobItem } from "./jobs";
+
+// What the `email` queue's worker does with a job, rewritten from laneta-server
+// services/email/emailWorker.js. Lives here (not in apps/worker) so it can be tested
+// with a fake sender, and so the no-Redis fallback of enqueueEmail runs the same code.
+//
+// EmailLog writes follow the welcome email's rule: each one applies only while the row
+// is still `queued`, because the Resend webhook may already have moved it forward
+// (sent → delivered …) and a status never goes backwards. So a failed attempt that
+// BullMQ will retry only records `errorMessage`; the row turns `failed` on the last
+// attempt (laneta-server marked it failed on every attempt).
+
+export interface CampaignResult {
+  emailLogId: string;
+  campaignId: string;
+  status: "sent" | "failed";
+  errorMessage: string | null;
+}
+
+export interface ProcessEmailDeps {
+  db?: PrismaClient;
+  /** Default: Resend (needs RESEND_API_KEY). */
+  sender?: EmailSender;
+  /**
+   * False while BullMQ still has attempts left for this job: a failure then keeps the
+   * EmailLog `queued` (with the error) instead of `failed`. Default true (direct sends).
+   */
+  finalAttempt?: boolean;
+  /**
+   * Called once per campaign email with its outcome: when it is sent, or when it has
+   * failed for good. Errors are logged, never thrown.
+   * TODO(campaigns): wire laneta-server's campaignService.recordRecipientResult here when campaigns are ported.
+   */
+  onCampaignResult?: (result: CampaignResult) => Promise<void>;
+  /** For log lines. */
+  jobId?: string;
+}
+
+export type ProcessEmailResult =
+  | { kind: "single"; resendId: string }
+  | { kind: "batch"; fallback: false; total: number; resendIds: (string | null)[] }
+  | { kind: "batch"; fallback: true; total: number; sentCount: number };
+
+/**
+ * Resend answered 429 rate_limit_exceeded. The worker pauses the whole queue for
+ * `retryAfterMs` and retries the job then, without counting an attempt.
+ * (A 429 quota error is not retryable and fails the email like any other refusal.)
+ */
+export class EmailRateLimitedError extends Error {
+  readonly retryAfterMs = 60_000;
+  constructor(message: string) {
+    super(message);
+    this.name = "EmailRateLimitedError";
+  }
+}
+
+const isRateLimited = (failure: SendFailure) => failure.statusCode === 429 && failure.retryable === true;
+
+/**
+ * Batch idempotency key from the sorted EmailLog ids; hashed when longer than
+ * Resend's 256-character limit. Same as laneta-server.
+ */
+export function buildBatchIdempotencyKey(emailLogIds: string[]): string {
+  const joined = `batch:${[...emailLogIds].sort().join(",")}`;
+  if (joined.length <= 256) return joined;
+  return `batch:${createHash("sha256").update(joined).digest("hex")}`;
+}
+
+/**
+ * Processes one job: a single email, or a batch.
+ *
+ * Single: sends with idempotency key `email:<emailLogId>` and marks the EmailLog `sent`
+ * (with the Resend id). On a failure it throws, so BullMQ decides what's next:
+ * - EmailRateLimitedError for Resend's 429 rate limit (queue paused, attempt not counted);
+ * - UnrecoverableError (no retry, EmailLog `failed`) when Resend's error isn't retryable
+ *   (invalid address, bad key, quota…);
+ * - EmailSendError or the thrown error otherwise (network, timeout, 5xx), retried.
+ *
+ * Batch: one Resend batch call; if it fails (except the 429 rate limit, which throws
+ * EmailRateLimitedError), each email is sent on its own and marked sent or failed.
+ * A batch job never throws for individual failures, like laneta-server.
+ */
+export async function processEmailJob(data: EmailJobData, deps: ProcessEmailDeps = {}): Promise<ProcessEmailResult> {
+  return isBatchEmailJob(data) ? processBatch(data.batch, deps) : processSingle(data, deps);
+}
+
+function toOutgoing(item: EmailJobItem): OutgoingEmail {
+  const { from, replyTo } = getEmailConfig();
+  return {
+    from,
+    to: item.to,
+    replyTo,
+    subject: item.subject,
+    html: item.html,
+    tags: item.tags ?? [],
+    headers: { ...item.headers },
+  };
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)) || "Unknown error";
+
+async function processSingle(item: EmailJobItem, deps: ProcessEmailDeps): Promise<ProcessEmailResult> {
+  const sender = deps.sender ?? resendSender();
+  const final = deps.finalAttempt ?? true;
+  let result;
+  try {
+    result = await sender.send(toOutgoing(item), { idempotencyKey: `email:${item.emailLogId}` });
+  } catch (error) {
+    // Network error, missing API key...: record it and let BullMQ retry.
+    await recordFailure(item, errorText(error), final, deps);
+    throw error;
+  }
+
+  if (!result.ok) {
+    const message = result.error || "Resend API error";
+    console.error(`[email-queue] job ${deps.jobId ?? "-"}: Resend refused email ${item.emailLogId} (status ${result.statusCode ?? "-"}): ${message}`);
+    if (isRateLimited(result)) {
+      await recordFailure(item, message, false, deps);
+      throw new EmailRateLimitedError(message);
+    }
+    if (!result.retryable) {
+      await recordFailure(item, message, true, deps);
+      throw new UnrecoverableError(message);
+    }
+    await recordFailure(item, message, final, deps);
+    throw new EmailSendError(message);
+  }
+
+  await markSent(item, result.id, deps);
+  console.info(`[email-queue] sent email ${item.emailLogId} (resend ${result.id})`);
+  return { kind: "single", resendId: result.id };
+}
+
+async function processBatch(batch: EmailJobItem[], deps: ProcessEmailDeps): Promise<ProcessEmailResult> {
+  const sender = deps.sender ?? resendSender();
+  if (!sender.sendBatch) return fallbackIndividualSends(batch, sender, deps);
+
+  let result;
+  try {
+    result = await sender.sendBatch(batch.map(toOutgoing), {
+      idempotencyKey: buildBatchIdempotencyKey(batch.map((item) => item.emailLogId)),
+    });
+  } catch (error) {
+    console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} threw, sending one by one:`, errorText(error));
+    return fallbackIndividualSends(batch, sender, deps);
+  }
+
+  if (!result.ok) {
+    if (isRateLimited(result)) throw new EmailRateLimitedError(result.error);
+    console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} refused (status ${result.statusCode ?? "-"}): ${result.error}; sending one by one`);
+    return fallbackIndividualSends(batch, sender, deps);
+  }
+
+  for (const [i, item] of batch.entries()) await markSent(item, result.ids[i] ?? null, deps);
+  console.info(`[email-queue] sent a batch of ${batch.length} emails in one call`);
+  return { kind: "batch", fallback: false, total: batch.length, resendIds: result.ids };
+}
+
+/** Each email once; a failure here is final for that email (the job itself succeeds). */
+async function fallbackIndividualSends(batch: EmailJobItem[], sender: EmailSender, deps: ProcessEmailDeps): Promise<ProcessEmailResult> {
+  let sentCount = 0;
+  for (const item of batch) {
+    try {
+      const result = await sender.send(toOutgoing(item), { idempotencyKey: `email:${item.emailLogId}` });
+      if (!result.ok) {
+        await recordFailure(item, result.error || "Resend API error", true, deps);
+        continue;
+      }
+      await markSent(item, result.id, deps);
+      sentCount++;
+    } catch (error) {
+      await recordFailure(item, errorText(error), true, deps);
+    }
+  }
+  console.info(`[email-queue] fallback: sent ${sentCount}/${batch.length} emails one by one`);
+  return { kind: "batch", fallback: true, total: batch.length, sentCount };
+}
+
+// EmailLog updates never throw: a missing row or a DB hiccup must not turn a sent email into a retry.
+
+async function markSent(item: EmailJobItem, resendId: string | null, deps: ProcessEmailDeps): Promise<void> {
+  const db = deps.db ?? prisma;
+  try {
+    const { count } = await db.emailLog.updateMany({
+      where: { id: item.emailLogId, status: "queued" },
+      data: { status: "sent", resendMessageId: resendId, sentAt: new Date(), errorMessage: null },
+    });
+    if (count === 0) {
+      // The webhook got here first (or the row is gone): keep its status, fill in only what it didn't set.
+      if (resendId) await db.emailLog.updateMany({ where: { id: item.emailLogId, resendMessageId: null }, data: { resendMessageId: resendId } });
+      await db.emailLog.updateMany({ where: { id: item.emailLogId, sentAt: null }, data: { sentAt: new Date() } });
+    }
+  } catch (error) {
+    console.error(`[email-queue] could not mark EmailLog ${item.emailLogId} sent:`, errorText(error));
+  }
+  await recordCampaignResult(item, "sent", null, deps);
+}
+
+async function recordFailure(item: EmailJobItem, errorMessage: string, final: boolean, deps: ProcessEmailDeps): Promise<void> {
+  const db = deps.db ?? prisma;
+  try {
+    await db.emailLog.updateMany({
+      where: { id: item.emailLogId, status: "queued" },
+      data: final ? { status: "failed", errorMessage } : { errorMessage },
+    });
+  } catch (error) {
+    console.error(`[email-queue] could not record the failure of EmailLog ${item.emailLogId}:`, errorText(error));
+  }
+  if (final) await recordCampaignResult(item, "failed", errorMessage, deps);
+}
+
+async function recordCampaignResult(item: EmailJobItem, status: CampaignResult["status"], errorMessage: string | null, deps: ProcessEmailDeps): Promise<void> {
+  if (!item.campaignId || !deps.onCampaignResult) return;
+  try {
+    await deps.onCampaignResult({ emailLogId: item.emailLogId, campaignId: item.campaignId, status, errorMessage });
+  } catch (error) {
+    console.error(`[email-queue] campaign hook failed for EmailLog ${item.emailLogId}:`, errorText(error));
+  }
+}
