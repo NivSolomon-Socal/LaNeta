@@ -16,6 +16,7 @@ export const REQUIRED_ERROR = "eventId and content are required";
 export const TOO_LONG_ERROR = `Comment must be ${COMMENT_MAX_LENGTH} characters or less`;
 export const REASON_ERROR = "Valid reason is required";
 export const CURSOR_ERROR = "Invalid cursor";
+export const PARENT_ID_ERROR = "parentId must be a comment id";
 const EVENT_ID_TOO_LONG_ERROR = `eventId must be ${EVENT_ID_MAX_LENGTH} characters or less`;
 
 export interface CreateCommentInput {
@@ -55,12 +56,15 @@ export function validateCreateComment(body: unknown): Validation<CreateCommentIn
   const text = content.trim();
   if (text.length > COMMENT_MAX_LENGTH) return { ok: false, error: TOO_LONG_ERROR };
   if (eventId.length > EVENT_ID_MAX_LENGTH) return { ok: false, error: EVENT_ID_TOO_LONG_ERROR };
+  // Missing, null or "" means a top-level comment; anything else must be a string.
+  const hasParent = parentId !== undefined && parentId !== null && parentId !== "";
+  if (hasParent && typeof parentId !== "string") return { ok: false, error: PARENT_ID_ERROR };
   return {
     ok: true,
     data: {
       eventId,
       content: text,
-      parentId: typeof parentId === "string" && parentId ? parentId : null,
+      parentId: hasParent ? (parentId as string) : null,
       eventName: optionalText(body.eventName),
       eventLeague: optionalText(body.eventLeague),
       eventDate: parseEventDate(body.eventDate),

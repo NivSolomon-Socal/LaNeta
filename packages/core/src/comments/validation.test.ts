@@ -36,6 +36,16 @@ describe("validateCreateComment", () => {
     });
   });
 
+  it("refuses a parentId that isn't a string; null or empty means top-level", () => {
+    expect(validateCreateComment({ eventId: "e", content: "hi", parentId: 123 })).toEqual({
+      ok: false,
+      error: "parentId must be a comment id",
+    });
+    expect(validateCreateComment({ eventId: "e", content: "hi", parentId: {} }).ok).toBe(false);
+    expect(validateCreateComment({ eventId: "e", content: "hi", parentId: null })).toMatchObject({ data: { parentId: null } });
+    expect(validateCreateComment({ eventId: "e", content: "hi", parentId: "" })).toMatchObject({ data: { parentId: null } });
+  });
+
   it("stores an unparseable eventDate as null", () => {
     expect(validateCreateComment({ eventId: "ev1", content: "hi", eventDate: "soon" })).toMatchObject({
       ok: true,

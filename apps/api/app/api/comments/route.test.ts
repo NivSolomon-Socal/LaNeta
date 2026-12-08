@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MemoryRateLimiter } from "@laneta/redis";
 import { seedBannedWords } from "@laneta/db";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { RATE_LIMITS, setRateLimiter, TOO_MANY_REQUESTS } from "@/lib/rate-limit";
+import { RATE_LIMITS, setRateLimiter } from "@/lib/rate-limit";
 import { cleanupTestUsers, createTestUser, routeCtx, testDb } from "@/test/helpers";
 
 const verifyToken = vi.fn();
@@ -134,7 +134,12 @@ describe("POST /api/comments", () => {
     }
     const blocked = await postComment({ eventId, content: "one more" });
     expect(blocked.status).toBe(429);
-    expect(await blocked.json()).toMatchObject({ success: false, error: TOO_MANY_REQUESTS });
+    expect(await blocked.json()).toEqual({
+      success: false,
+      error: "Comment limit reached. You can post up to 10 comments per hour.",
+      retryAfter: expect.any(Number),
+    });
+    expect(blocked.headers.get("Retry-After")).toMatch(/^\d+$/);
     expect(await testDb.comment.count({ where: { eventId } })).toBe(10);
 
     // Counted per user, not per IP.

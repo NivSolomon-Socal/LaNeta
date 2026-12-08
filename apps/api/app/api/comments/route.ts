@@ -5,6 +5,9 @@ import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
+// laneta-server's commentRateLimit message, which the client shows as-is.
+const COMMENT_LIMIT_ERROR = "Comment limit reached. You can post up to 10 comments per hour.";
+
 const CREATE_ERRORS = {
   banned: [403, "You are banned from commenting"],
   parent_not_found: [404, "Parent comment not found"],
@@ -22,7 +25,8 @@ const CREATE_ERRORS = {
  * error strings as laneta-server.
  *
  * Changed: while Redis is down the rate limit counts per instance instead of
- * switching off; banned words match whole words (or a `*` prefix) instead of
+ * switching off (the 429 also carries retryAfter and a Retry-After header);
+ * a parentId that isn't a string is a 400 (was a database 500); banned words match whole words (or a `*` prefix) instead of
  * any substring; eventId longer than 128 characters is a 400 (was a database
  * 500); a reply takes its parent's event fields; moderationNote is no longer
  * in the response.
@@ -35,7 +39,10 @@ export const POST = withAuth(async (req, auth) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
 
   const { blocked, headers } = await checkRateLimit(req, RATE_LIMITS.comment, `user:${auth.user.id}`);
-  if (blocked) return blocked;
+  if (blocked) {
+    const { retryAfter } = (await blocked.json()) as { retryAfter?: number };
+    return Response.json({ success: false, error: COMMENT_LIMIT_ERROR, retryAfter }, { status: 429, headers: blocked.headers });
+  }
 
   const parsed = await readJson(req);
   const validation = validateCreateComment(parsed.ok ? parsed.body : undefined);

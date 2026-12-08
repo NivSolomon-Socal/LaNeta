@@ -172,13 +172,17 @@ export async function createComment(
   if (!(await checkContent(input.content, db)).passed) return { ok: false, reason: "filtered" };
 
   const comment = await db.$transaction(async (tx) => {
-    const created = await createRow(tx, userId, input, event);
     if (input.parentId) {
-      await tx.comment.update({ where: { id: input.parentId }, data: { repliesCount: { increment: 1 } } });
+      // Re-checked here: the parent may have been removed since the check above.
+      const counted = await tx.comment.updateMany({
+        where: { id: input.parentId, status: { not: "removed" } },
+        data: { repliesCount: { increment: 1 } },
+      });
+      if (counted.count === 0) return null;
     }
-    return created;
+    return createRow(tx, userId, input, event);
   });
-  return { ok: true, comment };
+  return comment ? { ok: true, comment } : { ok: false, reason: "parent_not_found" };
 }
 
 type DeleteCommentResult = { ok: true } | { ok: false; reason: "not_found" | "forbidden" };
@@ -238,11 +242,22 @@ export async function toggleLike(
     }
     const liked = await tx.commentLike.createMany({ data: [{ commentId, userId }], skipDuplicates: true });
     if (liked.count > 0) {
-      await tx.comment.update({ where: { id: commentId }, data: { likesCount: { increment: liked.count } } });
+      // Re-checked here: the comment may have been removed since the check above.
+      const counted = await tx.comment.updateMany({
+        where: { id: commentId, status: { not: "removed" } },
+        data: { likesCount: { increment: liked.count } },
+      });
+      if (counted.count === 0) throw new CommentRemovedError();
     }
     return { liked: true };
+  }).catch((error: unknown) => {
+    if (error instanceof CommentRemovedError) return null; // the transaction rolled the like back
+    throw error;
   });
 }
+
+/** Thrown inside a transaction to roll it back when the comment was removed meanwhile. */
+class CommentRemovedError extends Error {}
 
 type ReportCommentResult = { ok: true } | { ok: false; reason: "not_found" | "already_reported" };
 

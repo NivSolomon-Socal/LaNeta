@@ -45,6 +45,25 @@ async function post(userId: string, content = "Buen partido", extra: Partial<Cre
 
 const page = { cursor: null, limit: 20 };
 
+/**
+ * The test database, except comment.findUnique returns `stale`: as if the
+ * comment was checked just before another request removed it.
+ */
+function withStaleRead(stale: Record<string, unknown>) {
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop !== "comment") return Reflect.get(target, prop, receiver);
+      return new Proxy(target.comment, {
+        get(model, method) {
+          if (method === "findUnique") return async () => stale;
+          const value = Reflect.get(model, method);
+          return typeof value === "function" ? value.bind(model) : value;
+        },
+      });
+    },
+  }) as typeof db;
+}
+
 beforeAll(async () => {
   await seedBannedWords(db);
 });
@@ -127,6 +146,18 @@ describe("createComment", () => {
     const parent = await post(user.id, "top", { eventName: "América vs Chivas", eventLeague: "Liga MX" });
     const reply = await post(user.id, "reply", { parentId: parent.id, eventId: "other_event", eventName: "Other", eventLeague: "" });
     expect(reply).toMatchObject({ eventId, eventName: "América vs Chivas", eventLeague: "Liga MX" });
+  });
+
+  it("refuses a reply when the parent is removed between the check and the write", async () => {
+    const user = await newUser();
+    const parent = await post(user.id);
+    await db.comment.update({ where: { id: parent.id }, data: { status: "removed" } });
+    const stale = { status: "active", parentId: null, eventId, eventName: "", eventLeague: "", eventDate: null };
+
+    const result = await createComment(user.id, input("reply", { parentId: parent.id }), withStaleRead(stale));
+    expect(result).toEqual({ ok: false, reason: "parent_not_found" });
+    expect(await db.comment.count({ where: { parentId: parent.id } })).toBe(0);
+    expect((await db.comment.findUnique({ where: { id: parent.id } }))?.repliesCount).toBe(0);
   });
 
   it("refuses a reply to a reply, or to a missing or removed comment", async () => {
@@ -350,6 +381,16 @@ describe("toggleLike", () => {
     await Promise.all([toggleLike(comment.id, fan.id, db), toggleLike(comment.id, fan.id, db)]);
     const likeRows = await db.commentLike.count({ where: { commentId: comment.id } });
     expect((await db.comment.findUnique({ where: { id: comment.id } }))?.likesCount).toBe(likeRows);
+  });
+
+  it("rolls a like back when the comment is removed between the check and the write", async () => {
+    const user = await newUser();
+    const comment = await post(user.id);
+    await db.comment.update({ where: { id: comment.id }, data: { status: "removed" } });
+
+    expect(await toggleLike(comment.id, user.id, withStaleRead({ status: "active" }))).toBeNull();
+    expect(await db.commentLike.count({ where: { commentId: comment.id } })).toBe(0);
+    expect((await db.comment.findUnique({ where: { id: comment.id } }))?.likesCount).toBe(0);
   });
 
   it("returns null for a missing or removed comment and counts nothing", async () => {
