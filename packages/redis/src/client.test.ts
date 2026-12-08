@@ -58,3 +58,27 @@ describe("createRedisClient", () => {
     client.disconnect();
   });
 });
+
+describe("createRedisClient({ blocking: true })", () => {
+  it("has the options BullMQ requires and no command timeout", () => {
+    const client = createRedisClient(testRedisUrl(), { blocking: true });
+    expect(client.options.maxRetriesPerRequest).toBeNull();
+    expect(client.options.commandTimeout).toBeUndefined();
+    client.disconnect();
+  });
+
+  it("keeps queueing commands while Redis is unreachable instead of failing them", async () => {
+    const client = createRedisClient("redis://localhost:6390/15", { blocking: true });
+    await new Promise((resolve) => client.once("error", resolve));
+    const outcome = await Promise.race([
+      client.ping().then(
+        () => "answered",
+        () => "failed",
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300)),
+    ]);
+    expect(outcome).toBe("still waiting");
+    expect(client.options.enableOfflineQueue).toBe(true);
+    client.disconnect();
+  });
+});

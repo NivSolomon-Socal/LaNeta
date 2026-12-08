@@ -1,6 +1,6 @@
 import { Emitter } from "@socket.io/redis-emitter";
+import { getSharedRedisClient, type RedisClient } from "@laneta/redis";
 import { rooms, type ServerEventName, type ServerEventPayloads } from "@laneta/types";
-import { Redis } from "ioredis";
 import * as presence from "./presence";
 
 /**
@@ -10,23 +10,21 @@ import * as presence from "./presence";
  * a realtime hiccup must not fail the request that triggered it.
  */
 
-let redis: Redis | undefined;
+let injected: RedisClient | undefined;
 let emitter: Emitter | undefined;
+let emitterFor: RedisClient | undefined;
 
-/** Tests and the worker can inject a connection; otherwise REDIS_URL is used on first emit. */
-export function setRealtimeRedis(client: Redis | undefined): void {
-  redis = client;
+/** Tests can inject a connection; otherwise the shared `@laneta/redis` client for REDIS_URL is used. */
+export function setRealtimeRedis(client: RedisClient | undefined): void {
+  injected = client;
   emitter = undefined;
+  emitterFor = undefined;
 }
 
-function connection(): Redis | undefined {
-  if (redis) return redis;
-  const url = process.env.REDIS_URL;
-  if (!url) return undefined;
-  // Fail fast while Redis is down, same idea as laneta-server's "socket not initialized" no-op.
-  redis = new Redis(url, { maxRetriesPerRequest: 1, enableOfflineQueue: false, commandTimeout: 1_000 });
-  redis.on("error", (error) => console.warn("[realtime] redis:", error.message));
-  return redis;
+// The shared client fails fast while Redis is down, the same idea as
+// laneta-server's "socket not initialized" no-op.
+function connection(): RedisClient | undefined {
+  return injected ?? getSharedRedisClient() ?? undefined;
 }
 
 function io(): Emitter | undefined {
@@ -41,7 +39,10 @@ function io(): Emitter | undefined {
         return 0;
       }),
   };
-  emitter ??= new Emitter(safe as unknown as Redis);
+  if (!emitter || emitterFor !== client) {
+    emitter = new Emitter(safe as unknown as RedisClient);
+    emitterFor = client;
+  }
   return emitter;
 }
 
@@ -75,7 +76,7 @@ export function emitToAll<E extends ServerEventName>(event: E, data: Payload<E>)
 }
 
 /** Presence reads. Return empty/false when Redis is unavailable. */
-async function read<T>(fallback: T, fn: (client: Redis) => Promise<T>): Promise<T> {
+async function read<T>(fallback: T, fn: (client: RedisClient) => Promise<T>): Promise<T> {
   const client = connection();
   if (!client) return fallback;
   try {
@@ -90,3 +91,5 @@ export const isUserOnline = (clerkId: string) => read(false, (c) => presence.isU
 export const getOnlineUserIds = () => read<string[]>([], (c) => presence.getOnlineUserIds(c));
 export const getOnlineUsersCount = () => read(0, (c) => presence.getOnlineUsersCount(c));
 export const getUserSocketCount = (clerkId: string) => read(0, (c) => presence.getUserSocketCount(c, clerkId));
+/** All open sockets across every worker (laneta-server's `io.engine.clientsCount`, `totalConnections` in admin stats). */
+export const getConnectionCount = () => read(0, (c) => presence.getConnectionCount(c));

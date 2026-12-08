@@ -1,4 +1,4 @@
-import type { Redis } from "ioredis";
+import type { RedisClient as Redis } from "@laneta/redis";
 
 /**
  * Who is online, shared by every worker replica and readable from the API.
@@ -33,6 +33,10 @@ export async function getOnlineUserIds(redis: Redis, now = Date.now()): Promise<
 
 export async function getOnlineUsersCount(redis: Redis, now = Date.now()): Promise<number> {
   return (await getOnlineUserIds(redis, now)).length;
+}
+
+export async function getConnectionCount(redis: Redis, now = Date.now()): Promise<number> {
+  return (await liveMembers(redis, now)).length;
 }
 
 export async function getUserSocketCount(redis: Redis, clerkId: string, now = Date.now()): Promise<number> {

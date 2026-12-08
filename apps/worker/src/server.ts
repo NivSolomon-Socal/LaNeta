@@ -1,14 +1,14 @@
 import { createServer, type Server as HttpServer } from "node:http";
 import { removePresence, touchPresence } from "@laneta/core/realtime";
+import { isRedisReady, pingRedis, type RedisClient } from "@laneta/redis";
 import { rooms, type ClientToServerEvents, type ServerToClientEvents } from "@laneta/types";
 import { createAdapter } from "@socket.io/redis-adapter";
-import type { Redis } from "ioredis";
 import { Server, type Socket } from "socket.io";
 import type { TokenVerifier } from "./auth";
 
 export interface WorkerDeps {
-  /** Used for the adapter and presence; duplicated internally for pub/sub. */
-  redis: Redis;
+  /** Used for the adapter and presence; duplicated internally for pub/sub. A blocking client (`createRedisClient(url, { blocking: true })`). */
+  redis: RedisClient;
   verifyToken: TokenVerifier;
   /** Role of the user, for the join:admin gate. */
   getRole: (clerkId: string) => Promise<string | null>;
@@ -16,6 +16,8 @@ export interface WorkerDeps {
   onUserOnline?: (clerkId: string) => Promise<void>;
   corsOrigin?: string[] | boolean;
   heartbeatMs?: number;
+  /** Extra fields for GET /health (the background jobs' status). */
+  health?: () => Record<string, unknown>;
 }
 
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents> & { data: { clerkId: string } };
@@ -23,12 +25,17 @@ type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents> & { data: { 
 const isAdminRole = (role: string | null) => role === "admin" || role === "superadmin";
 
 export function createWorkerServer(deps: WorkerDeps) {
+  // 503 when Redis is down: the worker can't deliver events or run jobs without it.
   const httpServer: HttpServer = createServer((req, res) => {
-    if (req.url === "/health") {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
-    } else {
+    if (req.url !== "/health") {
       res.writeHead(404).end();
+      return;
     }
+    void pingRedis(deps.redis).then((redis) => {
+      const ok = redis === "ok";
+      const body = { status: ok ? "ok" : "degraded", redis, ...deps.health?.(), timestamp: new Date().toISOString() };
+      res.writeHead(ok ? 200 : 503, { "content-type": "application/json" }).end(JSON.stringify(body));
+    });
   });
 
   const pub = deps.redis.duplicate();
@@ -95,7 +102,9 @@ export function createWorkerServer(deps: WorkerDeps) {
   });
 
   // Keeps this process's sockets "online" in Redis; a crashed worker's entries just expire.
+  // Skipped while Redis is down: the blocking client would only queue the writes up.
   const heartbeat = setInterval(() => {
+    if (!isRedisReady(deps.redis)) return;
     for (const [socketId, clerkId] of live) void touchPresence(deps.redis, clerkId, socketId).catch(warn);
   }, deps.heartbeatMs ?? 20_000);
   heartbeat.unref();

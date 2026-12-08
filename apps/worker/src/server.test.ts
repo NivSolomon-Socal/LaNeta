@@ -1,4 +1,5 @@
-import { getOnlineUserIds, getOnlineUsersCount, emitToAdmins, emitToAll, emitToRoom, emitToUser, getUserSocketCount, isUserOnline, setRealtimeRedis } from "@laneta/core/realtime";
+import { getConnectionCount, getOnlineUserIds, getOnlineUsersCount, emitToAdmins, emitToAll, emitToRoom, emitToUser, getUserSocketCount, isUserOnline, setRealtimeRedis } from "@laneta/core/realtime";
+import { createRedisClient } from "@laneta/redis";
 import { rooms } from "@laneta/types";
 import { Redis } from "ioredis";
 import type { AddressInfo } from "node:net";
@@ -26,7 +27,7 @@ d("worker + realtime over Redis", () => {
   beforeAll(async () => {
     redis = new Redis(url as string);
     publisher = new Redis(url as string);
-    await redis.flushdb();
+    await redis.del("presence:sockets"); // only this suite's key: other suites share the database
     setRealtimeRedis(publisher); // the "API" side: a separate connection, as in production
     worker = createWorkerServer({
       redis,
@@ -35,6 +36,7 @@ d("worker + realtime over Redis", () => {
       onUserOnline: async (id) => void onlineStamped.push(id),
       corsOrigin: true,
       heartbeatMs: 100,
+      health: () => ({ jobs: [{ name: "probe" }] }),
     });
     await new Promise<void>((r) => worker.httpServer.listen(0, r));
     base = `http://127.0.0.1:${(worker.httpServer.address() as AddressInfo).port}`;
@@ -171,9 +173,12 @@ d("worker + realtime over Redis", () => {
     expect(await getUserSocketCount("user_p")).toBe(2);
     expect(await getOnlineUserIds()).toContain("user_p");
     expect(await getOnlineUsersCount()).toBeGreaterThan(0);
+    const total = await getConnectionCount();
+    expect(total).toBeGreaterThanOrEqual(2);
     one.close();
     await settle();
     expect(await getUserSocketCount("user_p")).toBe(1);
+    expect(await getConnectionCount()).toBe(total - 1);
     two.close();
     await settle();
     expect(await isUserOnline("user_p")).toBe(false);
@@ -196,11 +201,32 @@ d("worker + realtime over Redis", () => {
     expect(() => emitToUser("user_1", "notification", { message: "x" })).not.toThrow();
     expect(await isUserOnline("user_1")).toBe(false);
     expect(await getOnlineUsersCount()).toBe(0);
+    expect(await getConnectionCount()).toBe(0);
     dead.disconnect();
     setRealtimeRedis(publisher);
   });
 
-  it("serves /health", async () => {
-    expect((await fetch(`${base}/health`)).status).toBe(200);
+  it("serves /health with Redis status and the jobs' status", async () => {
+    const res = await fetch(`${base}/health`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "ok", redis: "ok", jobs: [{ name: "probe" }] });
+  });
+
+  it("/health is 503 while Redis is down", async () => {
+    const deadRedis = createRedisClient("redis://127.0.0.1:1", { blocking: true });
+    const down = createWorkerServer({
+      redis: deadRedis,
+      verifyToken: async () => null,
+      getRole: async () => null,
+    });
+    await new Promise<void>((r) => down.httpServer.listen(0, r));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(down.httpServer.address() as AddressInfo).port}/health`);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ status: "degraded", redis: "down" });
+    } finally {
+      await down.close();
+      deadRedis.disconnect();
+    }
   });
 });
