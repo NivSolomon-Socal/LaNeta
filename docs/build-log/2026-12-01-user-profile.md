@@ -6,9 +6,9 @@
 | **Branch** | `user-profile` |
 | **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
-| **Last updated** | 2026-12-06 |
-| **Last logged commit** | `253ae84` user-profile: clear error when PATCH /me tries to remove the phone number |
-| **Tests** | db 2, core 193, api 107 (2026-12-06) |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `218129c` user-profile: architecture - profile routes, PATCH /me rate limit, open PRs refreshed |
+| **Tests** | db 2, redis 38, core 240, api 167 (2026-12-08) |
 | **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06) |
 
 ## Goal
@@ -51,7 +51,6 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - Onboarding's own preferences upsert has the same `promotions` default; fix it on `onboarding`.
 - Smaller items from the 2026-12-03 review, not changed: `COALESCE` in `saveTracking` keeps an empty-string `clickId`/`network`/`referredBy` (use `NULLIF` if old data has `''`); a name sent to Clerk stays changed if the DB write then fails; `phoneNumber` can't be cleared with `null`; validation is stricter than laneta-server for `timeZone`, `timeToSpendMinutes` (≤1440) and `emailPreferences` (prefixed messages, unknown keys rejected).
 - The first commit isn't prefixed `user-profile:` (the convention came later).
-- After #8 merges: add the per-user "sensitive" rate limit on `PATCH /api/user/me`.
 
 ## Updates
 
@@ -68,6 +67,27 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 ## Changelog
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
+
+### 2026-12-08: `PATCH /me` rate limited to 10 a minute per user
+- **Why:** laneta-server put `sensitiveRateLimit` (10 a minute) on `PATCH /me`; it waited for the rate limiter, which is on `main` since redis (#8). **Asked by:** the user ("is rate limit & retries managed well?"), who chose per user over per IP.
+- **Changed:** `PATCH /api/user/me` calls `checkRateLimit(req, RATE_LIMITS.sensitive, "user:<id>")` after auth. Over the limit → 429 `Too many requests, please try again later` with `Retry-After` and `retryAfter`, nothing saved. Every answer carries `X-RateLimit-Limit` / `X-RateLimit-Remaining`. The update itself moved into `updateMe()` in the same file, unchanged.
+  - Counted per user, not per IP as in laneta-server, so people sharing an IP (mobile carriers) don't block each other. The general 100-a-minute per-IP limit in `proxy.ts` still applies first.
+  - Requests that fail auth (401) or have no user row yet (404) aren't counted.
+  - The other three routes had only the general limit in laneta-server; `proxy.ts` covers them.
+- **Retries, reviewed, nothing changed:** the Clerk name update fails cleanly (rollback, 502, the client can retry), and a commit failure after Clerk succeeded is repaired by the `user.updated` webhook. The tracking and alerts writes are single atomic statements. Signup emails from `GET /me` retry with backoff in `@laneta/core/email` (from `main`).
+- **Commits:** `1b19018` user-profile: PATCH /me rate limited to 10 a minute per user; `218129c` user-profile: architecture - profile routes, PATCH /me rate limit, open PRs refreshed
+- **Files:** `apps/api/app/api/user/me/route.ts`, `apps/api/app/api/user/me/route.test.ts`, `docs/architecture/current-architecture.md` (this branch's routes and `@laneta/core/profile` written as merged; open PRs refreshed), `MIGRATION.md`.
+- **Tests:** api 163 → 167: the 11th request gets 429 with `Retry-After` and saves nothing; a second user from the same IP isn't blocked; failed-auth requests don't count; off with `RATE_LIMIT_ENABLED=false`. The `/me` tests use a fresh in-memory limiter each.
+- **Checked:** `pnpm lint`, `pnpm test`, `pnpm build` green: db 2, redis 38, core 240, api 167.
+
+### 2026-12-08: updated from `main` (email)
+- **Why:** bring the branch up to date before review. **Asked by:** the user.
+- **Changed:** merged `origin/main` (email #26, workflow-stacking #53). Conflicts, each resolved by keeping both sides:
+  - `packages/core/package.json`: exports both `./profile` and `./email`.
+  - `apps/api/app/api/user/me/route.ts`: imports both; the `GET` comment keeps main's signup-email text and this branch's "call this first" note.
+  - `apps/api/app/api/user/me/route.test.ts`: `beforeEach` resets the Clerk `updateUser` mock and sets up the email outbox.
+- **Commits:** merge `fbef023` Merge origin/main into user-profile (and the earlier `d210b99`, redis #8, on 2026-12-07)
+- **Checked:** `pnpm lint`, `pnpm test`, `pnpm build` green: db 2, redis 38, core 240, api 163.
 
 ### 2026-12-06: `PATCH /me` explains that the phone number can't be removed
 - **Why:** the review noted that `phoneNumber: null` is rejected. Onboarding requires a phone number, so the user decided to keep "replace, not remove" and make the rejection clear. **Asked by:** the user.
