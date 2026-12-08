@@ -2,7 +2,7 @@ import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
-import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
+import { clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export const GET = withAuth(
     if (auth.kind === "user") return Response.json({ success: true, user: formatUserResponse(auth.user) });
 
     try {
-      const input = clerkUserInputFromUser(await clerkClient().users.getUser(auth.clerkId));
+      const input = clerkUserInputFromUser(await withClerkRetry(() => clerkClient().users.getUser(auth.clerkId)));
       if (!input) return jsonError(400, "No verified email found for user");
 
       const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
