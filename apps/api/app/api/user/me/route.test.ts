@@ -3,6 +3,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
 import { SIGNUP_EMAIL_WAIT_MS } from "@laneta/core/email";
 import { outbox, setEmailEnv } from "@/test/email";
+import { MemoryRateLimiter } from "@laneta/redis";
+import { RATE_LIMITS, setRateLimiter, TOO_MANY_REQUESTS } from "@/lib/rate-limit";
 
 // Real signup-email logic; the fake sender stands in for Resend.
 vi.mock("@laneta/core/email", async (importOriginal) =>
@@ -50,8 +52,11 @@ beforeEach(() => {
   updateUser.mockReset();
   setEmailEnv();
   outbox.reset();
+  delete process.env.RATE_LIMIT_ENABLED;
+  setRateLimiter(new MemoryRateLimiter());
 });
 afterEach(async () => {
+  setRateLimiter(undefined);
   vi.restoreAllMocks();
   await cleanupTestUsers();
 });
@@ -333,5 +338,66 @@ describe("PATCH /api/user/me", () => {
     const res = await PATCH(patchRequest("{not json", true), routeCtx);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ success: false, error: "Request body must be JSON" });
+  });
+
+  describe("rate limit (10 a minute per user)", () => {
+    it("answers 429 with Retry-After on the 11th request and saves nothing", async () => {
+      const user = await createTestUser();
+      signInAs(user.clerkId);
+      const { limit } = RATE_LIMITS.sensitive;
+
+      for (let i = 1; i <= limit; i++) {
+        const res = await PATCH(patchRequest({ amountToBet: i }), routeCtx);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("X-RateLimit-Limit")).toBe(String(limit));
+        expect(res.headers.get("X-RateLimit-Remaining")).toBe(String(limit - i));
+      }
+
+      const res = await PATCH(patchRequest({ amountToBet: 999 }), routeCtx);
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(await res.json()).toMatchObject({ success: false, error: TOO_MANY_REQUESTS });
+      const prefs = await testDb.userPreferences.findUniqueOrThrow({ where: { userId: user.id } });
+      expect(prefs.amountToBet).toBe(limit);
+    });
+
+    it("counts per user: another user from the same IP isn't blocked", async () => {
+      const [first, second] = [await createTestUser(), await createTestUser()];
+      const fromSameIp = (body: unknown) => {
+        const req = patchRequest(body);
+        req.headers.set("x-forwarded-for", "203.0.113.7");
+        return req;
+      };
+
+      signInAs(first.clerkId);
+      for (let i = 0; i <= RATE_LIMITS.sensitive.limit; i++) await PATCH(fromSameIp({ alerts: false }), routeCtx);
+      expect((await PATCH(fromSameIp({ alerts: false }), routeCtx)).status).toBe(429);
+
+      signInAs(second.clerkId);
+      expect((await PATCH(fromSameIp({ alerts: false }), routeCtx)).status).toBe(200);
+    });
+
+    it("doesn't count requests that fail auth", async () => {
+      const user = await createTestUser();
+      verifyToken.mockRejectedValue(new Error("bad token"));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      for (let i = 0; i <= RATE_LIMITS.sensitive.limit; i++) {
+        expect((await PATCH(patchRequest({ alerts: false }), routeCtx)).status).toBe(401);
+      }
+
+      signInAs(user.clerkId);
+      const res = await PATCH(patchRequest({ alerts: false }), routeCtx);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe(String(RATE_LIMITS.sensitive.limit - 1));
+    });
+
+    it("is off with RATE_LIMIT_ENABLED=false", async () => {
+      process.env.RATE_LIMIT_ENABLED = "false";
+      const user = await createTestUser();
+      signInAs(user.clerkId);
+      for (let i = 0; i <= RATE_LIMITS.sensitive.limit; i++) {
+        expect((await PATCH(patchRequest({ alerts: false }), routeCtx)).status).toBe(200);
+      }
+    });
   });
 });

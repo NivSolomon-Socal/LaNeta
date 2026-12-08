@@ -5,6 +5,7 @@ import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "
 import { withAuth } from "@/lib/auth";
 import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
+import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -77,43 +78,52 @@ export const GET = withAuth(
  *   still mirrors the name into the database.
  * We write the name here too, so the response already shows the change.
  *
- * Not ported yet: sensitiveRateLimit (10/min, needs Redis — comes with withRateLimit)
- * and PostHog "user_profile_updated" (moves with analytics).
+ * Rate limited to 10 requests a minute per user (laneta-server's sensitiveRateLimit,
+ * which counted per IP), on top of the general per-IP limit in proxy.ts. Counted after
+ * auth, so people sharing an IP don't use up each other's limit.
+ *
+ * Not ported yet: PostHog "user_profile_updated" (moves with analytics).
  */
 export const PATCH = withAuth(
   async (req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
     if (auth.kind === "pending") return jsonError(404, "User not found");
 
-    const parsed = await readJson(req);
-    if (!parsed.ok) return jsonError(400, "Request body must be JSON");
-
-    const validation = validateProfileUpdate(parsed.body);
-    if (!validation.ok) return validationError(validation.details);
-
-    const nameUpdate = clerkNameUpdate(validation.data);
-    const clerkId = auth.clerkId;
-    const beforeCommit = nameUpdate
-      ? async () => {
-          try {
-            await clerkClient().users.updateUser(clerkId, nameUpdate);
-          } catch (error) {
-            throw new ClerkUpdateError(error);
-          }
-        }
-      : undefined;
-
-    try {
-      const user = await updateProfile(auth.user.id, validation.data, { beforeCommit });
-      return Response.json({ success: true, user: formatUserResponse(user) });
-    } catch (error) {
-      if (error instanceof ClerkUpdateError) {
-        console.error(`[user/me] Clerk name update failed for ${clerkId}; nothing saved:`, error.cause);
-        return jsonError(502, "Failed to update profile with auth provider");
-      }
-      console.error(`[user/me] update failed for user ${auth.user.id}:`, error);
-      return jsonError(500, "Failed to update user");
-    }
+    const { blocked, headers } = await checkRateLimit(req, RATE_LIMITS.sensitive, `user:${auth.user.id}`);
+    if (blocked) return blocked;
+    return withHeaders(await updateMe(req, auth.user.id, auth.clerkId), headers);
   },
   { allowMissingUser: true },
 );
+
+/** The PATCH /me update itself, once auth and the rate limit have passed. */
+async function updateMe(req: Request, userId: string, clerkId: string): Promise<Response> {
+  const parsed = await readJson(req);
+  if (!parsed.ok) return jsonError(400, "Request body must be JSON");
+
+  const validation = validateProfileUpdate(parsed.body);
+  if (!validation.ok) return validationError(validation.details);
+
+  const nameUpdate = clerkNameUpdate(validation.data);
+  const beforeCommit = nameUpdate
+    ? async () => {
+        try {
+          await clerkClient().users.updateUser(clerkId, nameUpdate);
+        } catch (error) {
+          throw new ClerkUpdateError(error);
+        }
+      }
+    : undefined;
+
+  try {
+    const user = await updateProfile(userId, validation.data, { beforeCommit });
+    return Response.json({ success: true, user: formatUserResponse(user) });
+  } catch (error) {
+    if (error instanceof ClerkUpdateError) {
+      console.error(`[user/me] Clerk name update failed for ${clerkId}; nothing saved:`, error.cause);
+      return jsonError(502, "Failed to update profile with auth provider");
+    }
+    console.error(`[user/me] update failed for user ${userId}:`, error);
+    return jsonError(500, "Failed to update user");
+  }
+}
