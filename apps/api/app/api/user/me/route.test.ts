@@ -1,6 +1,7 @@
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
+import { SIGNUP_EMAIL_WAIT_MS } from "@laneta/core/email";
 import { outbox, setEmailEnv } from "@/test/email";
 
 // Real signup-email logic; the fake sender stands in for Resend.
@@ -105,6 +106,27 @@ describe("GET /api/user/me", () => {
     const res = await GET(meRequest(), routeCtx);
     expect(res.status).toBe(200);
     expect((await res.json()).user.clerkId).toBe(clerkId);
+  });
+
+  it("doesn't wait for a Resend that hangs: answers within the limit, the welcome retries finish in the background", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    outbox.hang = true;
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser.mockResolvedValue(clerkUser(clerkId, `${clerkId}@example.com`));
+
+    const started = Date.now();
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(250); // 3 attempts of 100ms would take 300ms+
+    expect(outbox.waitMs).toBe(SIGNUP_EMAIL_WAIT_MS);
+
+    const { user } = await res.json();
+    await vi.waitFor(async () => {
+      const log = await testDb.emailLog.findFirstOrThrow({ where: { userId: user.id } });
+      expect(log).toMatchObject({ status: "failed", errorMessage: "timed out after 100ms (after 3 attempts)" });
+    });
   });
 
   // Clerk knows only the signed-in account; any other id (the old row's account) is gone.

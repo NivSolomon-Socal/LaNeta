@@ -1,6 +1,7 @@
 import { prisma, type PrismaClient, type SignupMethod } from "@laneta/db";
 import { getEmailConfig } from "./config";
 import { resolveSubject } from "./overrides";
+import { sendOnce, sendWithRetry, waitAtMost, type RetryOptions } from "./retry";
 import { resendSender, type EmailSender } from "./sender";
 import { adminNewUserEmailHtml, adminNewUserSubject, WELCOME_PREVIEW, WELCOME_SUBJECT, welcomeEmailHtml } from "./templates";
 import { buildUnsubscribeUrl } from "./unsubscribe";
@@ -26,7 +27,12 @@ export interface EmailDeps {
   db?: PrismaClient;
   /** Default: Resend (needs RESEND_API_KEY). */
   sender?: EmailSender;
+  /** Welcome email retries and per-attempt timeout. Default: DEFAULT_RETRY (3 attempts, 5s each). */
+  retry?: RetryOptions;
 }
+
+/** How long the signup routes wait for the signup emails before answering. */
+export const SIGNUP_EMAIL_WAIT_MS = 3_000;
 
 export class EmailSendError extends Error {
   constructor(message: string) {
@@ -47,8 +53,10 @@ function userEmailHeaders(emailLogId: string, unsubscribeUrl: string): Record<st
 /**
  * Welcome email, sent right away. Records an EmailLog row (queued → sent, or
  * failed with the error) and throws EmailSendError when Resend refuses it.
- * The idempotency key is per user, so a repeated call within Resend's 24h window
- * doesn't send it twice.
+ * Failures a retry can fix (network, timeout, Resend 5xx or rate limit) are
+ * retried with backoff (deps.retry), reusing the same row, payload and
+ * idempotency key. The key is per user, so neither a retry nor a repeated call
+ * within Resend's 24h window sends it twice.
  */
 export async function sendWelcomeEmail(user: SignupEmailUser, deps: EmailDeps = {}): Promise<{ emailLogId: string; resendId: string }> {
   const db = deps.db ?? prisma;
@@ -76,10 +84,10 @@ export async function sendWelcomeEmail(user: SignupEmailUser, deps: EmailDeps = 
   });
 
   // A thrown error (network down) counts as failed too; laneta-server left the row "queued".
-  const result = await sender
-    .send(
-      {
-        from,
+  const result = await sendWithRetry(
+    sender,
+    {
+      from,
         to: user.email,
         replyTo,
         subject,
@@ -89,31 +97,33 @@ export async function sendWelcomeEmail(user: SignupEmailUser, deps: EmailDeps = 
           { name: "email_log_id", value: emailLog.id },
         ],
         headers: userEmailHeaders(emailLog.id, unsubscribeUrl),
-      },
-      { idempotencyKey: `welcome:${user.id}` },
-    )
-    .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
+    },
+    { ...deps.retry, idempotencyKey: `welcome:${user.id}` },
+  );
 
   if (!result.ok) {
+    const error = result.attempts > 1 ? `${result.error} (after ${result.attempts} attempts)` : result.error;
     await db.emailLog.update({
       where: { id: emailLog.id },
-      data: { status: "failed", errorMessage: result.error },
+      data: { status: "failed", errorMessage: error },
     });
-    throw new EmailSendError(result.error);
+    throw new EmailSendError(error);
   }
 
   await db.emailLog.update({
     where: { id: emailLog.id },
     data: { status: "sent", resendMessageId: result.id, sentAt: new Date() },
   });
-  console.info(`[email] welcome sent to user ${user.id} (resend ${result.id})`);
+  const retried = result.attempts > 1 ? `, attempt ${result.attempts}` : "";
+  console.info(`[email] welcome sent to user ${user.id} (resend ${result.id}${retried})`);
   return { emailLogId: emailLog.id, resendId: result.id };
 }
 
 /**
  * Tells the team about a new signup (ADMIN_NOTIFY_EMAILS). No EmailLog, no
- * unsubscribe link, no reply-to, like laneta-server. Returns false when it wasn't
- * sent (no recipients configured, or Resend refused it); errors are logged, never thrown.
+ * unsubscribe link, no reply-to, like laneta-server. One attempt, with the same
+ * time limit as each welcome attempt. Returns false when it wasn't sent (no
+ * recipients configured, Resend refused it, or it timed out); errors are logged, never thrown.
  */
 export async function sendNewUserAdminNotification(user: SignupEmailUser, deps: EmailDeps = {}): Promise<boolean> {
   const { from, adminNotifyEmails } = getEmailConfig();
@@ -129,7 +139,8 @@ export async function sendNewUserAdminNotification(user: SignupEmailUser, deps: 
     const html = adminNewUserEmailHtml({ name, email: user.email, userId: user.id, signupMethod: user.signupMethod });
     const subject = await resolveSubject("admin_new_user", adminNewUserSubject(user.email), db);
 
-    const result = await sender.send(
+    const result = await sendOnce(
+      sender,
       {
         from,
         to: adminNotifyEmails,
@@ -137,7 +148,7 @@ export async function sendNewUserAdminNotification(user: SignupEmailUser, deps: 
         html,
         tags: [{ name: "category", value: "admin_notification" }],
       },
-      { idempotencyKey: `admin_new_user:${user.id}` },
+      { idempotencyKey: `admin_new_user:${user.id}`, timeoutMs: deps.retry?.attemptTimeoutMs },
     );
     if (!result.ok) {
       console.error(`[email] new-signup notification for user ${user.id} failed: ${result.error}`);
@@ -151,25 +162,42 @@ export async function sendNewUserAdminNotification(user: SignupEmailUser, deps: 
   }
 }
 
+/** true: sent; false: failed or not sent; "pending": still sending when waitMs ran out. */
+export type SignupEmailStatus = boolean | "pending";
+
 /**
  * Everything a new signup triggers: the welcome email and the team notification.
  * Call it once, when the user row is created (Clerk user.created, or /user/me when
  * it creates the user first). Never throws: a failed email is logged and must not
  * fail the signup.
+ *
+ * With `waitMs`, resolves after at most that long so the caller's response isn't
+ * held: an email still sending (e.g. welcome retries) is reported "pending" and
+ * keeps going in the background; its outcome is logged and kept in EmailLog.
  */
 export async function sendSignupEmails(
   user: SignupEmailUser,
   deps: EmailDeps = {},
-): Promise<{ welcome: boolean; adminNotification: boolean }> {
-  const [welcome, adminNotification] = await Promise.all([
-    sendWelcomeEmail(user, deps).then(
-      () => true,
-      (error: unknown) => {
-        console.error(`[email] welcome email for user ${user.id} failed:`, error);
-        return false;
-      },
-    ),
-    sendNewUserAdminNotification(user, deps),
-  ]);
-  return { welcome, adminNotification };
+  options: { waitMs?: number } = {},
+): Promise<{ welcome: SignupEmailStatus; adminNotification: SignupEmailStatus }> {
+  const welcome = sendWelcomeEmail(user, deps).then(
+    () => true,
+    (error: unknown) => {
+      console.error(`[email] welcome email for user ${user.id} failed:`, error);
+      return false;
+    },
+  );
+  const adminNotification = sendNewUserAdminNotification(user, deps);
+  if (options.waitMs === undefined) {
+    const [w, a] = await Promise.all([welcome, adminNotification]);
+    return { welcome: w, adminNotification: a };
+  }
+
+  const done = await waitAtMost<[boolean, boolean] | null>(Promise.all([welcome, adminNotification]), options.waitMs, null);
+  // Time is up: an email that has already settled reports its result, the other one "pending".
+  const [w, a] = done ?? [await waitAtMost<SignupEmailStatus>(welcome, 0, "pending"), await waitAtMost<SignupEmailStatus>(adminNotification, 0, "pending")];
+  if (w === "pending" || a === "pending") {
+    console.warn(`[email] signup emails for user ${user.id} still sending after ${options.waitMs}ms; answering without waiting`);
+  }
+  return { welcome: w, adminNotification: a };
 }

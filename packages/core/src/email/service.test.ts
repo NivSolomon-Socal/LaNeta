@@ -4,6 +4,7 @@ import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUserFromClerk } from "../users";
 import { resolveSubject } from "./overrides";
+import type { RetryOptions } from "./retry";
 import type { EmailSender, OutgoingEmail, SendResult } from "./sender";
 import { EmailSendError, sendNewUserAdminNotification, sendSignupEmails, sendWelcomeEmail, type SignupEmailUser } from "./service";
 import { WELCOME_SUBJECT } from "./templates";
@@ -13,16 +14,19 @@ const db = createPrismaClient(testDatabaseUrl());
 const createdClerkIds: string[] = [];
 
 /** Records every send; answers with `next` (default: success). */
-function fakeSender(next: () => SendResult | Promise<SendResult> = () => ({ ok: true, id: `re_${randomUUID()}` })) {
+function fakeSender(next: (attempt: number) => SendResult | Promise<SendResult> = () => ({ ok: true, id: `re_${randomUUID()}` })) {
   const calls: { email: OutgoingEmail; idempotencyKey?: string }[] = [];
   const sender: EmailSender = {
     async send(email, options) {
       calls.push({ email, idempotencyKey: options?.idempotencyKey });
-      return next();
+      return next(calls.length);
     },
   };
   return { sender, calls };
 }
+
+/** Retries without waiting between attempts. */
+const retry: RetryOptions = { backoffMs: [0], attemptTimeoutMs: 200 };
 
 async function newUser(): Promise<SignupEmailUser> {
   const clerkId = `user_test_${randomUUID()}`;
@@ -130,13 +134,52 @@ describe("sendWelcomeEmail", () => {
     expect(logs[0]).toMatchObject({ status: "failed", errorMessage: "Invalid `to` field", resendMessageId: null, sentAt: null });
   });
 
-  it("marks the EmailLog failed when the send throws (network error)", async () => {
+  it("marks the EmailLog failed after the last attempt when the send keeps throwing (network error)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const user = await newUser();
-    const { sender } = fakeSender(() => Promise.reject(new Error("network down")));
+    const { sender, calls } = fakeSender(() => Promise.reject(new Error("network down")));
 
-    await expect(sendWelcomeEmail(user, { db, sender })).rejects.toThrow("network down");
-    const [log] = await db.emailLog.findMany({ where: { userId: user.id } });
-    expect(log).toMatchObject({ status: "failed", errorMessage: "network down" });
+    await expect(sendWelcomeEmail(user, { db, sender, retry })).rejects.toThrow("network down (after 3 attempts)");
+    expect(calls).toHaveLength(3);
+    const logs = await db.emailLog.findMany({ where: { userId: user.id } });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ status: "failed", errorMessage: "network down (after 3 attempts)" });
+  });
+
+  it("retries a failure Resend can recover from, with the same payload, key and EmailLog row", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await newUser();
+    const { sender, calls } = fakeSender((attempt) =>
+      attempt === 1 ? { ok: false, error: "Internal server error", retryable: true } : { ok: true, id: "re_retried" },
+    );
+
+    const { emailLogId, resendId } = await sendWelcomeEmail(user, { db, sender, retry });
+
+    expect(resendId).toBe("re_retried");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[1]!.idempotencyKey).toBe(`welcome:${user.id}`);
+    const logs = await db.emailLog.findMany({ where: { userId: user.id } });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ id: emailLogId, status: "sent", resendMessageId: "re_retried", errorMessage: null });
+  });
+
+  it("doesn't retry a failure a retry can't fix", async () => {
+    const user = await newUser();
+    const { sender, calls } = fakeSender(() => ({ ok: false, error: "Invalid `to` field", retryable: false }));
+
+    await expect(sendWelcomeEmail(user, { db, sender, retry })).rejects.toThrow("Invalid `to` field");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("retries an attempt that times out", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await newUser();
+    const { sender, calls } = fakeSender((attempt) => (attempt === 1 ? new Promise<SendResult>(() => {}) : { ok: true, id: "re_2" }));
+
+    const { resendId } = await sendWelcomeEmail(user, { db, sender, retry: { ...retry, attemptTimeoutMs: 30 } });
+    expect(resendId).toBe("re_2");
+    expect(calls).toHaveLength(2);
   });
 
   it("writes nothing when UNSUBSCRIBE_SECRET is missing", async () => {
@@ -189,6 +232,13 @@ describe("sendNewUserAdminNotification", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("gives up after one attempt that times out", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { sender, calls } = fakeSender(() => new Promise<SendResult>(() => {}));
+    expect(await sendNewUserAdminNotification(await newUser(), { db, sender, retry: { attemptTimeoutMs: 30 } })).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
   it("logs and returns false when Resend refuses or throws", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const user = await newUser();
@@ -211,8 +261,36 @@ describe("sendSignupEmails", () => {
   it("never throws: failures are logged and reported", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const user = await newUser();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const { sender } = fakeSender(() => Promise.reject(new Error("network down")));
 
-    expect(await sendSignupEmails(user, { db, sender })).toEqual({ welcome: false, adminNotification: false });
+    expect(await sendSignupEmails(user, { db, sender, retry })).toEqual({ welcome: false, adminNotification: false });
+  });
+
+  it("with waitMs, answers when time is up: a slow email is pending and finishes in the background", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await newUser();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    // The team notification answers at once; the welcome email waits until released.
+    const { sender } = fakeSender(async () => ({ ok: true, id: `re_${randomUUID()}` }));
+    const slowSender: EmailSender = {
+      async send(email, options) {
+        if (options?.idempotencyKey?.startsWith("welcome:")) await released;
+        return sender.send(email, options);
+      },
+    };
+
+    const result = await sendSignupEmails(user, { db, sender: slowSender, retry: { attemptTimeoutMs: 5_000 } }, { waitMs: 50 });
+
+    expect(result).toEqual({ welcome: "pending", adminNotification: true });
+    expect((await db.emailLog.findFirstOrThrow({ where: { userId: user.id } })).status).toBe("queued");
+    release();
+    await vi.waitFor(async () => expect((await db.emailLog.findFirstOrThrow({ where: { userId: user.id } })).status).toBe("sent"));
+  });
+
+  it("with waitMs, returns the results when both finish in time", async () => {
+    const user = await newUser();
+    expect(await sendSignupEmails(user, { db, sender: fakeSender().sender }, { waitMs: 1_000 })).toEqual({ welcome: true, adminNotification: true });
   });
 });

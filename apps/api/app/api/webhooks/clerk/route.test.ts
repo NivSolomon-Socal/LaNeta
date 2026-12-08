@@ -3,6 +3,7 @@ import { Webhook } from "svix";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, testDb } from "@/test/helpers";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
+import { SIGNUP_EMAIL_WAIT_MS } from "@laneta/core/email";
 import { outbox, setEmailEnv } from "@/test/email";
 
 // Real signup-email logic; the fake sender stands in for Resend.
@@ -182,6 +183,26 @@ describe("POST /api/webhooks/clerk — events", () => {
     const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
     const [log] = await testDb.emailLog.findMany({ where: { userId: user.id } });
     expect(log).toMatchObject({ status: "failed", errorMessage: "Resend is down" });
+  });
+
+  it("user.created doesn't wait for a Resend that hangs: 200 within the limit, the welcome retries finish in the background", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    outbox.hang = true;
+    const clerkId = newClerkId();
+
+    const started = Date.now();
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    expect(res.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(250); // 3 attempts of 100ms would take 300ms+
+    expect(outbox.waitMs).toBe(SIGNUP_EMAIL_WAIT_MS);
+
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect((await testDb.emailLog.findFirstOrThrow({ where: { userId: user.id } })).status).toBe("queued");
+    await vi.waitFor(async () => {
+      const log = await testDb.emailLog.findFirstOrThrow({ where: { userId: user.id } });
+      expect(log).toMatchObject({ status: "failed", errorMessage: "timed out after 100ms (after 3 attempts)" });
+    });
   });
 
   it("user.created that links an existing row sends no signup emails", async () => {

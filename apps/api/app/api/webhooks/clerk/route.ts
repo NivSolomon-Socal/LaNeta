@@ -1,5 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
-import { sendSignupEmails } from "@laneta/core/email";
+import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import {
   deleteUserByClerkId,
   EmailInUseError,
@@ -21,6 +21,8 @@ export const dynamic = "force-dynamic";
  *
  * A newly created user gets the welcome email and the team gets a new-signup
  * notification (sendSignupEmails; an email failure is logged, never a 500).
+ * The response waits for them at most SIGNUP_EMAIL_WAIT_MS; sends and welcome
+ * retries still running then finish in the background.
  *
  * Not ported yet (each moves with its own feature): the testimonial email
  * (deferred; QStash replaced by Resend scheduledAt), PostHog
@@ -56,7 +58,7 @@ export async function POST(req: Request): Promise<Response> {
         const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
-        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
+        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
         break;
       }
       case "user.updated": {

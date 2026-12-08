@@ -1,5 +1,5 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
-import { sendSignupEmails } from "@laneta/core/email";
+import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
 import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
  * If the user.created webhook hasn't reached us yet, creates the user from
  * Clerk's data (or links an existing row with the same email). When it creates
  * the user, it sends the signup emails (welcome + team notification) instead of
- * the webhook, which then finds the row and sends nothing.
+ * the webhook, which then finds the row and sends nothing. The response waits for
+ * them at most SIGNUP_EMAIL_WAIT_MS; the rest finishes in the background.
  */
 export const GET = withAuth(
   async (_req, auth) => {
@@ -30,7 +31,7 @@ export const GET = withAuth(
       // withAuth checked the ban before this row was linked to the Clerk id, so check it again.
       if (user.isBanned) return jsonError(403, "Your account has been suspended");
       // Not ported yet: the testimonial email (deferred, see @laneta/core/email).
-      if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod });
+      if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
       if (error instanceof EmailInUseError) {
