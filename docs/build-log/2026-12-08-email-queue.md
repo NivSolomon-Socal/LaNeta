@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 draft PR open (review only, on `worker`) |
 | **Branch** | `email-queue` |
-| **PR** | none yet: opened after #34 merges (stacked branch) |
+| **PR** | [#56](https://github.com/NivSolomon-Socal/LaNeta/pull/56) → `worker`, draft for review only; moves to `main` after #34 merges |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `40df2af` email-queue: architecture - @laneta/core/email-queue, email consumer, rateLimitDelay |
@@ -78,6 +78,10 @@ Deliberate changes from laneta-server: 4xx refusals other than the rate limit ar
 - The worker's test files run one at a time and the Redis suites set up the test database (2026-12-08).
 
 ## Changelog
+### 2026-12-08: draft review PR #56 on `worker`
+- **Why:** let the team lead review it while #34 waits. **Asked by:** the user, with the workflow change on `workflow-draft-stacked-prs`.
+- **Changed:** no PR → draft #56, base `worker`, marked "do not merge into `worker`".
+
 ### 2026-12-08: email queue rebuilt on the worker's runners and main's email rules
 - **Why:** step 3 of the worker plan; the queued emails need it. **Asked by:** the user (approved the plan and the stacked branch on `worker` #34).
 - **Changed:** nothing queued emails before → `@laneta/core/email-queue` and the `email` consumer in the worker registry. Sender gains `statusCode` and `sendBatch`. Queue runner gains `rateLimitDelay` and `prefix`.
@@ -106,7 +110,7 @@ Deliberate changes from laneta-server: 4xx refusals other than the rate limit ar
 - Worker (real Redis + test database): enqueue → consumer → `sent`; batch in one call; 5xx retried with the row `queued` in between; last failure → `failed`; non-retryable fails after one send; a 429 pauses and sends without using an attempt (`attempts: 1`).
 
 ## Open issues & follow-ups
-- PR after #34 merges (with a merge commit), then `main` merged in, `/verify`, `/pr-check`.
+- After #34 merges (with a merge commit): merge `main` in, `/verify`, `/pr-check`, move #56 to base `main` and mark it ready (asking first). Never merge #56 into `worker`.
 - Wire `onCampaignResult` when campaigns move.
 - The first producers: hot-game and odds-movement alerts, reward delivered, campaigns.
 - Not observed against the real Resend: the batch API's answer shape and a real 429.

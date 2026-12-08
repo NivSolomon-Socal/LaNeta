@@ -33,7 +33,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 23 | 2026-12-08 | [Workflow: stacked branches](2026-12-08-workflow-stacking.md) | 🟡 PR open | #53 | 2026-12-08 | A branch may be stacked on another open PR's branch when it needs its code and the user approves; PR into `main` after the base merges (merge commit) |
 | 24 | 2026-12-08 | [Unsubscribe route](2026-12-08-unsubscribeRoute.md) | 🟡 PR open | #55, with the Resend webhook (was #54, closed) | 2026-12-08 | Email step 3: `POST /api/unsubscribe` with laneta-server's signed links; deleted users 404, missing preferences row created; merged into `ResendWebhook&unsubscribeRoute` |
 | 25 | 2026-12-07 | [Worker](2026-12-07-worker.md) | 🟡 PR open | #34 | 2026-12-08 | `apps/worker` Socket.io (Redis adapter, Clerk-verified, presence), `@laneta/core/realtime` publisher, `@laneta/types` socket events; cron runner (Mexico City time, Redis lock across replicas) and BullMQ consumer runner with an empty job registry; `@laneta/redis` blocking clients |
-| 26 | 2026-12-08 | [Email queue](2026-12-08-email-queue.md) | 🔵 branch only (stacked on `worker` #34) | none | 2026-12-08 | `@laneta/core/email-queue` (BullMQ producer, `processEmailJob`: single or batch, `EmailLog` only while `queued`, `failed` on the last attempt, 429 pauses the queue) and the `email` consumer in `apps/worker`; rebuilt from closed #52 |
+| 26 | 2026-12-08 | [Email queue](2026-12-08-email-queue.md) | 🟡 draft PR (stacked on `worker` #34) | #56 → `worker` (review only) | 2026-12-08 | `@laneta/core/email-queue` (BullMQ producer, `processEmailJob`: single or batch, `EmailLog` only while `queued`, `failed` on the last attempt, 429 pauses the queue) and the `email` consumer in `apps/worker`; rebuilt from closed #52 |
 
 ## Timeline
 
