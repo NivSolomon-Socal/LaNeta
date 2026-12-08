@@ -158,11 +158,16 @@ export interface ClerkRetryOptions {
   delaysMs?: readonly number[];
   /**
    * Overall time limit, retries and waits included. When it passes, withClerkRetry
-   * throws ClerkDeadlineError and starts no new try; a retry whose wait would end
-   * after it isn't started either (the last error is thrown). The SDK can't cancel
-   * a request, so a try already sent may still reach Clerk after the deadline.
+   * throws ClerkDeadlineError and starts no new try. The SDK can't cancel a request,
+   * so a try already sent may still reach Clerk after the deadline.
    */
   deadlineMs?: number;
+  /**
+   * With deadlineMs: a retry starts only if at least this long is left after its wait
+   * (default 1000). Otherwise the last error is thrown, so a try is never sent just to
+   * be cut off at once while it may still reach Clerk.
+   */
+  minTryMs?: number;
   /** The longest Retry-After to wait for; longer means give up at once. */
   maxRetryAfterMs?: number;
   /** For tests. */
@@ -170,6 +175,9 @@ export interface ClerkRetryOptions {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Default minTryMs: the least time worth giving one Clerk try. */
+export const MIN_CLERK_TRY_MS = 1000;
 
 /** Thrown by withClerkRetry when Clerk hasn't answered within `deadlineMs`. */
 export class ClerkDeadlineError extends Error {
@@ -197,7 +205,13 @@ function beforeDeadline<T>(promise: Promise<T>, giveUpAt: number, deadlineMs: nu
  * With `deadlineMs`, the whole thing also ends by then (ClerkDeadlineError).
  */
 export async function withClerkRetry<T>(call: () => Promise<T>, options: ClerkRetryOptions = {}): Promise<T> {
-  const { delaysMs = CLERK_RETRY_DELAYS_MS, maxRetryAfterMs = MAX_RETRY_AFTER_MS, deadlineMs, sleep: wait = sleep } = options;
+  const {
+    delaysMs = CLERK_RETRY_DELAYS_MS,
+    maxRetryAfterMs = MAX_RETRY_AFTER_MS,
+    deadlineMs,
+    minTryMs = MIN_CLERK_TRY_MS,
+    sleep: wait = sleep,
+  } = options;
   const giveUpAt = deadlineMs === undefined ? Infinity : Date.now() + deadlineMs;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -205,7 +219,7 @@ export async function withClerkRetry<T>(call: () => Promise<T>, options: ClerkRe
     } catch (error) {
       if (attempt >= delaysMs.length || !isTransientClerkError(error)) throw error;
       const delay = nextDelayMs(error, delaysMs[attempt]!, maxRetryAfterMs);
-      if (delay === null || Date.now() + delay >= giveUpAt) throw error;
+      if (delay === null || giveUpAt - (Date.now() + delay) < minTryMs) throw error;
       await wait(delay);
     }
   }

@@ -24,14 +24,38 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   }),
 }));
 
-// PATCH /me gives Clerk 5s; the tests shorten that time limit, keeping everything else real.
+// PATCH /me gives Clerk up to 5s; the tests shorten that time limit (and the least
+// time a retry needs), keeping everything else real.
 const TEST_CLERK_DEADLINE_MS = 500;
 vi.mock("@/lib/clerk", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/clerk")>();
   return {
     ...actual,
     withClerkRetry: <T>(call: () => Promise<T>, options: import("@/lib/clerk").ClerkRetryOptions = {}) =>
-      actual.withClerkRetry(call, options.deadlineMs === undefined ? options : { ...options, deadlineMs: TEST_CLERK_DEADLINE_MS }),
+      actual.withClerkRetry(
+        call,
+        options.deadlineMs === undefined ? options : { ...options, deadlineMs: TEST_CLERK_DEADLINE_MS, minTryMs: 100 },
+      ),
+  };
+});
+
+// Lets a test pretend the transaction has little time left when the Clerk step starts.
+const transactionTime = vi.hoisted(() => ({ remainingMs: undefined as number | undefined }));
+vi.mock("@laneta/core/profile", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@laneta/core/profile")>();
+  return {
+    ...actual,
+    updateProfile: (...[userId, input, options = {}, ...rest]: Parameters<typeof actual.updateProfile>) =>
+      actual.updateProfile(
+        userId,
+        input,
+        {
+          beforeCommit: options.beforeCommit
+            ? (ctx) => options.beforeCommit!({ remainingMs: transactionTime.remainingMs ?? ctx.remainingMs })
+            : undefined,
+        },
+        ...rest,
+      ),
   };
 });
 
@@ -64,6 +88,7 @@ beforeEach(() => {
   setEmailEnv();
   outbox.reset();
   delete process.env.RATE_LIMIT_ENABLED;
+  transactionTime.remainingMs = undefined;
   setRateLimiter(new MemoryRateLimiter());
 });
 afterEach(async () => {
@@ -336,19 +361,53 @@ describe("PATCH /api/user/me", () => {
     expect(row.preferences?.amountToBet).toBe(77);
   });
 
-  it("doesn't retry a Clerk error that won't pass (422): 502 after one try", async () => {
+  it.each([400, 422])("400 with Clerk's message when Clerk refuses the name (%i), after one try, nothing saved", async (status) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockRejectedValue(
+      new ClerkAPIResponseError("Unprocessable", {
+        data: [{ code: "form_param_format_invalid", message: "is invalid", long_message: "first_name is invalid" }],
+        status,
+      }),
+    );
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "first_name is invalid" });
+    expect(updateUser).toHaveBeenCalledTimes(1);
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row.firstName).not.toBe("Lu");
+    expect(row.preferences?.amountToBet).not.toBe(999);
+  });
+
+  it("502 for other Clerk errors that won't pass (e.g. 404), after one try", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const user = await createTestUser();
     signInAs(user.clerkId);
-    updateUser.mockRejectedValue(new ClerkAPIResponseError("Unprocessable", { data: [], status: 422 }));
+    updateUser.mockRejectedValue(new ClerkAPIResponseError("Not Found", { data: [], status: 404 }));
 
     const res = await PATCH(patchRequest({ firstName: "Lu" }), routeCtx);
     expect(res.status).toBe(502);
     expect(updateUser).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't call Clerk when too little of the transaction is left: 502, nothing saved", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    transactionTime.remainingMs = 300;
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
+    expect(res.status).toBe(502);
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(error.mock.calls[0]?.[0]).toContain("not-sent");
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row.preferences?.amountToBet).not.toBe(999);
+  });
+
   it("502 and nothing saved when Clerk doesn't answer in time; no other try is sent", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const user = await createTestUser();
     signInAs(user.clerkId);
     updateUser.mockReturnValue(new Promise(() => {}));
@@ -364,6 +423,8 @@ describe("PATCH /api/user/me", () => {
     expect(row.preferences?.amountToBet).not.toBe(999);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(updateUser).toHaveBeenCalledTimes(1);
+    // Logged as an unknown outcome, not as "nothing saved".
+    expect(error.mock.calls[0]?.[0]).toContain("may still change in Clerk");
   });
 
   it("200 for a lone time zone it doesn't know, with nothing changed", async () => {

@@ -3,24 +3,59 @@ import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
-import { clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
+import {
+  ClerkDeadlineError,
+  clerkClient,
+  clerkUserExists,
+  clerkUserInputFromUser,
+  MIN_CLERK_TRY_MS,
+  withClerkRetry,
+} from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 /**
- * How long PATCH waits for Clerk's name update, retries included. It must end well
- * before updateProfile's transaction timeout (10s), so a slow Clerk rolls back
- * cleanly (502) instead of the transaction expiring under it (500).
+ * The most PATCH waits for Clerk's name update, retries included. It is also capped
+ * by the time left in updateProfile's transaction (remainingMs), so a slow Clerk or
+ * a wait for the user's row lock rolls back cleanly (502) instead of the transaction
+ * expiring under it (500).
  */
 const CLERK_NAME_UPDATE_DEADLINE_MS = 5_000;
 
-/** Clerk rejected the name change inside PATCH's transaction, which is then rolled back. */
+/**
+ * What happened to the name change in Clerk. In every case the transaction is
+ * rolled back, so none of the request's fields are saved in our database.
+ * - rejected: Clerk refused the name (400/422): not applied anywhere.
+ * - failed: Clerk failed (other errors, retries used up): not applied.
+ * - not-sent: too little time left in the transaction to try: not applied.
+ * - unknown: Clerk didn't answer in time. The request may still be applied in Clerk,
+ *   and its user.updated webhook would then save the name (only the name).
+ *   Sending the same PATCH again is safe and leaves everything consistent.
+ */
+type ClerkOutcome = "rejected" | "failed" | "not-sent" | "unknown";
+
+/** The Clerk step failed inside PATCH's transaction, which is then rolled back. */
 class ClerkUpdateError extends Error {
-  constructor(cause: unknown) {
-    super("Clerk name update failed", { cause });
+  constructor(
+    readonly outcome: ClerkOutcome,
+    cause: unknown,
+  ) {
+    super(`Clerk name update ${outcome}`, { cause });
   }
+}
+
+function clerkOutcome(error: unknown): ClerkOutcome {
+  if (error instanceof ClerkDeadlineError) return "unknown";
+  if (isClerkAPIResponseError(error) && (error.status === 400 || error.status === 422)) return "rejected";
+  return "failed";
+}
+
+/** Clerk's own message for a refused name, e.g. "first_name is invalid". */
+function clerkRejection(error: unknown): string {
+  const first = isClerkAPIResponseError(error) ? error.errors[0] : undefined;
+  return first?.longMessage || first?.message || "Name rejected by auth provider";
 }
 
 /**
@@ -78,11 +113,14 @@ export const GET = withAuth(
  * amountToBet, timeToSpendMinutes, alerts, emailPreferences.
  *
  * One database transaction holds the whole update. A name change is pushed to Clerk
- * as its last step, after every write succeeded and before the commit:
- * - Clerk fails → the transaction is rolled back and we answer 502: nothing saved anywhere.
- *   Brief Clerk errors (429, 5xx, network) are retried first (withClerkRetry); the
- *   whole Clerk step is limited to CLERK_NAME_UPDATE_DEADLINE_MS. A request that timed
- *   out may still reach Clerk later; its user.updated webhook then mirrors the name.
+ * as its last step, after every write succeeded and before the commit. Brief Clerk
+ * errors (429, 5xx, network) are retried (withClerkRetry), within the smaller of
+ * CLERK_NAME_UPDATE_DEADLINE_MS and the time left in the transaction. Then:
+ * - Clerk refuses the name (400/422) → rollback, 400 with Clerk's message.
+ * - Clerk fails, or too little time is left to try → rollback, 502: nothing saved anywhere.
+ * - Clerk doesn't answer in time → rollback, 502. The name may still change in Clerk,
+ *   and then in our database through the user.updated webhook; the other fields don't.
+ *   Retrying the same request is safe.
  * - a write fails → Clerk is never called and we answer 500.
  * - Clerk succeeds but the commit fails (rare) → 500; Clerk's user.updated webhook
  *   still mirrors the name into the database.
@@ -116,13 +154,15 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
 
   const nameUpdate = clerkNameUpdate(validation.data);
   const beforeCommit = nameUpdate
-    ? async () => {
+    ? async ({ remainingMs }: { remainingMs: number }) => {
+        const deadlineMs = Math.min(CLERK_NAME_UPDATE_DEADLINE_MS, remainingMs);
+        if (deadlineMs < MIN_CLERK_TRY_MS) {
+          throw new ClerkUpdateError("not-sent", new Error(`only ${remainingMs}ms left in the transaction`));
+        }
         try {
-          await withClerkRetry(() => clerkClient().users.updateUser(clerkId, nameUpdate), {
-            deadlineMs: CLERK_NAME_UPDATE_DEADLINE_MS,
-          });
+          await withClerkRetry(() => clerkClient().users.updateUser(clerkId, nameUpdate), { deadlineMs });
         } catch (error) {
-          throw new ClerkUpdateError(error);
+          throw new ClerkUpdateError(clerkOutcome(error), error);
         }
       }
     : undefined;
@@ -132,7 +172,18 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
     return Response.json({ success: true, user: formatUserResponse(user) });
   } catch (error) {
     if (error instanceof ClerkUpdateError) {
-      console.error(`[user/me] Clerk name update failed for ${clerkId}; nothing saved:`, error.cause);
+      if (error.outcome === "rejected") {
+        console.warn(`[user/me] Clerk rejected the name for ${clerkId}; nothing saved:`, error.cause);
+        return jsonError(400, clerkRejection(error.cause));
+      }
+      if (error.outcome === "unknown") {
+        console.error(
+          `[user/me] Clerk didn't answer in time for ${clerkId}; database rolled back, the name may still change in Clerk:`,
+          error.cause,
+        );
+      } else {
+        console.error(`[user/me] Clerk name update ${error.outcome} for ${clerkId}; nothing saved:`, error.cause);
+      }
       return jsonError(502, "Failed to update profile with auth provider");
     }
     console.error(`[user/me] update failed for user ${userId}:`, error);

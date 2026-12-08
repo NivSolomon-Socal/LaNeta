@@ -182,8 +182,25 @@ describe("withClerkRetry", () => {
 
     it("still retries a brief error that fits within the deadline", async () => {
       const call = failing(clerkError(503));
-      await expect(withClerkRetry(call, { delaysMs: [10], deadlineMs: 1000 })).resolves.toBe("ok");
+      await expect(withClerkRetry(call, { delaysMs: [10], deadlineMs: 2000 })).resolves.toBe("ok");
       expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't start a retry that would have less than minTryMs left after its wait", async () => {
+      const { waits, options } = recorder({ delaysMs: [1000] });
+      const error = clerkError(503);
+      const call = failing(error);
+      // 1000ms wait leaves ~500ms of 1500: under the default 1000ms minimum.
+      await expect(withClerkRetry(call, { ...options, deadlineMs: 1500 })).rejects.toBe(error);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(waits).toEqual([]);
+    });
+
+    it("starts the retry when enough time is left after the wait", async () => {
+      const { waits, options } = recorder({ delaysMs: [1000] });
+      const call = failing(clerkError(503));
+      await expect(withClerkRetry(call, { ...options, deadlineMs: 2500 })).resolves.toBe("ok");
+      expect(waits).toEqual([1000]);
     });
 
     it("doesn't start a retry whose wait would end after the deadline: throws the last error", async () => {

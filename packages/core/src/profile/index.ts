@@ -4,4 +4,11 @@ export {
   type ProfileUpdate,
   type TrackingInput,
 } from "./validation";
-export { clerkNameUpdate, saveTracking, toggleAlerts, updateProfile, type UpdateProfileOptions } from "./service";
+export {
+  clerkNameUpdate,
+  saveTracking,
+  toggleAlerts,
+  updateProfile,
+  type BeforeCommitContext,
+  type UpdateProfileOptions,
+} from "./service";

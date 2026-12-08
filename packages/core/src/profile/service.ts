@@ -18,18 +18,28 @@ export function clerkNameUpdate(input: ProfileUpdate): { firstName?: string; las
  */
 const NO_CONSENT_DEFAULTS = { promotions: false } as const;
 
+export type BeforeCommitContext = {
+  /**
+   * How long beforeCommit may take, in ms: what is left of the transaction's timeout,
+   * less a margin for the commit. Time spent waiting for row locks is already taken
+   * out, so a caller that stays within it never has the transaction expire under it.
+   */
+  remainingMs: number;
+};
+
 export type UpdateProfileOptions = {
   /**
    * Runs inside the transaction, after every write succeeded and before the commit
    * (e.g. pushing the name to Clerk). If it throws, nothing is saved and its error
-   * is rethrown; if a write fails, it never runs.
+   * is rethrown; if a write fails, it never runs. It must finish within remainingMs.
    */
-  beforeCommit?: () => Promise<unknown>;
+  beforeCommit?: (context: BeforeCommitContext) => Promise<unknown>;
 };
 
-// Room for beforeCommit's network call; Prisma's default is 5s. Callers must give
-// that call a shorter time limit (PATCH /me allows Clerk 5s), so it ends before this does.
-const TRANSACTION_TIMEOUT_MS = 10_000;
+// Room for beforeCommit's network call; Prisma's default is 5s.
+export const TRANSACTION_TIMEOUT_MS = 10_000;
+/** Kept free at the end of the transaction for the commit itself. */
+export const COMMIT_MARGIN_MS = 1_000;
 
 /**
  * Saves a partial profile update (user row + preferences) in one transaction
@@ -61,6 +71,8 @@ export async function updateProfile(
   };
 
   return db.$transaction(async (tx) => {
+    // Prisma's timeout runs from about here: the lock waits below count against it.
+    const startedAt = Date.now();
     if (Object.keys(userData).length > 0) {
       await tx.user.update({ where: { id: userId }, data: userData });
     }
@@ -72,7 +84,10 @@ export async function updateProfile(
       });
     }
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
-    await beforeCommit?.();
+    if (beforeCommit) {
+      const remainingMs = Math.max(0, TRANSACTION_TIMEOUT_MS - COMMIT_MARGIN_MS - (Date.now() - startedAt));
+      await beforeCommit({ remainingMs });
+    }
     return user;
   }, { timeout: TRANSACTION_TIMEOUT_MS });
 }

@@ -3,7 +3,7 @@ import { createPrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createUserFromClerk } from "../users/service";
-import { clerkNameUpdate, saveTracking, toggleAlerts, updateProfile } from "./service";
+import { clerkNameUpdate, COMMIT_MARGIN_MS, saveTracking, toggleAlerts, TRANSACTION_TIMEOUT_MS, updateProfile } from "./service";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
@@ -124,6 +124,33 @@ describe("updateProfile with beforeCommit", () => {
     );
     expect(seen).toEqual(["Old"]);
     expect(updated).toMatchObject({ firstName: "Lu", preferences: { amountToBet: 250 } });
+  });
+
+  it("gives it the time left, less the commit margin", async () => {
+    const user = await newUser();
+    let remainingMs = -1;
+    await updateProfile(user.id, { firstName: "Lu" }, { beforeCommit: async (ctx) => void (remainingMs = ctx.remainingMs) }, db);
+    expect(remainingMs).toBeLessThanOrEqual(TRANSACTION_TIMEOUT_MS - COMMIT_MARGIN_MS);
+    expect(remainingMs).toBeGreaterThan(TRANSACTION_TIMEOUT_MS - COMMIT_MARGIN_MS - 1000);
+  });
+
+  it("takes the time spent waiting for the user's row lock out of remainingMs", async () => {
+    const user = await newUser();
+    const lockMs = 1500;
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    // Another transaction holds the user's row for lockMs.
+    const holder = db.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { lastName: "Holder" } });
+      locked();
+      await new Promise((resolve) => setTimeout(resolve, lockMs));
+    });
+    await isLocked;
+
+    let remainingMs = -1;
+    await updateProfile(user.id, { firstName: "Lu" }, { beforeCommit: async (ctx) => void (remainingMs = ctx.remainingMs) }, db);
+    await holder;
+    expect(remainingMs).toBeLessThanOrEqual(TRANSACTION_TIMEOUT_MS - COMMIT_MARGIN_MS - lockMs + 100);
   });
 
   it("saves nothing and rethrows when it throws", async () => {
