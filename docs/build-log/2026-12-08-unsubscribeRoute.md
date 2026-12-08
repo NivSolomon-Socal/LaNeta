@@ -65,7 +65,7 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 ## Calls made by Claude
 - `oddsAlerts` stays on, as in laneta-server, although the Resend webhook (#27) turns all five off on a hard bounce or complaint. Asked the user; not answered yet (2026-12-08).
 - Upsert instead of `update`, and `status: ACTIVE` filter (2026-12-08).
-- Branch named `unsubscribeRoute` by the user (no kebab case); this file uses `unsubscribe-route` (2026-12-08).
+- Branch named `unsubscribeRoute` by the user (camel case, unlike the other branches) (2026-12-08).
 
 ## Changelog
 
