@@ -75,11 +75,22 @@ This rule replaces any "never merge" wording elsewhere in this file or in the pr
 Run each functionality (e.g. auth, onboarding, rewards) through the `/migrate` skill, which holds the step-by-step procedure. The rules it enforces:
 
 - Present the plan, then wait for approval.
-- **Independent PRs only.** Branch from an up-to-date `main`; every PR targets `main` and can be merged on its own. Never stack a branch on another unmerged branch.
-- If a functionality depends on work that isn't merged into `main` yet, don't start it on top of that work: tell the user and pick something else (`/next`), or wait for the dependency to merge.
+- **Independent PRs by default.** Branch from an up-to-date `main`; every PR targets `main` and can be merged on its own.
+- If a functionality depends on work that isn't merged into `main` yet, tell the user and either pick something else (`/next`), wait for the dependency to merge, or, only when the conditions below hold, propose a stacked branch.
+- **Stacked branch (exception, only when needed).** A branch may be based on another functionality's unmerged branch only when all of these hold:
+  1. **Needed:** it uses code that exists only on that branch, and that branch has an open PR into `main`. Convenience doesn't count; neither does a dependency that could be avoided.
+  2. **Approved each time:** propose it naming the base branch and its PR, and create it only after the user says yes.
+  3. **One level:** the base branch is itself based on `main`, never on another stacked branch.
+
+  Working on a stacked branch:
+  - Create it from the base: `git switch -c <name> origin/<base>`. Record the base in the build-log entry's status table (**Stacked on**: `<base>` (#<n>)). Build, test, document and push as usual.
+  - **No PR until the base PR is merged.** Every PR still targets `main` and contains only its own functionality, so `/pr-check` and reviews work the same.
+  - **The base PR must be merged with a merge commit, not a squash.** Before merging a PR that another branch is stacked on, say so and use a merge commit. If it was squashed anyway, rebuild the stacked branch from `main` (a new branch with its own commits cherry-picked), after approval.
+  - **Base changes during review:** bring them in by merging the base into the stacked branch. That is a merge, so it needs approval like any other.
+  - **After the base merges:** merge `main` into the stacked branch (with approval), run `/verify` and `/pr-check`, then ask before opening its PR into `main`.
 - Name the branch after the functionality, **without a `feat/` prefix** (e.g. `auth`, `onboarding`).
 - Implement with tests, verify, document the step with `/build-log` (writes `docs/build-log/<date>-<branch>.md` and updates the index), update `docs/architecture/current-architecture.md` with `/architecture`, commit and push, and update `MIGRATION.md`.
-- **Check dependencies before opening a PR** (`/pr-check`, part B): the branch contains the latest `main`, holds only this functionality's commits, and everything it uses already exists on `main` or in the branch itself. If the check fails, don't open the PR; report the blocker.
+- **Check dependencies before opening a PR** (`/pr-check`, part B): the branch contains the latest `main`, holds only this functionality's commits, and everything it uses already exists on `main` or in the branch itself. If the check fails, don't open the PR; report the blocker. A stacked branch fails it until its base is merged and `main` is merged in (`/pr-check`, part D).
 - **Ask before opening a pull request.** Open it only after the user says yes, always with base `main`. **Never merge it.**
 
 ### Unit tests for every merged functionality
