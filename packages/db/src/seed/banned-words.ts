@@ -16,8 +16,8 @@ type Language = "es" | "en" | "pt" | "both";
  * Only clear insults, slurs, sexual vulgarity, threats and spam belong here:
  * a match refuses the comment outright. Words that are often harmless in
  * sports talk ("perro", "retrasado", "coger", "polla", "porra", "chingón",
- * "retardo")
- * are left to AI moderation.
+ * "retardo") are left to AI moderation, and insults are listed by their exact
+ * forms where a `*` would also catch nouns ("estupidez", "idiotez", "boludez").
  *
  * Starts from laneta-server/prisma/seeds/bannedWords.js; RETIRED_BANNED_WORDS
  * lists the entries of that list taken out.
@@ -30,9 +30,11 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
       "malparid*", "malnacid*", "gonorrea", "gonorreas", "mamaguev*", "mamahuev*", "mamabicho*",
       "mamon", "mamona", "mamones", "mamonas", "mamaverga*", "ojete", "ojetes",
       "huevon", "huevona", "huevones", "huevonas", "guevon", "guevona", "guevones", "webon", "webona", "webones",
-      "baboso", "babosa", "babosos", "babosas", "idiot*", "imbecil*", "estupid*", "tarad*", "mogolic*",
+      "baboso", "babosa", "babosos", "babosas", "idiota", "idiotas", "imbecil", "imbeciles",
+      "estupido", "estupida", "estupidos", "estupidas", "tarado", "tarada", "tarados", "taradas",
+      "mogolico", "mogolica", "mogolicos", "mogolicas",
       "subnormal", "subnormales", "retrasado mental", "retrasada mental", "retrasados mentales",
-      "bolud*", "pelotud*", "conchud*", "cojudo", "cojuda", "cojudos", "cojudas", "cerote", "cerotes",
+      "boludo", "boluda", "boludos", "boludas", "pelotudo", "pelotuda", "pelotudos", "pelotudas", "conchud*", "cojudo", "cojuda", "cojudos", "cojudas", "cerote", "cerotes",
       "gilipollas", "soplapollas", "lameculos", "cornudo", "cornuda", "cornudos", "cornudas",
       "naco", "naca", "nacos", "nacas", "zorra", "zorras", "zorrita", "zorritas", "perra", "perras",
       "piruja", "pirujas", "ramera", "rameras", "puñetas", "puñeta", "puñetero", "puñetera",
@@ -93,7 +95,7 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
       "i will kill you", "i'll kill you", "ill kill you",
     ],
     slurs: [
-      "tranny", "trannies", "spic", "spics", "wetback*", "beaner*", "chink", "chinks", "kike", "kikes",
+      "tranny", "trannies", "spic", "spics", "wetback*", "beaner*", "chinks", "kike", "kikes",
       "dyke", "dykes", "towelhead*", "raghead*", "gook*", "paki", "pakis",
     ],
     spam: ["free money", "buy now", "click here", "dm me", "link in bio", "follow me", "check my profile"],
@@ -122,11 +124,11 @@ export const DEFAULT_BANNED_WORDS: readonly { word: string; language: Language }
  * Entries of laneta-server's list taken out: with whole-word matching they
  * refuse ordinary comments ("mi perro", "partido retrasado", the letter
  * "jota", a "cono", "Indio" as a name, "forro" = lining, "chupar", "gana
- * dinero" on a betting site, Dick Advocaat). Left to AI
+ * dinero" on a betting site, Dick Advocaat, "a chink in the armour"). Left to AI
  * moderation. The seed turns them off in databases that came from laneta-server.
  */
 export const RETIRED_BANNED_WORDS: readonly string[] = [
-  "perro", "jota", "indio", "cono", "forro", "chupar", "retrasado", "punal", "gana dinero", "dick",
+  "perro", "jota", "indio", "cono", "forro", "chupar", "retrasado", "punal", "gana dinero", "dick", "chink",
 ];
 
 /**

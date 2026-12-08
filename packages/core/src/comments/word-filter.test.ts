@@ -81,6 +81,9 @@ describe("blocking", () => {
     "únete a mi grupo vip",
     "ｐｕｔａ",
     "pu​ta",
+    "eres un estúpido",
+    "idiotas todos",
+    "qué boludo",
   ])("blocks %j", (text) => {
     expect(blocked(text)).toBe(true);
   });
@@ -126,6 +129,12 @@ describe("ordinary comments pass", () => {
     "El técnico se va a la Serie A",
     "Qué putt tan largo en el golf",
     "La afición está muy caliente hoy",
+    "Qué estupidez de jugada",
+    "Es una idiotez cambiar al portero",
+    "Qué boludez de penal",
+    "Esa expulsión es una pelotudez",
+    "There's a chink in their armour",
+    "Imbecilidad total del VAR",
   ])("passes %j", (text) => {
     expect(findBannedWord(text, matcher)).toBeNull();
   });
