@@ -2,7 +2,7 @@ import { prisma, type PrismaClient } from "@laneta/db";
 import { AUTH_USER_SELECT, type AuthUser } from "../users/select";
 import type { ProfileUpdate, TrackingInput } from "./validation";
 
-/** Fields of ProfileUpdate that Clerk also stores; the route pushes them to Clerk before updateProfile commits. */
+/** Fields of ProfileUpdate that Clerk also stores; the route pushes them to Clerk before calling updateProfile. */
 export function clerkNameUpdate(input: ProfileUpdate): { firstName?: string; lastName?: string } | null {
   const update = {
     ...(input.firstName !== undefined && { firstName: input.firstName }),
@@ -18,38 +18,16 @@ export function clerkNameUpdate(input: ProfileUpdate): { firstName?: string; las
  */
 const NO_CONSENT_DEFAULTS = { promotions: false } as const;
 
-export type BeforeCommitContext = {
-  /**
-   * How long beforeCommit may take, in ms: what is left of the transaction's timeout,
-   * less a margin for the commit. Time spent waiting for row locks is already taken
-   * out, so a caller that stays within it never has the transaction expire under it.
-   */
-  remainingMs: number;
-};
-
-export type UpdateProfileOptions = {
-  /**
-   * Runs inside the transaction, after every write succeeded and before the commit
-   * (e.g. pushing the name to Clerk). If it throws, nothing is saved and its error
-   * is rethrown; if a write fails, it never runs. It must finish within remainingMs.
-   */
-  beforeCommit?: (context: BeforeCommitContext) => Promise<unknown>;
-};
-
-// Room for beforeCommit's network call; Prisma's default is 5s.
-export const TRANSACTION_TIMEOUT_MS = 10_000;
-/** Kept free at the end of the transaction for the commit itself. */
-export const COMMIT_MARGIN_MS = 1_000;
-
 /**
  * Saves a partial profile update (user row + preferences) in one transaction
  * and returns the updated user. Creates the preferences row if it's missing
- * (laneta-server answered 500 in that case).
+ * (laneta-server answered 500 in that case). The transaction holds only these
+ * writes: callers make any network call (e.g. Clerk) before calling this, so
+ * row locks and the pooled connection are held for milliseconds.
  */
 export async function updateProfile(
   userId: string,
   input: ProfileUpdate,
-  { beforeCommit }: UpdateProfileOptions = {},
   db: PrismaClient = prisma,
 ): Promise<AuthUser> {
   const userData = {
@@ -71,8 +49,6 @@ export async function updateProfile(
   };
 
   return db.$transaction(async (tx) => {
-    // Prisma's timeout runs from about here: the lock waits below count against it.
-    const startedAt = Date.now();
     if (Object.keys(userData).length > 0) {
       await tx.user.update({ where: { id: userId }, data: userData });
     }
@@ -83,13 +59,8 @@ export async function updateProfile(
         create: { userId, ...NO_CONSENT_DEFAULTS, ...prefData },
       });
     }
-    const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
-    if (beforeCommit) {
-      const remainingMs = Math.max(0, TRANSACTION_TIMEOUT_MS - COMMIT_MARGIN_MS - (Date.now() - startedAt));
-      await beforeCommit({ remainingMs });
-    }
-    return user;
-  }, { timeout: TRANSACTION_TIMEOUT_MS });
+    return tx.user.findUniqueOrThrow({ where: { id: userId }, select: AUTH_USER_SELECT });
+  });
 }
 
 /**

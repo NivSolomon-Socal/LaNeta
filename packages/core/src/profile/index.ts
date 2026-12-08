@@ -9,6 +9,4 @@ export {
   saveTracking,
   toggleAlerts,
   updateProfile,
-  type BeforeCommitContext,
-  type UpdateProfileOptions,
 } from "./service";

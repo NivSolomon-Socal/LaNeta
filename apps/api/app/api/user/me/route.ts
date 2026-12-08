@@ -3,40 +3,31 @@ import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
-import {
-  ClerkDeadlineError,
-  clerkClient,
-  clerkUserExists,
-  clerkUserInputFromUser,
-  MIN_CLERK_TRY_MS,
-  withClerkRetry,
-} from "@/lib/clerk";
+import { ClerkDeadlineError, clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 /**
- * The most PATCH waits for Clerk's name update, retries included. It is also capped
- * by the time left in updateProfile's transaction (remainingMs), so a slow Clerk or
- * a wait for the user's row lock rolls back cleanly (502) instead of the transaction
- * expiring under it (500).
+ * The most PATCH waits for Clerk's name update, retries included. Clerk is called
+ * before updateProfile opens its transaction, so this wait holds no row lock or
+ * database connection.
  */
 const CLERK_NAME_UPDATE_DEADLINE_MS = 5_000;
 
 /**
- * What happened to the name change in Clerk. In every case the transaction is
- * rolled back, so none of the request's fields are saved in our database.
+ * What happened to the name change in Clerk. In every case the database is never
+ * written, so none of the request's fields are saved there.
  * - rejected: Clerk refused the name (400/422): not applied anywhere.
  * - failed: Clerk failed (other errors, retries used up): not applied.
- * - not-sent: too little time left in the transaction to try: not applied.
  * - unknown: Clerk didn't answer in time. The request may still be applied in Clerk,
  *   and its user.updated webhook would then save the name (only the name).
  *   Sending the same PATCH again is safe and leaves everything consistent.
  */
-type ClerkOutcome = "rejected" | "failed" | "not-sent" | "unknown";
+type ClerkOutcome = "rejected" | "failed" | "unknown";
 
-/** The Clerk step failed inside PATCH's transaction, which is then rolled back. */
+/** The Clerk step failed, before PATCH wrote anything to the database. */
 class ClerkUpdateError extends Error {
   constructor(
     readonly outcome: ClerkOutcome,
@@ -112,18 +103,19 @@ export const GET = withAuth(
  * firstName, lastName, phoneNumber (new), timeZone, language, existingAccounts,
  * amountToBet, timeToSpendMinutes, alerts, emailPreferences.
  *
- * One database transaction holds the whole update. A name change is pushed to Clerk
- * as its last step, after every write succeeded and before the commit. Brief Clerk
- * errors (429, 5xx, network) are retried (withClerkRetry), within the smaller of
- * CLERK_NAME_UPDATE_DEADLINE_MS and the time left in the transaction. Then:
- * - Clerk refuses the name (400/422) → rollback, 400 with Clerk's message.
- * - Clerk fails, or too little time is left to try → rollback, 502: nothing saved anywhere.
- * - Clerk doesn't answer in time → rollback, 502. The name may still change in Clerk,
- *   and then in our database through the user.updated webhook; the other fields don't.
- *   Retrying the same request is safe.
- * - a write fails → Clerk is never called and we answer 500.
- * - Clerk succeeds but the commit fails (rare) → 500; Clerk's user.updated webhook
- *   still mirrors the name into the database.
+ * A name change is pushed to Clerk first; only after Clerk accepts it does one short
+ * database transaction save the whole update. The transaction never waits on the
+ * network, so it holds row locks and a pooled connection for milliseconds. Brief
+ * Clerk errors (429, 5xx, network) are retried (withClerkRetry) within
+ * CLERK_NAME_UPDATE_DEADLINE_MS. Then:
+ * - Clerk refuses the name (400/422) → 400 with Clerk's message; nothing saved.
+ * - Clerk fails → 502; nothing saved anywhere.
+ * - Clerk doesn't answer in time → 502; nothing saved in our database. The name may
+ *   still change in Clerk, and then in our database through the user.updated webhook;
+ *   the other fields don't. Retrying the same request is safe.
+ * - Clerk succeeds but the database write fails (rare) → 500. The name is changed in
+ *   Clerk and its user.updated webhook mirrors it into the database; the request's
+ *   other fields aren't saved. Retrying the same request is safe.
  * We write the name here too, so the response already shows the change.
  *
  * Rate limited to 10 requests a minute per user (laneta-server's sensitiveRateLimit,
@@ -153,22 +145,18 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
   if (!validation.ok) return validationError(validation.details);
 
   const nameUpdate = clerkNameUpdate(validation.data);
-  const beforeCommit = nameUpdate
-    ? async ({ remainingMs }: { remainingMs: number }) => {
-        const deadlineMs = Math.min(CLERK_NAME_UPDATE_DEADLINE_MS, remainingMs);
-        if (deadlineMs < MIN_CLERK_TRY_MS) {
-          throw new ClerkUpdateError("not-sent", new Error(`only ${remainingMs}ms left in the transaction`));
-        }
-        try {
-          await withClerkRetry(() => clerkClient().users.updateUser(clerkId, nameUpdate), { deadlineMs });
-        } catch (error) {
-          throw new ClerkUpdateError(clerkOutcome(error), error);
-        }
-      }
-    : undefined;
 
   try {
-    const user = await updateProfile(userId, validation.data, { beforeCommit });
+    if (nameUpdate) {
+      try {
+        await withClerkRetry(() => clerkClient().users.updateUser(clerkId, nameUpdate), {
+          deadlineMs: CLERK_NAME_UPDATE_DEADLINE_MS,
+        });
+      } catch (error) {
+        throw new ClerkUpdateError(clerkOutcome(error), error);
+      }
+    }
+    const user = await updateProfile(userId, validation.data);
     return Response.json({ success: true, user: formatUserResponse(user) });
   } catch (error) {
     if (error instanceof ClerkUpdateError) {
@@ -178,7 +166,7 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
       }
       if (error.outcome === "unknown") {
         console.error(
-          `[user/me] Clerk didn't answer in time for ${clerkId}; database rolled back, the name may still change in Clerk:`,
+          `[user/me] Clerk didn't answer in time for ${clerkId}; nothing saved in the database, the name may still change in Clerk:`,
           error.cause,
         );
       } else {
@@ -186,7 +174,14 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
       }
       return jsonError(502, "Failed to update profile with auth provider");
     }
-    console.error(`[user/me] update failed for user ${userId}:`, error);
+    if (nameUpdate) {
+      console.error(
+        `[user/me] update failed for user ${userId} after Clerk accepted the name; the user.updated webhook will sync the name:`,
+        error,
+      );
+    } else {
+      console.error(`[user/me] update failed for user ${userId}:`, error);
+    }
     return jsonError(500, "Failed to update user");
   }
 }

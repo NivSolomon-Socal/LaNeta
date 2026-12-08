@@ -39,24 +39,12 @@ vi.mock("@/lib/clerk", async (importOriginal) => {
   };
 });
 
-// Lets a test pretend the transaction has little time left when the Clerk step starts.
-const transactionTime = vi.hoisted(() => ({ remainingMs: undefined as number | undefined }));
+// Real updateProfile behind a spy, so tests can check when it runs or make it fail.
+const updateProfileSpy = vi.hoisted(() => ({ fn: undefined as unknown as import("vitest").Mock }));
 vi.mock("@laneta/core/profile", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@laneta/core/profile")>();
-  return {
-    ...actual,
-    updateProfile: (...[userId, input, options = {}, ...rest]: Parameters<typeof actual.updateProfile>) =>
-      actual.updateProfile(
-        userId,
-        input,
-        {
-          beforeCommit: options.beforeCommit
-            ? (ctx) => options.beforeCommit!({ remainingMs: transactionTime.remainingMs ?? ctx.remainingMs })
-            : undefined,
-        },
-        ...rest,
-      ),
-  };
+  updateProfileSpy.fn = vi.fn(actual.updateProfile);
+  return { ...actual, updateProfile: (...args: Parameters<typeof actual.updateProfile>) => updateProfileSpy.fn(...args) };
 });
 
 const { GET, PATCH } = await import("./route");
@@ -88,7 +76,7 @@ beforeEach(() => {
   setEmailEnv();
   outbox.reset();
   delete process.env.RATE_LIMIT_ENABLED;
-  transactionTime.remainingMs = undefined;
+  updateProfileSpy.fn.mockClear();
   setRateLimiter(new MemoryRateLimiter());
 });
 afterEach(async () => {
@@ -346,6 +334,50 @@ describe("PATCH /api/user/me", () => {
     expect((await res.json()).user).toMatchObject({ firstName: "Lu", lastName: "Diaz", alerts: false });
   });
 
+  it("calls Clerk before opening the transaction, so no row lock is held during the call", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    const order: string[] = [];
+    updateUser.mockImplementation(async () => {
+      order.push("clerk");
+      return {};
+    });
+    const real = updateProfileSpy.fn.getMockImplementation()!;
+    updateProfileSpy.fn.mockImplementationOnce((...args: unknown[]) => {
+      order.push("db");
+      return real(...args);
+    });
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 77 }), routeCtx);
+    expect(res.status).toBe(200);
+    expect(order).toEqual(["clerk", "db"]);
+  });
+
+  it("doesn't touch the database when Clerk fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockRejectedValue(new ClerkAPIResponseError("Not Found", { data: [], status: 404 }));
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
+    expect(res.status).toBe(502);
+    expect(updateProfileSpy.fn).not.toHaveBeenCalled();
+  });
+
+  it("500 when Clerk accepts the name but the database write fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockResolvedValue({});
+    updateProfileSpy.fn.mockRejectedValueOnce(new Error("db down"));
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ success: false, error: "Failed to update user" });
+    expect(updateUser).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]?.[0]).toContain("after Clerk accepted the name");
+  });
+
   it("retries a brief Clerk error on the name change, then saves", async () => {
     const user = await createTestUser();
     signInAs(user.clerkId);
@@ -390,20 +422,6 @@ describe("PATCH /api/user/me", () => {
     const res = await PATCH(patchRequest({ firstName: "Lu" }), routeCtx);
     expect(res.status).toBe(502);
     expect(updateUser).toHaveBeenCalledTimes(1);
-  });
-
-  it("doesn't call Clerk when too little of the transaction is left: 502, nothing saved", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const user = await createTestUser();
-    signInAs(user.clerkId);
-    transactionTime.remainingMs = 300;
-
-    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
-    expect(res.status).toBe(502);
-    expect(updateUser).not.toHaveBeenCalled();
-    expect(error.mock.calls[0]?.[0]).toContain("not-sent");
-    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
-    expect(row.preferences?.amountToBet).not.toBe(999);
   });
 
   it("502 and nothing saved when Clerk doesn't answer in time; no other try is sent", async () => {
