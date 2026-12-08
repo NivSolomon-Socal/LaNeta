@@ -7,7 +7,7 @@
 | **PR** | [#54](https://github.com/NivSolomon-Socal/LaNeta/pull/54) → `main` |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `3e5cdb7` unsubscribeRoute: architecture and MIGRATION.md - POST /api/unsubscribe |
+| **Last logged commit** | `10e30e3` unsubscribeRoute: build log - PR #54 opened |
 | **Tests** | db 2, redis 38, core 179, api 152 (2026-12-08) |
 | **Depends on** | email (#26, merged 2026-12-08: `@laneta/core/email` and its unsubscribe token), db-changes (`User.status`) |
 | **Stacked on** | was stacked on `email` (#26); rebuilt from `main` after #26 merged on 2026-12-08, before the first commit |
@@ -72,7 +72,7 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 ### 2026-12-08: PR opened
 - **Why:** `/pr-check` passed (independent, based on `main` at `4afebbe`, no code shared with other open PRs). **Asked by:** the user.
 - **Changed:** branch pushed; PR #54 into `main`. `MIGRATION.md` Unsubscribe row `branch` → `pr`.
-- **Commits:** the docs commit that records this (no code change).
+- **Commits:** `10e30e3` unsubscribeRoute: build log - PR #54 opened (docs and `MIGRATION.md` only)
 
 ### 2026-12-08: first version
 - **Why:** email step 3. **Asked by:** the user.
@@ -93,6 +93,7 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 Commits, oldest first:
 - `7778cd1` 2026-12-08 unsubscribeRoute: POST /api/unsubscribe with laneta-server's signed links
 - `3e5cdb7` 2026-12-08 unsubscribeRoute: architecture and MIGRATION.md - POST /api/unsubscribe
+- `10e30e3` 2026-12-08 unsubscribeRoute: build log - PR #54 opened
 
 ## Verification
 All workspaces pass (db 2, redis 38, core 179, api 152); live checks as in the Changelog entry.
