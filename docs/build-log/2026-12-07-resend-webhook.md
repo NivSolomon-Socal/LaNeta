@@ -7,8 +7,8 @@
 | **PR** | [#27](https://github.com/NivSolomon-Socal/LaNeta/pull/27) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `954febc` resend-webhook: architecture - svix-id dedup in Redis |
-| **Tests** | db 2, redis 38, core 143, api 156 (2026-12-08; counts include `main` merged in) |
+| **Last logged commit** | `9117723` resend-webhook: architecture - 409 for a delivery still being handled |
+| **Tests** | db 2, redis 38, core 143, api 159 (2026-12-08; counts include `main` merged in) |
 | **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`) and redis (#8, shared Redis client), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
 ## Why
@@ -37,6 +37,7 @@ Step 2 of the email migration (step 1: `email` #26, signup emails; step 3: unsub
 - A database error answered 2xx, so Resend never retries. Tested (500, and the retry succeeds).
 - Suppression failing because a user has no preferences row. Tested.
 - Redis being down blocking or dropping events. Tested: without a store, or with Redis unreachable, every delivery is handled.
+- An event lost because a redelivery was acknowledged while the first attempt was still running and then failed or crashed. Tested: that redelivery answers 409, and a retry after a crashed attempt's claim expires is handled.
 
 ## Design
 ### Route (`apps/api/app/api/webhooks/resend/route.ts`)
@@ -44,8 +45,10 @@ Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.par
 
 ### Dedup (`apps/api/lib/webhook-dedup.ts`)
 Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature check so unsigned requests can't claim ids:
-- `SET webhook:svix:<id> 1 NX EX 300`. Taken: `200 { received: true, skipped: "duplicate" }`.
-- Handled (including `skipped` outcomes): the key is extended to 24h.
+- `SET webhook:svix:<id> processing NX EX 300`. If the id is taken, its value decides:
+  - `done` (or laneta-server's `1`): handled in the last 24h → `200 { received: true, skipped: "duplicate" }`.
+  - `processing`: an earlier attempt is still running, or crashed → `409 Delivery already being handled`, so Resend retries later. laneta-server answered 200 here, which loses the event if that attempt then fails or never finishes. A crashed attempt's claim expires after 5 min, and the next retry (Resend retries for hours) is handled.
+- Handled (including `skipped` outcomes): the key is set to `done` for 24h.
 - Answering 500: the key is deleted so Resend's retry is handled.
 - Fails open: `REDIS_URL` unset, Redis down or a command error (the shared client gives up after 1s) → the delivery is handled; extend/release errors are logged, never thrown. Every write stays safe to repeat, so this only costs repeated work.
 - `DedupStore` interface with `RedisDedupStore` and `MemoryDedupStore`; `setDedupStore` swaps it in tests, like `setRateLimiter`.
@@ -76,8 +79,22 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - `@laneta/core/email-events` is its own subpath, so this PR doesn't depend on `email` (#26) (2026-12-07; in the approved plan).
 - Dedup lives in `apps/api/lib` (next to the rate limiter), not in `@laneta/redis` or core: it is HTTP-delivery logic (2026-12-08; approved with the plan).
 - Same key format as laneta-server (`webhook:svix:<id>`) and the same TTLs (2026-12-08; approved).
+- 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+### 2026-12-08: 409 for a delivery still being handled
+- **Why:** the pre-review check of #27 (asked by the user) found that the dedup answered 200 "duplicate" to a redelivery while the first attempt was still running. If that attempt then failed (500) or the process crashed, Resend had already stopped retrying and the event was lost, e.g. a complaint, so the user kept getting email. Same flaw as laneta-server. **Asked by:** the user ("make the explained fix on resend-webhook").
+- **Changed:** the key holds `processing` while claimed and `done` once handled; `done` → 200 duplicate, `processing` → 409 so Resend retries; a key from laneta-server (`1`) counts as handled.
+- **Commits:** `99d462a` resend-webhook: retry-later (409) for a delivery still being handled
+  `9117723` resend-webhook: architecture - 409 for a delivery still being handled
+- **Files:** `apps/api/lib/webhook-dedup.ts` + test, `apps/api/app/api/webhooks/resend/route.ts` + test, `docs/architecture/current-architecture.md`.
+- **Tests:** api 156 → 159: dedup stores report `processing` then `done` (real Redis and memory), a laneta-server key counts as handled; route: a repeat while in progress answers 409 and writes nothing, a crashed attempt's retry is handled once its claim expires.
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 143, api 159), `pnpm build` ✅. Live on the production build with real Redis: `processing` → 409, `done` → 200 duplicate, free → handled and the key set to `done` with a 24h TTL.
+
+### 2026-12-08: pre-review check
+- **Why:** check and test #27 before code review. **Asked by:** the user.
+- **Checked:** PR checks clean (up to date with `main`, only this branch's commits, no migrations, no leftovers or secrets, lockfile matches). Live on the production build with the test DB and Redis: signed `delivered` / `opened` / `complained` → 200 with the `EmailLog` and preferences updated; same `svix-id` → `skipped: "duplicate"`; wrong secret or missing headers → 400; 150 webhook calls from one IP all 200 with no rate-limit headers, while `/api/user/me` from one IP hit 429 after 100. Found the in-progress duplicate issue fixed above.
+
 ### 2026-12-08: dedup deliveries by svix-id in Redis
 - **Why:** a review of the branch's rate limits and retries (asked by the user) found the Redis dedup was waiting on #8, which is now merged. Without it, a redelivered complaint or hard bounce turned preferences off again after the user re-enabled them. **Asked by:** the user ("check if the branch implements correct rate-limits & retries", then approved the fix).
 - **Changed:** the route claims each `svix-id` in Redis as laneta-server did; duplicates answer `skipped: "duplicate"`. The rest of the review found nothing to change: webhooks stay exempt from the general rate limit (as in laneta-server; bursts from Resend), the signature is checked before any DB work, 500 on unexpected errors makes Resend retry, and writes are safe to repeat.
@@ -121,8 +138,12 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
   - `bb98b88` 2026-12-07 Merge origin/main into resend-webhook
   - `aba825f` 2026-12-08 resend-webhook: dedup deliveries by svix-id in Redis
   - `954febc` 2026-12-08 resend-webhook: architecture - svix-id dedup in Redis
+  - `88922f6` 2026-12-08 resend-webhook: build log - svix-id dedup in Redis
+  - `99d462a` 2026-12-08 resend-webhook: retry-later (409) for a delivery still being handled
+  - `9117723` 2026-12-08 resend-webhook: architecture - 409 for a delivery still being handled
 
 ## Verification
+- 2026-12-08 (409 fix): `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 159, `pnpm build` ✅; live check with real Redis as in the Changelog.
 - 2026-12-08: install ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 156, `pnpm build` ✅. Dedup tested against a real local Redis (DB 15) and an unreachable one.
 - 2026-12-07: install (frozen lockfile) ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / core 143 / api 96, `pnpm build` ✅ (`ƒ /api/webhooks/resend`).
 - Core (real test DB): each event type; late `sent` and `delivered`, bounced vs failed, repeated open/click/delivered; missing `created_at`; tag fallback with and without a stored id; no matching log; no `email_id` / malformed; ignored types write nothing; Permanent vs Transient bounce; complaint; missing preferences row.
