@@ -42,7 +42,7 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 - `unsubscribeUser(uid, token, { db? })` (`unsubscribe-user.ts`) returns `invalid_token`, `not_found` or `unsubscribed`.
   1. `verifyUnsubscribeToken` (constant-time compare; throws `EmailConfigError` without `UNSUBSCRIBE_SECRET`).
   2. Finds the user with `status: ACTIVE`; a deleted or unknown user is `not_found`.
-  3. Upserts `UserPreferences` with `UNSUBSCRIBE_PREFERENCES` (`alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` = false). Repeating it is harmless.
+  3. Upserts `UserPreferences` with `UNSUBSCRIBE_PREFERENCES` (`alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` = false). Repeating it is harmless. `oddsAlerts` (odds-movement alerts for watchlist bets, in-app and email) stays on, as in laneta-server: decided by the user (2026-12-08).
 - Exported: `unsubscribeUser`, `UNSUBSCRIBE_PREFERENCES`, `UnsubscribeResult`. The token helpers stay internal.
 
 ### API: `POST /api/unsubscribe` (`apps/api/app/api/unsubscribe/route.ts`)
@@ -63,11 +63,14 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 2. Point the client's `/unsubscribe` page at the new API once `apps/client` exists (or the old client, if it stays in use meanwhile).
 
 ## Calls made by Claude
-- `oddsAlerts` stays on, as in laneta-server, although the Resend webhook (#27) turns all five off on a hard bounce or complaint. Asked the user; not answered yet (2026-12-08).
 - Upsert instead of `update`, and `status: ACTIVE` filter (2026-12-08).
 - Branch named `unsubscribeRoute` by the user (camel case, unlike the other branches) (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: `oddsAlerts` stays on (decided)
+- **Why:** open question from review prep: unsubscribe leaves `oddsAlerts` on, while a complaint or hard bounce turns it off. **Asked by:** the user ("keep oddsAlerts on, same as the old server").
+- **Changed:** no code change. `oddsAlerts` gates the odds-movement alerts for watchlist bets (in-app and email, `oddsWatchlistScheduler.js` in laneta-server); unsubscribe keeps leaving it on. Moved from "Calls made by Claude" and Open issues to Design, as decided by the user.
 
 ### 2026-12-08: merged into the Resend webhook branch, PR #55
 - **Why:** steps 2 and 3 of the email feature ship as one PR. **Asked by:** the user.
@@ -103,6 +106,5 @@ Commits, oldest first:
 All workspaces pass (db 2, redis 38, core 179, api 152); live checks as in the Changelog entry.
 
 ## Open issues & follow-ups
-- Decision for the user: should unsubscribe also turn off `oddsAlerts`?
 - The client `/unsubscribe` page (with `apps/client`).
 - `UNSUBSCRIBE_SECRET` is not in the local `apps/api/.env.local`.

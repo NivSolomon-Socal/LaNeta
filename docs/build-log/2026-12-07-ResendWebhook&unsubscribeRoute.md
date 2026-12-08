@@ -7,7 +7,7 @@
 | **PR** | [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) → `main` (was #27, closed by the branch rename; #55 also replaces #54) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `d9bc968` ResendWebhook&unsubscribeRoute: architecture and MIGRATION.md - branch renamed, PR #55 |
+| **Last logged commit** | `e756a3d` ResendWebhook&unsubscribeRoute: MIGRATION.md - oddsAlerts stays on (decided) |
 | **Tests** | db 2, redis 38, core 200, api 178 (2026-12-08; with `email` #26 from `main` and the unsubscribe route merged in) |
 | **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`) and redis (#8, shared Redis client), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
@@ -82,6 +82,11 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+### 2026-12-08: `oddsAlerts` decision recorded
+- **Why:** the user decided unsubscribe keeps `oddsAlerts` on, as in laneta-server. **Asked by:** the user.
+- **Changed:** docs only (`MIGRATION.md`, the unsubscribe step's build log, PR #55's description); see [2026-12-08-unsubscribeRoute.md](2026-12-08-unsubscribeRoute.md).
+- **Commits:** `e756a3d` ResendWebhook&unsubscribeRoute: MIGRATION.md - oddsAlerts stays on (decided)
+
 ### 2026-12-08: unsubscribe route merged in; branch renamed; PR #55
 - **Why:** steps 2 and 3 of the email feature ship as one PR. **Asked by:** the user ("merge 2 branches into 1, both taking care of the same email feature").
 - **Changed:** `unsubscribeRoute` (step 3, PR #54) merged into this branch: `POST /api/unsubscribe` and `unsubscribeUser` in `@laneta/core/email`. Its design lives in [2026-12-08-unsubscribeRoute.md](2026-12-08-unsubscribeRoute.md). No change to the webhook. Conflicts only in docs, both sides kept: the architecture doc (both routes, both core modules, gaps) and the build-log index. #54 closed and `unsubscribeRoute` deleted. The branch was renamed on GitHub from `resend-webhook` to `ResendWebhook&unsubscribeRoute`; GitHub closed #27 because its head branch was renamed (a PR's head can't change), so the work continues in #55.
@@ -159,6 +164,8 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
   - `8413b35` 2026-12-08 Merge origin/main into resend-webhook
   - `c649b98` 2026-12-08 Merge unsubscribeRoute into resend-webhook (merge; brings `7778cd1`, `3e5cdb7`, `469fb12`, `1153807`, `10e30e3`, `ded9238`)
   - `d9bc968` 2026-12-08 ResendWebhook&unsubscribeRoute: architecture and MIGRATION.md - branch renamed, PR #55
+  - `438d3bc` 2026-12-08 ResendWebhook&unsubscribeRoute: build log - unsubscribe route merged in, branch renamed, PR #55
+  - `e756a3d` 2026-12-08 ResendWebhook&unsubscribeRoute: MIGRATION.md - oddsAlerts stays on (decided)
 
 ## Verification
 - 2026-12-08 (unsubscribe route merged in): 9/9 lint + test tasks, db 2 / redis 38 / core 200 / api 178; live run of both routes as in the Changelog.
