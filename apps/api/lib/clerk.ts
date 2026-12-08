@@ -1,4 +1,4 @@
-import { createClerkClient, type ClerkClient, type User, type UserJSON } from "@clerk/backend";
+import { createClerkClient, type ClerkClient, type User } from "@clerk/backend";
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import type { ClerkUserInput, ClerkUserUpdate } from "@laneta/core/users";
 import type { SignupMethod } from "@laneta/db";
@@ -72,30 +72,7 @@ function verifiedPrimaryEmail(
   return primary?.status === "verified" ? primary.address : undefined;
 }
 
-// ---- Webhook payloads (snake_case JSON) ----
-
-function primaryEmailFromJSON(data: UserJSON): string | undefined {
-  return verifiedPrimaryEmail(
-    data.primary_email_address_id,
-    data.email_addresses.map((e) => ({ id: e.id, address: e.email_address, status: e.verification?.status })),
-  );
-}
-
-export function clerkUserInputFromJSON(data: UserJSON): ClerkUserInput | null {
-  const email = primaryEmailFromJSON(data);
-  if (!email) return null;
-  return {
-    clerkId: data.id,
-    email,
-    firstName: data.first_name ?? "",
-    lastName: data.last_name ?? "",
-    imageUrl: data.image_url ?? "",
-    signupMethod: signupMethodFromProvider(data.external_accounts[0]?.provider),
-    referralCode: stringOrUndefined(data.unsafe_metadata?.referralCode),
-  };
-}
-
-// ---- Backend SDK user (camelCase), used by the /me fallback and user.updated ----
+// ---- Backend SDK user (camelCase), used by the webhook and the /me fallback ----
 
 function primaryEmailFromUser(user: User): string | undefined {
   return verifiedPrimaryEmail(
@@ -131,15 +108,15 @@ export function clerkUserUpdateFromUser(user: User): ClerkUserUpdate {
 }
 
 /**
- * The user's current data in Clerk, for user.updated. Webhooks can arrive out of order
- * (a failed delivery is retried for about a day), so an event's own payload may be older
- * than what we already stored; Clerk's current state never is.
+ * The user's current data in Clerk, for user.created and user.updated. Webhooks can arrive
+ * out of order (a failed delivery is retried for about a day), so an event's own payload may
+ * be older than what we already stored; Clerk's current state never is.
  * Null when the user no longer exists in Clerk (its user.deleted event handles it).
- * Other errors (Clerk unreachable) are thrown.
+ * Brief Clerk errors are retried (withClerkRetry); other errors are thrown.
  */
-export async function currentClerkUserUpdate(clerkId: string): Promise<ClerkUserUpdate | null> {
+export async function currentClerkUser(clerkId: string): Promise<User | null> {
   try {
-    return clerkUserUpdateFromUser(await withClerkRetry(() => clerkClient().users.getUser(clerkId)));
+    return await withClerkRetry(() => clerkClient().users.getUser(clerkId));
   } catch (error) {
     if (isClerkAPIResponseError(error) && error.status === 404) return null;
     throw error;

@@ -1,33 +1,15 @@
-import type { User, UserJSON } from "@clerk/backend";
+import type { User } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clerkClient,
   clerkUserExists,
-  clerkUserInputFromJSON,
   clerkUserInputFromUser,
   clerkUserUpdateFromUser,
+  currentClerkUser,
   signupMethodFromProvider,
   withClerkRetry,
 } from "./clerk";
-
-function userJSON(overrides: Partial<UserJSON> = {}): UserJSON {
-  return {
-    id: "user_1",
-    first_name: "Ana",
-    last_name: null,
-    image_url: "https://img/a.png",
-    primary_email_address_id: "em_2",
-    email_addresses: [
-      { id: "em_1", email_address: "other@example.com", verification: { status: "verified" } },
-      { id: "em_2", email_address: "Primary@Example.com", verification: { status: "verified" } },
-    ],
-    external_accounts: [],
-    unsafe_metadata: {},
-    last_sign_in_at: null,
-    ...overrides,
-  } as unknown as UserJSON;
-}
 
 describe("signupMethodFromProvider", () => {
   it.each([
@@ -39,43 +21,6 @@ describe("signupMethodFromProvider", () => {
     [undefined, "email"],
   ])("%s -> %s", (provider, expected) => {
     expect(signupMethodFromProvider(provider)).toBe(expected);
-  });
-});
-
-describe("clerkUserInputFromJSON", () => {
-  it("uses the primary email, empty strings for missing names, and the OAuth provider", () => {
-    const input = clerkUserInputFromJSON(
-      userJSON({
-        external_accounts: [{ provider: "oauth_google" }] as UserJSON["external_accounts"],
-        unsafe_metadata: { referralCode: "REF1" },
-      }),
-    );
-    expect(input).toEqual({
-      clerkId: "user_1",
-      email: "Primary@Example.com",
-      firstName: "Ana",
-      lastName: "",
-      imageUrl: "https://img/a.png",
-      signupMethod: "google",
-      referralCode: "REF1",
-    });
-  });
-
-  it("returns null when there is no primary email, even if another email is verified", () => {
-    expect(clerkUserInputFromJSON(userJSON({ primary_email_address_id: null }))).toBeNull();
-  });
-
-  it.each(["unverified", "expired", undefined])("returns null when the primary email is %s", (status) => {
-    const emails = [{ id: "em_2", email_address: "p@example.com", verification: status ? { status } : null }];
-    expect(clerkUserInputFromJSON(userJSON({ email_addresses: emails } as Partial<UserJSON>))).toBeNull();
-  });
-
-  it("returns null when the user has no email", () => {
-    expect(clerkUserInputFromJSON(userJSON({ email_addresses: [] }))).toBeNull();
-  });
-
-  it("ignores a non-string referral code", () => {
-    expect(clerkUserInputFromJSON(userJSON({ unsafe_metadata: { referralCode: 42 } }))?.referralCode).toBeUndefined();
   });
 });
 
@@ -142,6 +87,28 @@ describe("clerkUserInputFromUser", () => {
       signupMethod: "apple",
       referralCode: undefined,
     });
+  });
+
+  it("uses the primary email and the referral code", () => {
+    const input = clerkUserInputFromUser(sdkUser({ unsafeMetadata: { referralCode: "REF1" } }));
+    expect(input).toMatchObject({ email: "Primary@Example.com", referralCode: "REF1" });
+  });
+
+  it("returns null when there is no primary email, even if another email is verified", () => {
+    expect(clerkUserInputFromUser(sdkUser({ primaryEmailAddressId: null }))).toBeNull();
+  });
+
+  it.each(["unverified", "expired", undefined])("returns null when the primary email is %s", (status) => {
+    const emails = [{ id: "em_2", emailAddress: "p@example.com", verification: status ? { status } : null }];
+    expect(clerkUserInputFromUser(sdkUser({ emailAddresses: emails }))).toBeNull();
+  });
+
+  it("returns null when the user has no email", () => {
+    expect(clerkUserInputFromUser(sdkUser({ emailAddresses: [] }))).toBeNull();
+  });
+
+  it("ignores a non-string referral code", () => {
+    expect(clerkUserInputFromUser(sdkUser({ unsafeMetadata: { referralCode: 42 } }))?.referralCode).toBeUndefined();
   });
 });
 
@@ -286,6 +253,18 @@ describe("withClerkRetry with the real Clerk SDK", () => {
   it("clerkUserExists answers false on 404 without retrying", async () => {
     const fetch = stubFetch(() => json(404, { errors: [{ code: "resource_not_found", message: "not found" }] }));
     await expect(clerkUserExists("user_1")).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("currentClerkUser retries a 503, then returns Clerk's user", async () => {
+    const fetch = stubFetch(() => json(503, { errors: [] }), () => json(200, clerkUser));
+    await expect(currentClerkUser("user_1")).resolves.toMatchObject({ id: "user_1", firstName: "Ana" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("currentClerkUser returns null on 404 without retrying", async () => {
+    const fetch = stubFetch(() => json(404, { errors: [{ code: "resource_not_found", message: "not found" }] }));
+    await expect(currentClerkUser("user_1")).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

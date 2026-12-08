@@ -5,7 +5,7 @@ import {
   linkOrCreateUserFromClerk,
   updateUserFromClerk,
 } from "@laneta/core/users";
-import { clerkUserExists, clerkUserInputFromJSON, currentClerkUserUpdate } from "@/lib/clerk";
+import { clerkUserExists, clerkUserInputFromUser, clerkUserUpdateFromUser, currentClerkUser } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -39,10 +39,19 @@ export async function POST(req: Request): Promise<Response> {
 
   try {
     switch (event.type) {
+      // Both events read Clerk's current user instead of the event payload: deliveries
+      // aren't ordered and a failed one is retried later (for about a day), so a payload
+      // can be older than data we already stored.
       case "user.created": {
-        const input = clerkUserInputFromJSON(event.data);
+        const clerkUser = await currentClerkUser(event.data.id);
+        if (!clerkUser) {
+          // Known case, 200: deleted in Clerk since; there is nothing to create.
+          console.info(`[clerk-webhook] user.created ${event.data.id} (gone from Clerk; ignored)`);
+          break;
+        }
+        const input = clerkUserInputFromUser(clerkUser);
         if (!input) {
-          // Known case, 200: a retry sends the same payload. /me creates the user once the email is verified.
+          // Known case, 200: a retry finds the same. /me creates the user once the email is verified.
           console.warn(`[clerk-webhook] no verified primary email for Clerk user ${event.data.id}; user not created`);
           break;
         }
@@ -53,16 +62,34 @@ export async function POST(req: Request): Promise<Response> {
         break;
       }
       case "user.updated": {
-        // The payload can be older than what we stored (deliveries aren't ordered and a
-        // failed one is retried later), so sync Clerk's current state instead of it.
-        const update = await currentClerkUserUpdate(event.data.id);
-        if (!update) {
+        const clerkUser = await currentClerkUser(event.data.id);
+        if (!clerkUser) {
           // Known case, 200: deleted in Clerk since; its user.deleted event handles our row.
           console.info(`[clerk-webhook] user.updated ${event.data.id} (gone from Clerk; ignored)`);
           break;
         }
-        const user = await updateUserFromClerk(update);
-        console.info(`[clerk-webhook] user.updated ${event.data.id} (${user ? "synced" : "not found"})`);
+        const update = clerkUserUpdateFromUser(clerkUser);
+        if (await updateUserFromClerk(update)) {
+          console.info(`[clerk-webhook] user.updated ${event.data.id} (synced)`);
+          break;
+        }
+        // No row yet: user.created failed and hasn't been retried, and /me hasn't run.
+        // Create it now from the current data; acknowledging without it would lose this
+        // update, since the late user.created can't know about it.
+        const input = clerkUserInputFromUser(clerkUser);
+        if (!input) {
+          // Known case, 200: /me creates the user once the email is verified.
+          console.warn(`[clerk-webhook] user.updated ${event.data.id}: no verified primary email; user not created`);
+          break;
+        }
+        const { created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
+        // Sync again: the row may have been written by user.created or /me from older data
+        // in the meantime, or linked by email; this also sets the last sign-in.
+        // A row we keep as deleted stays unchanged (updateUserFromClerk skips it).
+        const synced = await updateUserFromClerk(update);
+        console.info(
+          `[clerk-webhook] user.updated ${event.data.id} (${created ? "created" : "already existed or linked"}, ${synced ? "synced" : "row is deleted; unchanged"})`,
+        );
         break;
       }
       case "user.deleted": {
