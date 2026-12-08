@@ -55,7 +55,8 @@ function userEmailHeaders(emailLogId: string, unsubscribeUrl: string): Record<st
  * failed with the error) and throws EmailSendError when Resend refuses it.
  * Failures a retry can fix (network, timeout, Resend 5xx or rate limit) are
  * retried with backoff (deps.retry), reusing the same row, payload and
- * idempotency key. The key is per user, so neither a retry nor a repeated call
+ * idempotency key. A status the Resend webhook already recorded is kept: if it
+ * reported the email before our last attempt failed, the email counts as sent. The key is per user, so neither a retry nor a repeated call
  * within Resend's 24h window sends it twice.
  */
 export async function sendWelcomeEmail(user: SignupEmailUser, deps: EmailDeps = {}): Promise<{ emailLogId: string; resendId: string }> {
@@ -101,19 +102,36 @@ export async function sendWelcomeEmail(user: SignupEmailUser, deps: EmailDeps = 
     { ...deps.retry, idempotencyKey: `welcome:${user.id}` },
   );
 
+  // Each write applies only while the row is still "queued". The Resend webhook
+  // (/api/webhooks/resend) may already have moved it forward, e.g. to "delivered",
+  // and its status must not go backwards.
   if (!result.ok) {
     const error = result.attempts > 1 ? `${result.error} (after ${result.attempts} attempts)` : result.error;
-    await db.emailLog.update({
-      where: { id: emailLog.id },
+    const { count } = await db.emailLog.updateMany({
+      where: { id: emailLog.id, status: "queued" },
       data: { status: "failed", errorMessage: error },
     });
+    if (count === 0) {
+      // A webhook already reported this email, so Resend accepted one of the attempts
+      // counted as failed here (e.g. one that timed out on our side).
+      const row = await db.emailLog.findUniqueOrThrow({ where: { id: emailLog.id }, select: { status: true, resendMessageId: true } });
+      if (row.resendMessageId) {
+        console.warn(`[email] welcome to user ${user.id}: last attempt failed (${error}) but Resend already reported it ${row.status}; keeping that`);
+        return { emailLogId: emailLog.id, resendId: row.resendMessageId };
+      }
+    }
     throw new EmailSendError(error);
   }
 
-  await db.emailLog.update({
-    where: { id: emailLog.id },
+  const { count } = await db.emailLog.updateMany({
+    where: { id: emailLog.id, status: "queued" },
     data: { status: "sent", resendMessageId: result.id, sentAt: new Date() },
   });
+  if (count === 0) {
+    // A webhook got here first: keep its status, fill in only what it didn't set.
+    await db.emailLog.updateMany({ where: { id: emailLog.id, resendMessageId: null }, data: { resendMessageId: result.id } });
+    await db.emailLog.updateMany({ where: { id: emailLog.id, sentAt: null }, data: { sentAt: new Date() } });
+  }
   const retried = result.attempts > 1 ? `, attempt ${result.attempts}` : "";
   console.info(`[email] welcome sent to user ${user.id} (resend ${result.id}${retried})`);
   return { emailLogId: emailLog.id, resendId: result.id };

@@ -182,6 +182,55 @@ describe("sendWelcomeEmail", () => {
     expect(calls).toHaveLength(2);
   });
 
+  /** A sender that lets the Resend webhook record `status` for the email before answering `answer`. */
+  function webhookFirst(userId: string, status: "delivered" | "bounced", answer: SendResult) {
+    return fakeSender(async () => {
+      const log = await db.emailLog.findFirstOrThrow({ where: { userId, status: "queued" } });
+      await db.emailLog.update({ where: { id: log.id }, data: { status, resendMessageId: "re_from_webhook", deliveredAt: new Date("2026-12-08T10:00:00Z") } });
+      return answer;
+    });
+  }
+
+  it("keeps a status the webhook recorded before the send returned, filling in only sentAt", async () => {
+    const user = await newUser();
+    const { sender } = webhookFirst(user.id, "delivered", { ok: true, id: "re_from_webhook" });
+
+    const { emailLogId } = await sendWelcomeEmail(user, { db, sender });
+
+    const log = await db.emailLog.findUniqueOrThrow({ where: { id: emailLogId } });
+    expect(log).toMatchObject({ status: "delivered", resendMessageId: "re_from_webhook" });
+    expect(log.sentAt).toBeInstanceOf(Date);
+  });
+
+  it("doesn't overwrite a Resend id the webhook stored", async () => {
+    const user = await newUser();
+    const { sender } = webhookFirst(user.id, "delivered", { ok: true, id: "re_other" });
+    const { emailLogId } = await sendWelcomeEmail(user, { db, sender });
+    expect((await db.emailLog.findUniqueOrThrow({ where: { id: emailLogId } })).resendMessageId).toBe("re_from_webhook");
+  });
+
+  it("counts the email as sent when the webhook reported it before the last attempt failed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await newUser();
+    const { sender } = webhookFirst(user.id, "delivered", { ok: false, error: "timed out after 5000ms", retryable: false });
+
+    const { emailLogId, resendId } = await sendWelcomeEmail(user, { db, sender, retry });
+
+    expect(resendId).toBe("re_from_webhook");
+    const log = await db.emailLog.findUniqueOrThrow({ where: { id: emailLogId } });
+    expect(log).toMatchObject({ status: "delivered", errorMessage: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Resend already reported it delivered"));
+  });
+
+  it("keeps a bounce the webhook reported before the last attempt failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const user = await newUser();
+    const { sender } = webhookFirst(user.id, "bounced", { ok: false, error: "Internal server error", retryable: false });
+
+    const { emailLogId } = await sendWelcomeEmail(user, { db, sender, retry });
+    expect((await db.emailLog.findUniqueOrThrow({ where: { id: emailLogId } })).status).toBe("bounced");
+  });
+
   it("writes nothing when UNSUBSCRIBE_SECRET is missing", async () => {
     const user = await newUser();
     vi.stubEnv("UNSUBSCRIBE_SECRET", "");
