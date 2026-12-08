@@ -3,7 +3,7 @@ import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
-import { clerkClient, clerkUserExists, clerkUserInputFromUser } from "@/lib/clerk";
+import { clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
@@ -36,7 +36,7 @@ export const GET = withAuth(
     if (auth.kind === "user") return Response.json({ success: true, user: formatUserResponse(auth.user) });
 
     try {
-      const input = clerkUserInputFromUser(await clerkClient().users.getUser(auth.clerkId));
+      const input = clerkUserInputFromUser(await withClerkRetry(() => clerkClient().users.getUser(auth.clerkId)));
       if (!input) return jsonError(400, "No verified email found for user");
 
       const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });

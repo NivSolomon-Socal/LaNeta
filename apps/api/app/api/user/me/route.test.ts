@@ -231,13 +231,29 @@ describe("GET /api/user/me", () => {
     expect(await testDb.user.findUnique({ where: { clerkId } })).toBeNull();
   });
 
-  it("500 when Clerk can't be reached", async () => {
+  it("retries a brief Clerk error (rate limited) and creates the user", async () => {
+    const clerkId = newClerkId();
+    signInAs(clerkId);
+    getUser
+      .mockRejectedValueOnce(new ClerkAPIResponseError("Too Many Requests", { data: [], status: 429 }))
+      .mockResolvedValue(clerkUser(clerkId, `${clerkId}@example.com`));
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(200);
+    expect(getUser).toHaveBeenCalledTimes(2);
+    expect(await testDb.user.findUnique({ where: { clerkId } })).not.toBeNull();
+  });
+
+  it("500 when Clerk can't be reached after 3 tries", async () => {
     signInAs(newClerkId());
-    getUser.mockRejectedValue(new Error("network down"));
+    getUser.mockRejectedValue(new ClerkAPIResponseError("Service Unavailable", { data: [], status: 503 }));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await GET(meRequest(), routeCtx);
     expect(res.status).toBe(500);
+    expect(getUser).toHaveBeenCalledTimes(3);
     expect(await res.json()).toEqual({ success: false, error: "Failed to create user" });
+    logged.mockRestore();
   });
 });
 
