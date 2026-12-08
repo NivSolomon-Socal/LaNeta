@@ -42,8 +42,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Resend | `POST /api/webhooks/resend` | pr | `resend-webhook` #27 | Email step 2. `@laneta/core/email-events`. Statuses only move forward; first open/click kept; hard bounce (`Permanent`) or complaint turns off all email preferences (laneta-server never caught hard bounces). Unexpected errors 500. New env: `RESEND_WEBHOOK_SECRET`. Deferred: Redis dedup (#8), campaign counters + admin sockets (campaigns/worker); dropped: inbound `email.received` (support tickets removed), `contact.unsubscribed` (dead in old code). |
-| QStash | `POST /api/webhooks/qstash` | todo | | |
+| Resend | `POST /api/webhooks/resend` | pr | `resend-webhook` #27 | Email step 2. `@laneta/core/email-events`. Statuses only move forward; first open/click kept; hard bounce (`Permanent`) or complaint turns off all email preferences (laneta-server never caught hard bounces). Unexpected errors 500. New env: `RESEND_WEBHOOK_SECRET`. Redis dedup by `svix-id` (409 while a delivery is still being handled). Deferred: campaign counters + admin sockets (campaigns/worker); dropped: inbound `email.received` (support tickets removed), `contact.unsubscribed` (dead in old code). |
+| QStash | `POST /api/webhooks/qstash` | deferred | `email` | Not migrating: QStash only delayed the testimonial email by 24h; Resend `scheduledAt` replaces it. |
 | Tremendous | `POST /api/webhooks/tremendous` | todo | | Moves with rewards payouts. |
 | Genius | `routes/geniusWebhooks.js`: 2 routes | todo | | |
 
@@ -63,7 +63,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Functionality | Old code | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
-| Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
+| Email: signup emails (Resend) | `services/email/emailService.js` `sendWelcomeEmail`, `sendNewUserAdminNotification` | pr | `email` #26 | Step 1 of 3. `@laneta/core/email`; sent from the Clerk webhook and `/user/me` when they create the user. New env: `RESEND_API_KEY`, `UNSUBSCRIBE_SECRET` (required, no fallback), `ADMIN_NOTIFY_EMAILS`. Testimonial deferred by the user (old content had invented testimonials); it will use Resend `scheduledAt`. Next: Resend webhook (step 2), unsubscribe route (step 3). |
+| Email queue (BullMQ) + queued emails | `emailQueue.js`, `emailWorker.js`; hot-game, odds-movement, reward-delivered, campaign emails | todo | | Needs Redis (#8) and `apps/worker`. No SMTP. |
 | Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
 
 ## Other apps

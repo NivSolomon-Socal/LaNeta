@@ -27,7 +27,9 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | 🟡 PR open | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
 | 18 | 2026-12-06 | [Architecture docs](2026-12-06-architecture-docs.md) | 🔵 branch only | none | 2026-12-06 | Target and current architecture in `docs/architecture/`; `/architecture` skill and a Stop hook keep the current doc updated after each feature |
 | 19 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | 🟡 PR open | #31 | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
-| 20 | 2026-12-07 | [Resend webhook](2026-12-07-resend-webhook.md) | 🟡 PR open | #27 | 2026-12-08 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email; Redis dedup by `svix-id` |
+| 20 | 2026-12-07 | [Email](2026-12-07-email.md) | 🟡 PR open | #26 | 2026-12-08 | Welcome email and new-signup notification through Resend (`@laneta/core/email`), 3s response limit and welcome retries; QStash dropped, testimonial deferred |
+| 21 | 2026-12-07 | [Resend webhook](2026-12-07-resend-webhook.md) | 🟡 PR open | #27 | 2026-12-08 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email; Redis dedup by `svix-id` |
+| 22 | 2026-12-08 | [Workflow: stacked branches](2026-12-08-workflow-stacking.md) | 🟡 PR open | #53 | 2026-12-08 | A branch may be stacked on another open PR's branch when it needs its code and the user approves; PR into `main` after the base merges (merge commit) |
 
 ## Timeline
 
