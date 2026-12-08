@@ -1,5 +1,5 @@
 import { changeUserRole } from "@laneta/core/admin";
-import { adminActor, readJson, routeId, SUPERADMIN } from "@/lib/admin";
+import { adminActor, readJson, routeId, SUPERADMIN, withAdminRateLimit } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 
@@ -8,11 +8,11 @@ export const dynamic = "force-dynamic";
 /**
  * PATCH /api/admin/users/:id/role { role } — superadmins. Same errors as
  * laneta-server, plus 400 "Cannot demote the last superadmin".
- * Not ported yet: the rate limit (with redis).
+ * Sensitive rate limit (10 a minute per admin), as in laneta-server.
  */
 export const PATCH = withRole(
   SUPERADMIN,
-  async (req, auth, ctx) => {
+  withAdminRateLimit(async (req, auth, ctx) => {
     try {
       const body = (await readJson(req)) as { role?: unknown } | null;
       const result = await changeUserRole(adminActor(req, auth), await routeId(ctx), body?.role);
@@ -32,6 +32,6 @@ export const PATCH = withRole(
       console.error("[admin/users/:id/role] failed:", error);
       return jsonError(500, "Failed to update role");
     }
-  },
+  }),
   { allowApiKey: true },
 );

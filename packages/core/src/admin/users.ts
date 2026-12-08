@@ -115,11 +115,14 @@ export function usersCsv(users: readonly ListedUser[]): string {
 
 /** Watchlist rows in the detail view; laneta-server returned all of them. */
 const DETAIL_WATCHLIST_LIMIT = 100;
+/** Referred users in the detail view, newest first; the total is referralCode.signupCount. */
+export const DETAIL_REFERRED_LIMIT = 100;
 
 /**
  * GET /api/admin/users/:id. Null for an unknown or deleted user.
- * referredUsers: active users whose referredBy is this user's code (laneta-server
- * read referral point transactions, which are empty while the referral task is off).
+ * referredUsers: the 100 newest active users whose referredBy is this user's code
+ * (laneta-server read referral point transactions, which are empty while the
+ * referral task is off, and returned all of them).
  * Not ported yet: the engagement `segment` (null).
  */
 export async function getUserDetail(userId: string, db: PrismaClient = prisma) {
@@ -201,6 +204,7 @@ export async function getUserDetail(userId: string, db: PrismaClient = prisma) {
       ? db.user.findMany({
           where: { referredBy: user.referralCode.code, ...ACTIVE },
           orderBy: { createdAt: "desc" },
+          take: DETAIL_REFERRED_LIMIT,
           select: { ...person, createdAt: true },
         })
       : [],

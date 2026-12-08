@@ -1,5 +1,8 @@
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
+import { MemoryRateLimiter } from "@laneta/redis";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { auditIp } from "@/lib/admin";
+import { setRateLimiter } from "@/lib/rate-limit";
 import { cleanupTestUsers, createTestUser as createUser, routeCtx, testDb } from "@/test/helpers";
 
 const verifyToken = vi.fn();
@@ -55,8 +58,10 @@ beforeEach(() => {
   process.env.INTERNAL_API_KEY = KEY;
   verifyToken.mockReset();
   deleteUser.mockReset();
+  setRateLimiter(new MemoryRateLimiter());
 });
 afterEach(async () => {
+  setRateLimiter(undefined);
   await testDb.auditLog.deleteMany({ where: { targetId: { in: createdIds.splice(0) } } });
   await cleanupTestUsers();
 });
@@ -86,13 +91,76 @@ describe("access", () => {
     const res = await ban.PATCH(
       new Request(`http://localhost/api/admin/users/${target.id}/ban`, {
         method: "PATCH",
-        headers: { "x-api-key": KEY, "content-type": "application/json", "x-forwarded-for": "203.0.113.9, 10.0.0.1" },
+        headers: {
+          "x-api-key": KEY,
+          "content-type": "application/json",
+          "x-real-ip": "198.51.100.4",
+          "x-forwarded-for": "203.0.113.9, 10.0.0.1",
+        },
         body: JSON.stringify({ isBanned: true }),
       }),
       ctx(target.id),
     );
     expect(await res.json()).toEqual({ success: true });
-    expect(await auditFor(target.id)).toMatchObject([{ action: "user.ban", adminId: null, ipAddress: "203.0.113.9" }]);
+    expect(await auditFor(target.id)).toMatchObject([{ action: "user.ban", adminId: null, ipAddress: "198.51.100.4" }]);
+  });
+});
+
+describe("audit IP", () => {
+  const ip = (headers: Record<string, string>) => auditIp(new Request("http://localhost/api", { headers }));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses X-Real-IP, never the client-written start of X-Forwarded-For", () => {
+    expect(ip({ "x-real-ip": "198.51.100.4", "x-forwarded-for": "6.6.6.6" })).toBe("198.51.100.4");
+    expect(ip({ "x-real-ip": "2001:db8::1" })).toBe("2001:db8::1");
+    // Outside production the last X-Forwarded-For entry (added by the nearest proxy) is the fallback.
+    expect(ip({ "x-forwarded-for": "6.6.6.6, 10.0.0.1" })).toBe("10.0.0.1");
+    expect(ip({ "x-real-ip": "not an ip", "x-forwarded-for": "junk" })).toBeNull();
+    expect(ip({})).toBeNull();
+  });
+
+  it("ignores X-Forwarded-For in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(ip({ "x-forwarded-for": "6.6.6.6, 10.0.0.1" })).toBeNull();
+    expect(ip({ "x-real-ip": "198.51.100.4", "x-forwarded-for": "6.6.6.6" })).toBe("198.51.100.4");
+  });
+});
+
+describe("rate limit on role changes and deletes", () => {
+  it("allows 10 a minute per admin, then 429; other admins and the API key aren't affected", async () => {
+    await signIn("superadmin");
+    const target = await createTestUser();
+    const change = () =>
+      role.PATCH(req(`/admin/users/${target.id}/role`, { method: "PATCH", body: { role: "user" } }), ctx(target.id));
+    for (let i = 0; i < 10; i++) expect((await change()).status).toBe(200);
+
+    const limited = await change();
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBeTruthy();
+    // Roles and deletes share the limit.
+    expect((await user.DELETE(req(`/admin/users/${target.id}`, { method: "DELETE" }), ctx(target.id))).status).toBe(429);
+    expect(deleteUser).not.toHaveBeenCalled();
+
+    await signIn("superadmin");
+    expect((await change()).status).toBe(200);
+    const internal = await role.PATCH(
+      new Request(`http://localhost/api/admin/users/${target.id}/role`, {
+        method: "PATCH",
+        headers: { "x-api-key": KEY, "content-type": "application/json" },
+        body: JSON.stringify({ role: "user" }),
+      }),
+      ctx(target.id),
+    );
+    expect(internal.status).toBe(200);
+  });
+
+  it("doesn't count requests refused by the role check", async () => {
+    await signIn("admin");
+    const target = await createTestUser();
+    for (let i = 0; i < 11; i++) {
+      const res = await role.PATCH(req(`/admin/users/${target.id}/role`, { method: "PATCH", body: { role: "user" } }), ctx(target.id));
+      expect(res.status).toBe(403);
+    }
   });
 });
 
@@ -179,11 +247,30 @@ describe("DELETE /api/admin/users/:id", () => {
     deleteUser.mockRejectedValueOnce(new ClerkAPIResponseError("Not Found", { data: [], status: 404 }));
     expect((await user.DELETE(req(`/admin/users/${gone.id}`, { method: "DELETE" }), ctx(gone.id))).status).toBe(200);
 
-    deleteUser.mockRejectedValueOnce(new ClerkAPIResponseError("Server Error", { data: [], status: 500 }));
+    // Every try fails (3 tries over ~1.2s): 502.
+    deleteUser.mockReset();
+    deleteUser.mockRejectedValue(new ClerkAPIResponseError("Server Error", { data: [], status: 500 }));
     const failed = await user.DELETE(req(`/admin/users/${kept.id}`, { method: "DELETE" }), ctx(kept.id));
+    expect(deleteUser).toHaveBeenCalledTimes(3);
     expect(failed.status).toBe(502);
     expect(await failed.json()).toEqual({ success: false, error: "Failed to delete user from auth provider" });
     expect((await testDb.user.findUniqueOrThrow({ where: { id: kept.id } })).status).toBe("ACTIVE");
+  });
+
+  it("retries a brief Clerk error; a retry that finds the account gone (first try went through) counts as done", async () => {
+    await signIn("superadmin");
+    const [a, b] = [await createTestUser(), await createTestUser()];
+
+    deleteUser.mockRejectedValueOnce(new ClerkAPIResponseError("Unavailable", { data: [], status: 503 })).mockResolvedValueOnce({});
+    expect((await user.DELETE(req(`/admin/users/${a.id}`, { method: "DELETE" }), ctx(a.id))).status).toBe(200);
+    expect(deleteUser).toHaveBeenCalledTimes(2);
+
+    deleteUser.mockReset();
+    deleteUser
+      .mockRejectedValueOnce(new ClerkAPIResponseError("Bad Gateway", { data: [], status: 502 }))
+      .mockRejectedValueOnce(new ClerkAPIResponseError("Not Found", { data: [], status: 404 }));
+    expect((await user.DELETE(req(`/admin/users/${b.id}`, { method: "DELETE" }), ctx(b.id))).status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: b.id } })).status).toBe("DELETED");
   });
 
   it("refuses yourself and admins, without calling Clerk", async () => {

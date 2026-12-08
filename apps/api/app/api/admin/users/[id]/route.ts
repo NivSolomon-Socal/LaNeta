@@ -1,8 +1,8 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { checkUserDelete, getUserDetail, softDeleteUser } from "@laneta/core/admin";
-import { ADMIN_ROLES, adminActor, routeId, SUPERADMIN } from "@/lib/admin";
+import { ADMIN_ROLES, adminActor, routeId, SUPERADMIN, withAdminRateLimit } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
-import { clerkClient } from "@/lib/clerk";
+import { clerkClient, withClerkRetry } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -23,14 +23,15 @@ export const GET = withRole(
 );
 
 /**
- * DELETE /api/admin/users/:id — superadmins. Deletes the Clerk account (a 404
- * from Clerk counts as done; any other Clerk error → 502), then soft-deletes
- * the user like Clerk's user.deleted webhook (laneta-server hard-deleted).
- * Not ported yet: the rate limit (with redis).
+ * DELETE /api/admin/users/:id — superadmins. Deletes the Clerk account (brief
+ * Clerk errors retried; a 404 counts as done, also when a retried delete already
+ * went through; any other Clerk error → 502), then soft-deletes the user like
+ * Clerk's user.deleted webhook (laneta-server hard-deleted).
+ * Sensitive rate limit (10 a minute per admin), as in laneta-server.
  */
 export const DELETE = withRole(
   SUPERADMIN,
-  async (req, auth, ctx) => {
+  withAdminRateLimit(async (req, auth, ctx) => {
     const actor = adminActor(req, auth);
     try {
       const check = await checkUserDelete(actor, await routeId(ctx));
@@ -39,7 +40,7 @@ export const DELETE = withRole(
       if (check.status === "staff") return jsonError(400, "Cannot delete admin users");
 
       try {
-        await clerkClient().users.deleteUser(check.target.clerkId);
+        await withClerkRetry(() => clerkClient().users.deleteUser(check.target.clerkId));
       } catch (error) {
         if (!(isClerkAPIResponseError(error) && error.status === 404)) {
           console.error(`[admin/users/:id] Clerk delete failed for ${check.target.id}:`, error);
@@ -52,6 +53,6 @@ export const DELETE = withRole(
       console.error("[admin/users/:id] delete failed:", error);
       return jsonError(500, "Failed to delete user");
     }
-  },
+  }),
   { allowApiKey: true },
 );

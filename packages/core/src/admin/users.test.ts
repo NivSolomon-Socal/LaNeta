@@ -6,6 +6,7 @@ import {
   canDemoteSuperadmin,
   changeUserRole,
   checkUserDelete,
+  DETAIL_REFERRED_LIMIT,
   getUserDetail,
   listUsers,
   overrideUserPreferences,
@@ -117,6 +118,26 @@ describe("getUserDetail", () => {
 
     const inviteeDetail = await getUserDetail(invitee.id, db);
     expect(inviteeDetail!.referredByUser).toMatchObject({ id: referrer.id });
+  });
+
+  it(`returns at most ${DETAIL_REFERRED_LIMIT} referred users, newest first`, async () => {
+    const t = token();
+    const referrer = await makeUser(t);
+    const code = `C${randomUUID().slice(0, 7).toUpperCase()}`;
+    await db.referralCode.create({ data: { userId: referrer.id, code } });
+    const start = Date.now() - 1_000_000;
+    const invitees = Array.from({ length: DETAIL_REFERRED_LIMIT + 1 }, (_, i) => {
+      const clerkId = `user_test_${randomUUID()}`;
+      clerkIds.push(clerkId);
+      return { clerkId, email: `${t}-${clerkId}@example.com`, referredBy: code, createdAt: new Date(start + i * 1000) };
+    });
+    await db.user.createMany({ data: invitees });
+
+    const detail = await getUserDetail(referrer.id, db);
+    const ids = detail!.referredUsers.map((u) => u.email);
+    expect(ids).toHaveLength(DETAIL_REFERRED_LIMIT);
+    expect(ids[0]).toBe(invitees.at(-1)!.email);
+    expect(ids).not.toContain(invitees[0]!.email);
   });
 
   it("is null for unknown and deleted users", async () => {
