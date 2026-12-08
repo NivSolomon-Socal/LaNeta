@@ -47,10 +47,16 @@ type AdminHandler = (req: Request, auth: AdminAuth, ctx: { params: Promise<Recor
  * deletes). Use inside withRole, so only signed-in staff are counted: per admin,
  * not per IP, so admins behind one office IP don't share it. Internal API key
  * calls aren't counted, as in proxy.ts.
+ *
+ * Admin actions have their own bucket (`admin:<id>`), apart from the same admin's
+ * player-side sensitive requests (`user:<id>`, e.g. PATCH /api/user/me), so editing
+ * their own profile and moderating users don't use up each other's limit.
  */
+export const adminRateLimitKey = (userId: string) => `admin:${userId}`;
+
 export function withAdminRateLimit(handler: AdminHandler): AdminHandler {
   return async (req, auth, ctx) => {
-    const key = auth.kind === "user" ? `user:${auth.user.id}` : null;
+    const key = auth.kind === "user" ? adminRateLimitKey(auth.user.id) : null;
     const { blocked, headers } = await checkRateLimit(req, RATE_LIMITS.sensitive, key);
     if (blocked) return blocked;
     return withHeaders(await handler(req, auth, ctx), headers);

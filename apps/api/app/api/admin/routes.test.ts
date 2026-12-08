@@ -154,6 +154,27 @@ describe("rate limit on role changes and deletes", () => {
     expect(internal.status).toBe(200);
   });
 
+  it("has its own bucket: the admin's PATCH /api/user/me and admin actions don't use up each other's limit", async () => {
+    await signIn("superadmin");
+    const target = await createTestUser();
+    const change = () =>
+      role.PATCH(req(`/admin/users/${target.id}/role`, { method: "PATCH", body: { role: "user" } }), ctx(target.id));
+    // Counted before the body is read, so a non-JSON body (400) still uses up the /me limit.
+    const patchMe = () =>
+      me.PATCH(
+        new Request("http://localhost/api/user/me", { method: "PATCH", headers: { authorization: "Bearer valid" }, body: "x" }),
+        routeCtx,
+      );
+
+    for (let i = 0; i < 10; i++) expect((await patchMe()).status).toBe(400);
+    expect((await patchMe()).status).toBe(429);
+    expect((await change()).status).toBe(200);
+
+    for (let i = 0; i < 9; i++) expect((await change()).status).toBe(200);
+    expect((await change()).status).toBe(429);
+    expect((await patchMe()).status).toBe(429); // still its own, already used-up limit
+  });
+
   it("doesn't count requests refused by the role check", async () => {
     await signIn("admin");
     const target = await createTestUser();
