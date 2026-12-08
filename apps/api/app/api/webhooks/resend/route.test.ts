@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Webhook } from "svix";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, testDb } from "@/test/helpers";
-import { MemoryDedupStore, setDedupStore } from "@/lib/webhook-dedup";
+import { DEDUP_IN_FLIGHT_SECONDS, MemoryDedupStore, setDedupStore } from "@/lib/webhook-dedup";
 
 // Real event handling by default; a test can make the next call fail (database down).
 const failNext = vi.hoisted(() => ({ apply: false }));
@@ -53,10 +53,13 @@ function emailEvent(type: string, emailId: string, extra: Record<string, unknown
   return { type, created_at: "2026-12-07T10:00:00.000Z", data: { email_id: emailId, ...extra } };
 }
 
+let dedup: MemoryDedupStore;
+
 beforeEach(() => {
   process.env.RESEND_WEBHOOK_SECRET = SECRET;
   vi.spyOn(console, "info").mockImplementation(() => {});
-  setDedupStore(new MemoryDedupStore());
+  dedup = new MemoryDedupStore();
+  setDedupStore(dedup);
 });
 afterEach(async () => {
   setDedupStore(undefined);
@@ -233,6 +236,34 @@ describe("POST /api/webhooks/resend — dedup by svix-id", () => {
     const payload = emailEvent("email.delivered", resendId);
 
     expect((await POST(signedRequest(payload, `whsec_${randomBytes(24).toString("base64")}`, id))).status).toBe(400);
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true });
+    expect((await testDb.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("delivered");
+  });
+
+  it("a repeat while the first attempt is still running answers 409 and writes nothing, so Resend retries later", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { log, resendId } = await newLog();
+    const id = `msg_${randomUUID()}`;
+    await dedup.claim(`webhook:svix:${id}`, DEDUP_IN_FLIGHT_SECONDS); // the first attempt, in progress
+
+    const res = await POST(signedRequest(emailEvent("email.delivered", resendId), SECRET, id));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ success: false, error: "Delivery already being handled" });
+    expect((await testDb.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("sent");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("still being handled"));
+  });
+
+  it("an attempt that crashed mid-way doesn't lose the event: once its claim expires, the retry is handled", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { log, resendId } = await newLog();
+    const id = `msg_${randomUUID()}`;
+    const payload = emailEvent("email.delivered", resendId);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    await dedup.claim(`webhook:svix:${id}`, DEDUP_IN_FLIGHT_SECONDS); // claimed, then the process died
+
+    expect((await POST(signedRequest(payload, SECRET, id))).status).toBe(409); // Resend's 5s retry
+    clock.mockReturnValue(now + DEDUP_IN_FLIGHT_SECONDS * 1000 + 1); // its next retry, minutes later
     expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true });
     expect((await testDb.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("delivered");
   });

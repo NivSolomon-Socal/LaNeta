@@ -12,10 +12,12 @@ export const dynamic = "force-dynamic";
  * on success, plus `skipped: "no email_id" | "no matching log" | "duplicate"` when
  * nothing was done.
  *
- * A delivery is deduplicated by svix-id in Redis, like laneta-server: claimed for 5 min
+ * A delivery is deduplicated by svix-id in Redis (lib/webhook-dedup): claimed for 5 min
  * while it is handled, remembered for 24h once handled, and released on a 500 so the
- * retry is handled. Without Redis every delivery is handled; every write is safe to
- * repeat, so that only costs repeated work.
+ * retry is handled. A repeat of a handled delivery answers 200 `skipped: "duplicate"`;
+ * a repeat while the first attempt is still running answers 409, so Resend retries
+ * later instead of the event being lost if that attempt fails (laneta-server answered
+ * 200). Without Redis every delivery is handled; every write is safe to repeat.
  *
  * Changes from laneta-server:
  * - An unexpected error (database down) answers 500 so Resend retries; laneta-server
@@ -57,9 +59,13 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const claim = await claimWebhookDelivery(svixId, "[resend-webhook]");
-  if (claim.duplicate) {
+  if (claim.state === "done") {
     console.info(`[resend-webhook] delivery ${svixId}: duplicate, skipped`);
     return Response.json({ received: true, skipped: "duplicate" });
+  }
+  if (claim.state === "processing") {
+    console.warn(`[resend-webhook] delivery ${svixId}: an earlier attempt is still being handled; asking Resend to retry later`);
+    return jsonError(409, "Delivery already being handled");
   }
 
   try {
