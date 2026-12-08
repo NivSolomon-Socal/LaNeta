@@ -6,10 +6,10 @@
 | **Branch** | `resend-webhook` |
 | **PR** | [#27](https://github.com/NivSolomon-Socal/LaNeta/pull/27) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-07 |
-| **Last logged commit** | `89fa948` resend-webhook: MIGRATION.md - PR #27 open |
-| **Tests** | db 2, core 143, api 96 (2026-12-07) |
-| **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `954febc` resend-webhook: architecture - svix-id dedup in Redis |
+| **Tests** | db 2, redis 38, core 143, api 156 (2026-12-08; counts include `main` merged in) |
+| **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`) and redis (#8, shared Redis client), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
 ## Why
 Step 2 of the email migration (step 1: `email` #26, signup emails; step 3: unsubscribe route). Without the webhook, an `EmailLog` never gets past `sent`: no delivery, bounce, open or click is recorded, and addresses that bounce or complain keep getting email.
@@ -22,13 +22,13 @@ Step 2 of the email migration (step 1: `email` #26, signup emails; step 3: unsub
 - `svix` 2.11.2 `Webhook.verify()` returns `undefined` (found when the first route tests failed): the route parses the body itself after the check.
 
 ## Goals
-1. Same contract as laneta-server: `500 Webhook secret not configured`, `400 Missing svix headers`, `400 Webhook verification failed`, `200 { received: true }` plus `skipped: "no email_id" | "no matching log"`.
+1. Same contract as laneta-server: `500 Webhook secret not configured`, `400 Missing svix headers`, `400 Webhook verification failed`, `200 { received: true }` plus `skipped: "no email_id" | "no matching log" | "duplicate"`.
 2. Each tracked event updates the matching `EmailLog` as laneta-server did, with its bugs fixed.
 3. A repeated, late or out-of-order delivery never moves an `EmailLog` backwards or changes a recorded time.
 4. A hard bounce or spam complaint stops all email to that user.
+5. A redelivered event (same `svix-id`) is handled once, as in laneta-server, so a repeated complaint or hard bounce can't turn preferences off again after the user turned them back on.
 
 ## Non-goals
-- Redis dedup by `svix-id`: comes with Redis (#8). Until then idempotent writes make duplicates harmless.
 - Campaign recipient counters and the admin `email:delivered` / `campaign:progress` socket events: with campaigns and `apps/worker`.
 - `email.received` (inbound support tickets; `SupportTicket` was removed in `db-changes`) and `contact.unsubscribed` (dead in laneta-server; Resend Audiences aren't used). Decided by the user.
 
@@ -36,10 +36,19 @@ Step 2 of the email migration (step 1: `email` #26, signup emails; step 3: unsub
 - An event that regresses a status (a late `sent` after `delivered`). Tested.
 - A database error answered 2xx, so Resend never retries. Tested (500, and the retry succeeds).
 - Suppression failing because a user has no preferences row. Tested.
+- Redis being down blocking or dropping events. Tested: without a store, or with Redis unreachable, every delivery is handled.
 
 ## Design
 ### Route (`apps/api/app/api/webhooks/resend/route.ts`)
-Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.parse` (any failure: 400) → `applyResendEmailEvent` → 200. An unexpected error answers `500 Webhook handling failed` (laneta-server answered 400 for everything). Error bodies are `{ success: false, error }` like the other routes (was `{ error }`; Resend reads only the status).
+Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.parse` (any failure: 400) → claim the `svix-id` → `applyResendEmailEvent` → 200. An unexpected error answers `500 Webhook handling failed` (laneta-server answered 400 for everything). Error bodies are `{ success: false, error }` like the other routes (was `{ error }`; Resend reads only the status).
+
+### Dedup (`apps/api/lib/webhook-dedup.ts`)
+Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature check so unsigned requests can't claim ids:
+- `SET webhook:svix:<id> 1 NX EX 300`. Taken: `200 { received: true, skipped: "duplicate" }`.
+- Handled (including `skipped` outcomes): the key is extended to 24h.
+- Answering 500: the key is deleted so Resend's retry is handled.
+- Fails open: `REDIS_URL` unset, Redis down or a command error (the shared client gives up after 1s) → the delivery is handled; extend/release errors are logged, never thrown. Every write stays safe to repeat, so this only costs repeated work.
+- `DedupStore` interface with `RedisDedupStore` and `MemoryDedupStore`; `setDedupStore` swaps it in tests, like `setRateLimiter`.
 
 ### `@laneta/core/email-events`
 - `validation.ts`: zod (loose) schema of the fields read; a payload that doesn't match is skipped as "no email_id".
@@ -65,8 +74,23 @@ Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.par
 - The tag fallback only fills an empty `resendMessageId` (laneta-server overwrote it) (2026-12-07).
 - A signed body that isn't JSON answers 400 like a bad signature, as laneta-server's catch-all did (2026-12-07).
 - `@laneta/core/email-events` is its own subpath, so this PR doesn't depend on `email` (#26) (2026-12-07; in the approved plan).
+- Dedup lives in `apps/api/lib` (next to the rate limiter), not in `@laneta/redis` or core: it is HTTP-delivery logic (2026-12-08; approved with the plan).
+- Same key format as laneta-server (`webhook:svix:<id>`) and the same TTLs (2026-12-08; approved).
 
 ## Changelog
+### 2026-12-08: dedup deliveries by svix-id in Redis
+- **Why:** a review of the branch's rate limits and retries (asked by the user) found the Redis dedup was waiting on #8, which is now merged. Without it, a redelivered complaint or hard bounce turned preferences off again after the user re-enabled them. **Asked by:** the user ("check if the branch implements correct rate-limits & retries", then approved the fix).
+- **Changed:** the route claims each `svix-id` in Redis as laneta-server did; duplicates answer `skipped: "duplicate"`. The rest of the review found nothing to change: webhooks stay exempt from the general rate limit (as in laneta-server; bursts from Resend), the signature is checked before any DB work, 500 on unexpected errors makes Resend retry, and writes are safe to repeat.
+- **Commits:** `aba825f` resend-webhook: dedup deliveries by svix-id in Redis
+  `954febc` resend-webhook: architecture - svix-id dedup in Redis
+- **Files:** `apps/api/lib/webhook-dedup.ts` + test (new), `apps/api/app/api/webhooks/resend/route.ts` + test, `docs/architecture/current-architecture.md`.
+- **Tests:** api +11: 6 in `lib/webhook-dedup.test.ts` (real Redis DB 15: claim TTL, duplicate, 24h after handled, release on failure; Redis down; no store; extend/release errors; memory TTL) and 5 route tests (repeated complaint skipped and preferences kept, skipped delivery remembered, 500 releases the id and the retry is handled, a bad signature claims nothing, no store handles everything).
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 143, api 156), `pnpm build` ✅.
+
+### 2026-12-07: `main` merged in
+- **Why:** keep the branch on the latest `main` (Redis #8 merged).
+- **Commits:** `bb98b88` Merge origin/main into resend-webhook
+
 ### 2026-12-07: PR #27 opened
 - **Why:** step verified and the dependency check passed. **Asked by:** the user.
 - **Changed:** status 🔵 branch only → 🟡 PR open (#27 → `main`); `MIGRATION.md` row `branch` → `pr`.
@@ -87,19 +111,24 @@ Secret check → svix headers check → `Webhook.verify(rawBody)` then `JSON.par
 |---|---|
 | `packages/core/src/email-events/validation.ts` | zod schema of the Resend event fields read |
 | `packages/core/src/email-events/service.ts` | `applyResendEmailEvent` |
-| `apps/api/app/api/webhooks/resend/route.ts` | Svix check, parse, status codes |
+| `apps/api/app/api/webhooks/resend/route.ts` | Svix check, parse, dedup, status codes |
+| `apps/api/lib/webhook-dedup.ts` | `claimWebhookDelivery`, Redis and memory stores |
 - Commits (oldest first):
   - `d920894` 2026-12-07 resend-webhook: POST /api/webhooks/resend updates EmailLog from Resend events
   - `324baf5` 2026-12-07 resend-webhook: architecture - /api/webhooks/resend and @laneta/core/email-events
   - `a0ef2d6` 2026-12-07 resend-webhook: MIGRATION.md - Resend webhook on branch
   - `89fa948` 2026-12-07 resend-webhook: MIGRATION.md - PR #27 open
+  - `bb98b88` 2026-12-07 Merge origin/main into resend-webhook
+  - `aba825f` 2026-12-08 resend-webhook: dedup deliveries by svix-id in Redis
+  - `954febc` 2026-12-08 resend-webhook: architecture - svix-id dedup in Redis
 
 ## Verification
+- 2026-12-08: install ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 156, `pnpm build` ✅. Dedup tested against a real local Redis (DB 15) and an unreachable one.
 - 2026-12-07: install (frozen lockfile) ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / core 143 / api 96, `pnpm build` ✅ (`ƒ /api/webhooks/resend`).
 - Core (real test DB): each event type; late `sent` and `delivered`, bounced vs failed, repeated open/click/delivered; missing `created_at`; tag fallback with and without a stored id; no matching log; no `email_id` / malformed; ignored types write nothing; Permanent vs Transient bounce; complaint; missing preferences row.
 - API (real Svix signatures): missing secret 500, missing headers 400, wrong secret 400 with nothing changed, tampered body 400, signed non-JSON 400; delivered 200; hard bounce suppression; repeated delivery; skipped shapes; ignored types; DB error 500 then a successful retry.
 - Not checked live yet against Resend.
 
 ## Open issues & follow-ups
-- Redis dedup by `svix-id` once #8 is on `main`.
+- The Clerk webhook (also Svix) could use the same `claimWebhookDelivery`; its handlers are already safe to repeat, so it isn't needed now.
 - Merging with #26: `packages/core/package.json` `exports` and `docs/architecture/current-architecture.md` both change; keep both sides.
