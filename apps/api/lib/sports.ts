@@ -1,3 +1,4 @@
+import { getSharedRedisClient, RedisCache } from "@laneta/redis";
 import {
   createSportsRegistry,
   createSportsServiceClient,
@@ -6,9 +7,11 @@ import {
   SportsConfigError,
   SportsError,
   type SportsFeed,
+  type SportsCacheStore,
   type SportsProvider,
   type SportsRegistry,
   type TopEventsOptions,
+  withSportsCache,
 } from "@laneta/sports";
 
 /**
@@ -20,6 +23,10 @@ import {
  * Every vendor is served by the La Neta sports service (SPORTS_API_URL,
  * authenticated with SPORTS_API_KEY). To serve a vendor from another source,
  * implement SportsProvider and return it from providerFor() for that vendor.
+ *
+ * With REDIS_URL set, every vendor's provider is wrapped in withSportsCache
+ * (laneta-server's cache rules: 180 s for events, odds and markets, 900 s for
+ * top events). Without Redis nothing is cached, as in laneta-server.
  */
 
 let registry: SportsRegistry | undefined;
@@ -27,6 +34,16 @@ let registry: SportsRegistry | undefined;
 // not rebuilt and logged on every request.
 let configError: SportsConfigError | undefined;
 let configErrorLogged = false;
+// undefined: decided from REDIS_URL on first use; null: no cache.
+let cacheStore: SportsCacheStore | null | undefined;
+
+function sportsCacheStore(): SportsCacheStore | null {
+  if (cacheStore === undefined) {
+    const redis = getSharedRedisClient();
+    cacheStore = redis ? new RedisCache(redis) : null;
+  }
+  return cacheStore;
+}
 
 function sportsRegistry(): SportsRegistry {
   if (registry) return registry;
@@ -41,13 +58,22 @@ function sportsRegistry(): SportsRegistry {
     registry = createSportsRegistry({
       vendors,
       defaultVendor: process.env.SPORTS_DEFAULT_VENDOR,
-      providerFor: (vendor) => createSportsServiceProvider(client, vendor),
+      providerFor: (vendor) => {
+        const provider = createSportsServiceProvider(client, vendor);
+        const store = sportsCacheStore();
+        return store ? withSportsCache(provider, { vendor, store }) : provider;
+      },
     });
     return registry;
   } catch (err) {
     if (err instanceof SportsConfigError) configError = err;
     throw err;
   }
+}
+
+/** Replaces the cache store (tests): null for no cache, undefined to decide from REDIS_URL again. */
+export function setSportsCacheStore(next: SportsCacheStore | null | undefined): void {
+  cacheStore = next;
 }
 
 /** Replaces the registry (tests). Pass undefined to rebuild it from env. */

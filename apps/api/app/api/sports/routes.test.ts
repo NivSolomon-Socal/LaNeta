@@ -1,6 +1,7 @@
 import { createSportsRegistry, SportsError, type SportsFeed, type SportsProvider } from "@laneta/sports";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setSportsRegistry } from "@/lib/sports";
+import { MemoryCache } from "@laneta/redis";
+import { setSportsCacheStore, setSportsRegistry } from "@/lib/sports";
 import { GET as topEvents } from "../top-events/route";
 import { GET as eventsForLeague } from "./[sportCode]/[leagueId]/route";
 import { GET as eventsForSport } from "./[sportCode]/route";
@@ -379,5 +380,83 @@ describe("errors on every kind of route", () => {
       if (saved === undefined) delete process.env.SPORTS_API_KEY;
       else process.env.SPORTS_API_KEY = saved;
     }
+  });
+});
+
+describe("cache wiring (laneta-server's cache rules, through the env-built registry)", () => {
+  const NAMES = ["SPORTS_API_URL", "SPORTS_API_KEY", "SPORTS_VENDORS", "SPORTS_DEFAULT_VENDOR"] as const;
+  let saved: Record<string, string | undefined>;
+  let fetch: ReturnType<typeof vi.spyOn>;
+  const upstream = () =>
+    Response.json({ success: true, data: { Sport: { sport_code: "FOOT", SBClass: [] } }, cache: { cached: true, ttl: 7 } });
+
+  beforeEach(() => {
+    saved = Object.fromEntries(NAMES.map((n) => [n, process.env[n]]));
+    process.env.SPORTS_API_URL = "https://sports.example";
+    process.env.SPORTS_API_KEY = "k";
+    process.env.SPORTS_VENDORS = "vendor-a,vendor-b";
+    delete process.env.SPORTS_DEFAULT_VENDOR;
+    setSportsRegistry(undefined);
+    fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => upstream());
+  });
+  afterEach(() => {
+    fetch.mockRestore();
+    setSportsCacheStore(undefined);
+    setSportsRegistry(undefined);
+    for (const n of NAMES) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("with a store: the second identical request is a cache hit, without an upstream call", async () => {
+    setSportsCacheStore(new MemoryCache());
+    const first = await (await eventsForSport(req("/x"), ctx({ sportCode: "FOOT" }))).json();
+    await flush();
+    const second = await (await eventsForSport(req("/x"), ctx({ sportCode: "FOOT" }))).json();
+    expect(first.cache).toEqual({ cached: false, ttl: 180, ttlMinutes: 3, ttlSeconds: 0 });
+    expect(second.cache).toMatchObject({ cached: true });
+    expect(second.data).toEqual(first.data);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("with a store: each vendor has its own entries", async () => {
+    setSportsCacheStore(new MemoryCache());
+    await eventsForSport(req("/x?vendor=vendor-a"), ctx({ sportCode: "FOOT" }));
+    await flush();
+    await eventsForSport(req("/x?vendor=vendor-b"), ctx({ sportCode: "FOOT" }));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("with a store: the sports list is still not cached", async () => {
+    setSportsCacheStore(new MemoryCache());
+    await list(req("/api/sports/list"));
+    await flush();
+    await list(req("/api/sports/list"));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("without a store (no REDIS_URL): every request reaches the service, its body unchanged", async () => {
+    setSportsCacheStore(null);
+    const first = await (await eventsForSport(req("/x"), ctx({ sportCode: "FOOT" }))).json();
+    await flush();
+    await eventsForSport(req("/x"), ctx({ sportCode: "FOOT" }));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(first.cache).toEqual({ cached: true, ttl: 7 });
+  });
+
+  it("with a store: market search is applied to the cached answer, one upstream call without search", async () => {
+    setSportsCacheStore(new MemoryCache());
+    fetch.mockImplementation(async () =>
+      Response.json({ success: true, data: { event: { id: "1", markets: [{ name: "Match Result" }, { name: "Total Goals" }] } } }),
+    );
+    const total = await (await eventMarkets(req("/x?search=total"), ctx({ eventId: "1" }))).json();
+    await flush();
+    const result = await (await eventMarkets(req("/x?search=result"), ctx({ eventId: "1" }))).json();
+    expect(total.data.event.markets).toEqual([{ name: "Total Goals" }]);
+    expect(result.data.event.markets).toEqual([{ name: "Match Result" }]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(String(fetch.mock.calls[0]![0])).toBe("https://sports.example/api/sports/event/1/markets?vendor=vendor-a");
   });
 });
