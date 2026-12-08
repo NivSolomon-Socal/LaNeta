@@ -14,7 +14,7 @@ import {
 } from "./service";
 import type { CreateCommentInput } from "./validation";
 import { deleteUserByClerkId } from "../users/service";
-import { checkContent, invalidateBannedWordsCache, normalizeForFilter } from "./word-filter";
+import { checkContent, invalidateBannedWordsCache } from "./word-filter";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
@@ -57,17 +57,21 @@ afterEach(async () => {
 });
 afterAll(() => db.$disconnect());
 
-describe("word filter", () => {
-  it("normalises look-alike characters", () => {
-    expect(normalizeForFilter("P3ND3J0 $1N 5ENTIDO @")).toBe("pendejo sin sentido a");
+describe("word filter (database list)", () => {
+  it("blocks seeded words and lets ordinary comments through", async () => {
+    expect(await checkContent("qué partido tan bueno", db)).toEqual({ passed: true });
+    expect((await checkContent("eres un PENDEJO", db)).passed).toBe(false);
+    expect((await checkContent("sh1t happens", db)).passed).toBe(false);
+    // Whole words: laneta-server's substring match refused these.
+    expect((await checkContent("qué cálculo tan ridículo", db)).passed).toBe(true);
   });
 
-  it("blocks banned words, including disguised ones and inside other words", async () => {
-    expect(await checkContent("qué partido tan bueno", db)).toEqual({ passed: true });
-    expect(await checkContent("eres un PENDEJO", db)).toEqual({ passed: false, matchedWord: "pendejo" });
-    expect(await checkContent("sh1t happens", db)).toEqual({ passed: false, matchedWord: "shit" });
-    // Substring match, as in laneta-server.
-    expect((await checkContent("hdpta", db)).passed).toBe(false);
+  it("turns retired words off when seeding", async () => {
+    await db.bannedWord.upsert({ where: { word: "perro" }, update: { isActive: true }, create: { word: "perro" } });
+    await seedBannedWords(db);
+    expect((await db.bannedWord.findUnique({ where: { word: "perro" } }))?.isActive).toBe(false);
+    invalidateBannedWordsCache();
+    expect((await checkContent("mi perro ve el partido", db)).passed).toBe(true);
   });
 
   it("ignores inactive words and caches the list until invalidated", async () => {
