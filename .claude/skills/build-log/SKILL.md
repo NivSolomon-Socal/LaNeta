@@ -95,6 +95,7 @@ The status table, **Changelog** and **Implementation** are required. Every other
 | **Last logged commit** | `<short hash>` <subject> |
 | **Tests** | <per workspace, e.g. db 2, core 18, api 69> (<YYYY-MM-DD>) |
 | **Depends on** | <earlier steps, or "nothing"> |
+| **Stacked on** | `<base>` (#<n>): only for a stacked branch (CLAUDE.md exception); once `main` is merged in after the base merged, change it to "was stacked on `<base>` (#<n>), merged <date>" |
 
 ## Why
 The problem in a few sentences: what it costs or blocks today, and what this step changes.

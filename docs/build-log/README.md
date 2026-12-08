@@ -26,8 +26,10 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | 🟡 PR open | #22 | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
 | 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | 🟡 PR open | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
 | 18 | 2026-12-06 | [Architecture docs](2026-12-06-architecture-docs.md) | 🔵 branch only | none | 2026-12-06 | Target and current architecture in `docs/architecture/`; `/architecture` skill and a Stop hook keep the current doc updated after each feature |
-| 19 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🟡 PR open | #24 | 2026-12-08 | `user.created` and `user.updated` use Clerk's current user, so late or retried events can't overwrite newer data, and a `user.updated` before a failed `user.created` creates the row; brief Clerk errors (429 with Retry-After, 5xx, network) retried in every Clerk call |
+| 19 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🟡 PR open | #24 | 2026-12-08 | `user.created` and `user.updated` use Clerk's current user, so late or retried events can't overwrite newer data, and a `user.updated` before a failed `user.created` creates the row (and sends the signup emails); brief Clerk errors (429 with Retry-After, 5xx, network) retried in every Clerk call |
 | 20 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | 🟡 PR open | #31 | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
+| 21 | 2026-12-07 | [Email](2026-12-07-email.md) | 🟡 PR open | #26 | 2026-12-08 | Welcome email and new-signup notification through Resend (`@laneta/core/email`), 3s response limit and welcome retries; QStash dropped, testimonial deferred |
+| 22 | 2026-12-08 | [Workflow: stacked branches](2026-12-08-workflow-stacking.md) | 🟡 PR open | #53 | 2026-12-08 | A branch may be stacked on another open PR's branch when it needs its code and the user approves; PR into `main` after the base merges (merge commit) |
 
 ## Timeline
 

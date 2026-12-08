@@ -3,6 +3,12 @@ import { Webhook } from "svix";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, testDb } from "@/test/helpers";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
+import { SIGNUP_EMAIL_WAIT_MS } from "@laneta/core/email";
+import { outbox, setEmailEnv } from "@/test/email";
+
+// Real signup-email logic; the fake sender stands in for Resend.
+vi.mock("@laneta/core/email", async (importOriginal) =>
+  (await import("@/test/email")).withFakeSender(await importOriginal()));
 
 // Clerk's getUser. Default: the account is gone (404).
 // - alive: the account exists (user.created's check on an old account with the same email).
@@ -140,8 +146,13 @@ beforeEach(() => {
   clerkAccounts.unreachable.clear();
   clerkAccounts.failNext = 0;
   clerkAccounts.calls = 0;
+  setEmailEnv();
+  outbox.reset();
 });
-afterEach(cleanupTestUsers);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cleanupTestUsers();
+});
 afterAll(() => testDb.$disconnect());
 
 describe("POST /api/webhooks/clerk — verification", () => {
@@ -204,6 +215,75 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(res.status).toBe(200);
     expect(await testDb.user.count({ where: { clerkId } })).toBe(1);
     expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Ana");
+  });
+
+  it("user.created sends the welcome email and the team notification, once", async () => {
+    const clerkId = newClerkId();
+    setClerkUser(clerkId);
+    await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    // A retried delivery finds the user and sends nothing.
+    await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(outbox.sent.map((e) => e.idempotencyKey).sort()).toEqual([`admin_new_user:${user.id}`, `welcome:${user.id}`]);
+    const welcome = outbox.sent.find((e) => e.idempotencyKey === `welcome:${user.id}`)!;
+    expect(welcome.to).toBe(`${clerkId}@example.com`);
+    const team = outbox.sent.find((e) => e.idempotencyKey === `admin_new_user:${user.id}`)!;
+    expect(team).toMatchObject({ to: ["team@example.com"], subject: `New signup: ${clerkId}@example.com` });
+
+    const logs = await testDb.emailLog.findMany({ where: { userId: user.id } });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ status: "sent", contentJson: { type: "welcome", firstName: "Ana" } });
+  });
+
+  it("user.created still answers 200 when the emails fail; the welcome EmailLog is failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    outbox.failWith = "Resend is down";
+    const clerkId = newClerkId();
+    setClerkUser(clerkId);
+
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    expect(res.status).toBe(200);
+
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    const [log] = await testDb.emailLog.findMany({ where: { userId: user.id } });
+    expect(log).toMatchObject({ status: "failed", errorMessage: "Resend is down" });
+  });
+
+  it("user.created doesn't wait for a Resend that hangs: 200 within the limit, the welcome retries finish in the background", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    outbox.hang = true;
+    const clerkId = newClerkId();
+    setClerkUser(clerkId);
+
+    const started = Date.now();
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    expect(res.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(250); // 3 attempts of 100ms would take 300ms+
+    expect(outbox.waitMs).toBe(SIGNUP_EMAIL_WAIT_MS);
+
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect((await testDb.emailLog.findFirstOrThrow({ where: { userId: user.id } })).status).toBe("queued");
+    await vi.waitFor(async () => {
+      const log = await testDb.emailLog.findFirstOrThrow({ where: { userId: user.id } });
+      expect(log).toMatchObject({ status: "failed", errorMessage: "timed out after 100ms (after 3 attempts)" });
+    });
+  });
+
+  it("user.created that links an existing row sends no signup emails", async () => {
+    const old = await createTestUser();
+    const clerkId = newClerkId();
+    setClerkUser(clerkId, { emailAddresses: [{ id: "em_1", emailAddress: old.email, verification: { status: "verified" } }] });
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: old.email, verification: { status: "verified" } }] }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: old.id } })).clerkId).toBe(clerkId);
+    expect(outbox.sent).toHaveLength(0);
   });
 
   it("user.created links a leftover row with the same email (missed user.deleted)", async () => {
@@ -306,10 +386,13 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect((await POST(signedRequest({ type: "user.updated", data: userData(clerkId, { first_name: "Bea" }) }))).status).toBe(200);
     expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Bea");
 
-    // 3. The late user.created retry, with its old payload, changes nothing.
+    // 3. The late user.created retry, with its old payload, changes nothing and sends nothing.
     expect((await POST(signedRequest(created))).status).toBe(200);
     expect(await testDb.user.count({ where: { clerkId } })).toBe(1);
-    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Bea");
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(user.firstName).toBe("Bea");
+    // The signup emails went out once, from user.updated, which created the row.
+    expect(outbox.sent.map((e) => e.idempotencyKey).sort()).toEqual([`admin_new_user:${user.id}`, `welcome:${user.id}`]);
   });
 
   it("an unexpected handling error is logged and answered 500, so Svix retries; the retry succeeds", async () => {
@@ -489,6 +572,8 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(row).toMatchObject({ firstName: "Bea", email: `${clerkId}@example.com` });
     expect(row.lastSignedInAt?.getTime()).toBe(signedIn);
     expect(row.subscription?.type).toBe("free");
+    // It created the row, so it sends the signup emails (user.created's retry won't).
+    expect(outbox.sent.map((e) => e.idempotencyKey).sort()).toEqual([`admin_new_user:${row.id}`, `welcome:${row.id}`]);
   });
 
   it("user.updated syncs a row another delivery wrote with older data while it was creating it", async () => {
@@ -505,6 +590,8 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(res.status).toBe(200);
     expect(await testDb.user.count({ where: { clerkId } })).toBe(1);
     expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).firstName).toBe("Bea");
+    // The delivery that created the row sends the emails; this one didn't.
+    expect(outbox.sent).toHaveLength(0);
   });
 
   it("user.updated for a Clerk user we don't have, without a verified email, is acknowledged and creates nothing", async () => {

@@ -1,4 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
+import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import {
   deleteUserByClerkId,
   EmailInUseError,
@@ -18,9 +19,16 @@ export const dynamic = "force-dynamic";
  * is answered 500, so Svix retries the delivery on its schedule (about a day, then
  * it is marked failed in the Clerk dashboard). Every handler is safe to repeat.
  *
- * Not ported yet (each moves with its own feature): welcome/testimonial/admin
- * emails, PostHog identify/capture/alias, referral processing, and the
- * admin "user:created" socket event.
+ * A newly created user (by user.created, or by user.updated when user.created
+ * hasn't arrived) gets the welcome email and the team gets a new-signup
+ * notification (sendSignupEmails; an email failure is logged, never a 500).
+ * The response waits for them at most SIGNUP_EMAIL_WAIT_MS; sends and welcome
+ * retries still running then finish in the background.
+ *
+ * Not ported yet (each moves with its own feature): the testimonial email
+ * (deferred; QStash replaced by Resend scheduledAt), PostHog
+ * identify/capture/alias, referral processing, and the admin "user:created"
+ * socket event.
  */
 export async function POST(req: Request): Promise<Response> {
   const signingSecret = process.env.CLERK_WEBHOOK_SECRET;
@@ -57,8 +65,10 @@ export async function POST(req: Request): Promise<Response> {
         }
         // Links by email when a row already has it, so a missed user.deleted for an
         // earlier Clerk account doesn't make this fail on the unique email forever.
-        const { created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
+        const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
+        // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
+        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
         break;
       }
       case "user.updated": {
@@ -82,7 +92,7 @@ export async function POST(req: Request): Promise<Response> {
           console.warn(`[clerk-webhook] user.updated ${event.data.id}: no verified primary email; user not created`);
           break;
         }
-        const { created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
+        const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         // Sync again: the row may have been written by user.created or /me from older data
         // in the meantime, or linked by email; this also sets the last sign-in.
         // A row we keep as deleted stays unchanged (updateUserFromClerk skips it).
@@ -90,6 +100,11 @@ export async function POST(req: Request): Promise<Response> {
         console.info(
           `[clerk-webhook] user.updated ${event.data.id} (${created ? "created" : "already existed or linked"}, ${synced ? "synced" : "row is deleted; unchanged"})`,
         );
+        // Whoever creates the row sends the signup emails (as user.created and /me do):
+        // the late user.created will find the row and send nothing.
+        if (created) {
+          await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+        }
         break;
       }
       case "user.deleted": {
