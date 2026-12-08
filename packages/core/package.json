@@ -6,6 +6,7 @@
   "exports": {
     "./users": "./src/users/index.ts",
     "./onboarding": "./src/onboarding/index.ts",
+    "./profile": "./src/profile/index.ts",
     "./email": "./src/email/index.ts",
     "./email-events": "./src/email-events/index.ts",
     "./watchlist": "./src/watchlist/index.ts"
