@@ -6,9 +6,9 @@
 | **Branch** | `admin-core` |
 | **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-07 |
-| **Last logged commit** | `ec7d514` admin-core: MIGRATION.md - PR #33 open |
-| **Tests** | db 2, core 142, api 96 (2026-12-07) |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `80f974b` Merge origin/main into admin-core |
+| **Tests** | db 2, redis 38, core 220, api 222 (2026-12-08, with `main` at `f739990` merged in) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -88,6 +88,13 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Public exports trimmed to what the routes use (2026-12-07).
 
 ## Changelog
+### 2026-12-08: main merged in
+- **Why:** bring the branch up to date with `main` (Clerk webhook order, signup emails, Resend webhook and unsubscribe, stacked-branch workflow). **Asked by:** the user ("pull the last main version to admin-core branch").
+- **Merge:** `origin/main` at `f739990` merged in. Conflicts, all both-sides additions, resolved by keeping both: `packages/core/package.json` exports (`./email`, `./email-events`, `./admin`), the build-log index (admin core is now row 25) and `docs/architecture/current-architecture.md` (admin routes, package and deferred items added to `main`'s text; admin core no longer listed as in flight on this branch's copy). An earlier `main` merge on 2026-12-07 (`c7d4174`) had no conflicts and is logged here too.
+- **Commits:** `14b68b6` admin-core: build log - this step is now PR #33, `c7d4174` Merge origin/main into admin-core, `80f974b` Merge origin/main into admin-core
+- **Files:** the merge's conflict files above; no admin code changed.
+- **Tests:** db 2, redis 38, core 220, api 222. `pnpm lint` ✅, `pnpm test` ✅, `pnpm build` ✅.
+
 ### 2026-12-07: PR #33 opened
 - **Why:** dependency check passed. **Asked by:** the user ("yes, open the PR").
 - **Changed:** status 🔵 branch only → 🟡 PR open (#33 → `main`); `MIGRATION.md` row `branch` → `pr`.
@@ -120,6 +127,9 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `757f557` 2026-12-07 admin-core: architecture - admin routes, @laneta/core/admin, audit log
   - `0725469` 2026-12-07 admin-core: MIGRATION.md - admin core on branch, rest of admin.js split out
   - `ec7d514` 2026-12-07 admin-core: MIGRATION.md - PR #33 open
+  - `14b68b6` 2026-12-07 admin-core: build log - this step is now PR #33
+  - `c7d4174` 2026-12-07 Merge origin/main into admin-core
+  - `80f974b` 2026-12-08 Merge origin/main into admin-core
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 142, api 96) and `pnpm build` pass.
