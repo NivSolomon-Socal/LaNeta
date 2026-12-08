@@ -6,9 +6,9 @@
 | **Branch** | `watchlist` |
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-07 |
-| **Last logged commit** | `c7b73a0` watchlist: remove the k6 load test |
-| **Tests** | db 2, core 153, api 101 (2026-12-07) |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `a242128` watchlist: expired-item cleanup skips a selection re-added in the meantime |
+| **Tests** | db 2, redis 38, core 232, api 227 (2026-12-08, with `main` at `f739990` merged in) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
 ## Why
@@ -62,7 +62,7 @@ The internal API key isn't accepted.
 **How GET splits the list:**
 - `items`: the event hasn't started yet. Soonest first.
 - `finished`: the event started in the last 24 hours.
-- Older items are deleted in the background. A failure there is only logged.
+- Older items are deleted in the background. A failure there is only logged. The delete only removes rows that are still older than 24 hours, so a selection the user re-adds in the meantime (same row, new `startTime`) is kept.
 
 **How POST validates:**
 - The checks run in laneta-server's order: missing fields, then `currentOdds`, then `targetOdds`, then `startTime`.
@@ -97,6 +97,15 @@ The user approved all 4 on 2026-12-07.
 - The expired-item cleanup on GET stays fire-and-forget. The API is a long-running Node server on Railway, so it finishes after the response. (2026-12-07)
 
 ## Changelog
+
+### 2026-12-08: main merged in; expired-item cleanup fixed
+- **Why:** bring the branch up to date with `main` (email, Resend webhook and unsubscribe, Clerk webhook order, stacked-branch workflow), then a review for potential issues. **Asked by:** the user.
+- **Merge:** `origin/main` at `f739990` merged in. Conflicts, all both-sides additions, resolved by keeping both: `packages/core/package.json` exports (`./email`, `./email-events`, `./watchlist`), the build-log index (watchlist is now row 25) and `docs/architecture/current-architecture.md` (watchlist routes, package and deferred items added to `main`'s text; watchlist no longer listed as in flight on this branch's copy).
+- **Fixed:** GET's background cleanup deleted expired items by id only. If the user re-added an expired selection between the read and the delete, the upsert kept the row id and set a new `startTime`, and the cleanup then deleted the freshly watched selection. This race only exists since re-adding refreshes `startTime` (a deliberate change on this branch). `deleteWatchlistItems(userId, ids, now?)` now also requires `startTime` to be at least 24 hours before `now`.
+- **Commits:** `3e8d8d3` Merge origin/main into watchlist, `a242128` watchlist: expired-item cleanup skips a selection re-added in the meantime
+- **Files:** `packages/core/src/watchlist/service.ts`, `packages/core/src/watchlist/service.test.ts` (new test: an expired item re-added before the cleanup is kept), plus the merge's conflict files above.
+- **Tests:** db 2, redis 38, core 232 (+1), api 227. The new test fails without the fix.
+- **Found, not changed (waiting for the user):** Postman runs now send real emails, because `GET /api/user/me` sends the signup emails since `email` merged (a welcome email to a `+clerk_test@example.com` address that bounces, and the team notification) when `RESEND_API_KEY` is set; the 10-item limit also counts events that already started (as in laneta-server); text fields have no maximum length (as in laneta-server). Newman wasn't re-run after the merge (no local Postman environment with the Clerk secrets).
 
 ### 2026-12-07: k6 load test removed
 - **Why:** the user decided to drop the k6 load tests; before deployment a flexible load test that covers many services will be built instead. **Asked by:** the user.
@@ -161,10 +170,15 @@ Commits:
 - `09f00a8` 2026-12-07 watchlist: MIGRATION.md - watchlist on branch
 - `6ecb6a5` 2026-12-07 watchlist: Postman collection and k6 load test
 - `c7b73a0` 2026-12-07 watchlist: remove the k6 load test
+- `a242128` 2026-12-08 watchlist: expired-item cleanup skips a selection re-added in the meantime
 
 ## Verification
-`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
+`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08): type-check clean, db 2, redis 38, core 232, api 227 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
 
 ## Open issues & follow-ups
 - PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
-- Open PRs #7, #26 and #27 also add a line to `packages/core/package.json#exports`. Whichever merges second gets a one-line conflict.
+- Open PR #7 also adds a line to `packages/core/package.json#exports`. Whichever merges second gets a one-line conflict (the ones with `email` and `email-events` are resolved).
+- Postman runs send real signup emails when `RESEND_API_KEY` is set (since `email` merged): run without the key, or skip `+clerk_test` addresses. Waiting for the user's choice.
+- The 10-item limit counts events that already started, as in laneta-server. Counting only upcoming events would be a behaviour change; the user decides.
+- No maximum length on `eventName`, `sportCode`, `selectionName` (as in laneta-server).
+- Newman not re-run since `main` was merged in.
