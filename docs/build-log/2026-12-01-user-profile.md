@@ -7,8 +7,8 @@
 | **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `bd63f8a` user-profile: architecture - Clerk deadline on PATCH /me, review fixes |
-| **Tests** | db 2, redis 38, core 248, api 209 (2026-12-08) |
+| **Last logged commit** | `935b407` user-profile: architecture - Clerk step within the transaction's time left, outcomes of PATCH /me |
+| **Tests** | db 2, redis 38, core 250, api 214 (2026-12-08) |
 | **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06), clerk-webhook-order (#24, merged 2026-12-08: `withClerkRetry`) |
 
 ## Goal
@@ -67,6 +67,21 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 ## Changelog
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
+
+### 2026-12-08: second PR review: Clerk step within the transaction's time, honest outcomes
+- **Why:** a second review of PR #7 found edge cases left by the first fix. **Asked by:** the user (fix 1, 2, 3 and 5 of that review).
+- **Changed:**
+  1. **Lock waits counted:** the 5s Clerk limit started when the Clerk call did, so a PATCH that first waited ~5s on the user's row lock could still run past the 10s transaction (500, name in Clerk, other fields lost). `updateProfile` now gives `beforeCommit` a `remainingMs` (the 10s timeout, less the time since the transaction started, less a 1s commit margin). The route limits Clerk to the smaller of 5s and `remainingMs`, and skips Clerk (502, nothing saved, logged `not-sent`) when under 1s is left.
+  2. **Timeout = unknown outcome:** after a Clerk timeout the request may still be applied in Clerk, and the webhook then saves the name. The comment and log said "nothing saved". The route now tells the outcomes apart: `rejected`, `failed`, `not-sent` (nothing applied) and `unknown` (logged as "the name may still change in Clerk"). The 502 response text is unchanged, as the frontends show it; retrying the same PATCH is safe.
+  3. **No retry with almost no time left:** `withClerkRetry` starts a retry only if at least `minTryMs` (default 1s) is left after its wait. Before, a retry could start 1ms before the deadline, be cut off at once and still reach Clerk.
+  5. **Clerk refusing the name:** Clerk 400/422 now answers 400 with Clerk's message (e.g. `first_name is invalid`) instead of 502, so clients don't retry a value that can't pass. Other non-retryable Clerk errors (e.g. 404) stay 502.
+- **Not changed:**
+  - Item 4: a slow Clerk holds a database connection and the user's row for up to 5s per name change. This is the cost of an atomic update and is noted in the architecture doc.
+  - Item 6: tracking sets `updatedAt` even when nothing changed.
+- **Commits:** `21c2c0c` user-profile: PATCH /me gives Clerk only the time left in the transaction; a timeout is an unknown outcome; Clerk 400/422 → 400; `935b407` user-profile: architecture - Clerk step within the transaction's time left, outcomes of PATCH /me
+- **Files:** `packages/core/src/profile/service.ts` (`BeforeCommitContext`, `TRANSACTION_TIMEOUT_MS`, `COMMIT_MARGIN_MS`), `packages/core/src/profile/index.ts`, `apps/api/lib/clerk.ts` (`minTryMs`, `MIN_CLERK_TRY_MS`), `apps/api/app/api/user/me/route.ts` (`ClerkOutcome`), their tests, `docs/architecture/current-architecture.md`.
+- **Tests:** core 248 → 250 (`remainingMs` given; a 1.5s lock wait taken out of it); api 209 → 214 (`minTryMs` skips or allows a retry; Clerk 400 and 422 → 400 with Clerk's message and nothing saved; 404 → 502 after one try; too little time left → Clerk not called; a timeout logged as an unknown outcome). The `/me` tests can set the transaction's time left.
+- **Checked:** `pnpm lint`, `pnpm test`, `pnpm build` green: db 2, redis 38, core 250, api 214.
 
 ### 2026-12-08: PR review fixes: Clerk time limit and retries, tracking, validation
 - **Why:** a review of PR #7 found two bugs and two smaller issues. **Asked by:** the user ("fix 1-4… make sure rate limit & retries manage correct").
