@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `9117723` resend-webhook: architecture - 409 for a delivery still being handled |
-| **Tests** | db 2, redis 38, core 143, api 159 (2026-12-08; counts include `main` merged in) |
+| **Tests** | db 2, redis 38, core 190, api 166 (2026-12-08; with `email` #26 from `main`) |
 | **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`) and redis (#8, shared Redis client), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
 ## Why
@@ -82,6 +82,12 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+### 2026-12-08: `main` merged in (#26 email, #53 workflow)
+- **Why:** #26 (signup emails) and #53 (stacked-branch rule) merged into `main`; #27 conflicted with it. **Asked by:** the user ("pull the last version of main and fix conflicts").
+- **Changed:** no behaviour change in this step. Conflicts, all "both added", resolved by keeping both: `packages/core/package.json` (`./email` and `./email-events` exports), `apps/api/.env.example` (email vars, then `RESEND_WEBHOOK_SECRET`), `MIGRATION.md` (this branch's Resend row, now listing the dedup; `main`'s QStash row), `docs/build-log/README.md` (Email 20, Resend webhook 21, Workflow 22), `docs/architecture/current-architecture.md` (both packages, both webhooks, Resend as sending + delivery events, all env vars, QStash not used).
+- **Commits:** `8413b35` Merge origin/main into resend-webhook
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 190, api 166: #26's and #27's suites together), `pnpm build` ✅.
+
 ### 2026-12-08: 409 for a delivery still being handled
 - **Why:** the pre-review check of #27 (asked by the user) found that the dedup answered 200 "duplicate" to a redelivery while the first attempt was still running. If that attempt then failed (500) or the process crashed, Resend had already stopped retrying and the event was lost, e.g. a complaint, so the user kept getting email. Same flaw as laneta-server. **Asked by:** the user ("make the explained fix on resend-webhook").
 - **Changed:** the key holds `processing` while claimed and `done` once handled; `done` → 200 duplicate, `processing` → 409 so Resend retries; a key from laneta-server (`1`) counts as handled.
@@ -141,6 +147,8 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
   - `88922f6` 2026-12-08 resend-webhook: build log - svix-id dedup in Redis
   - `99d462a` 2026-12-08 resend-webhook: retry-later (409) for a delivery still being handled
   - `9117723` 2026-12-08 resend-webhook: architecture - 409 for a delivery still being handled
+  - `1783c84` 2026-12-08 resend-webhook: build log - 409 for a delivery still being handled
+  - `8413b35` 2026-12-08 Merge origin/main into resend-webhook
 
 ## Verification
 - 2026-12-08 (409 fix): `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 159, `pnpm build` ✅; live check with real Redis as in the Changelog.
@@ -152,4 +160,3 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 
 ## Open issues & follow-ups
 - The Clerk webhook (also Svix) could use the same `claimWebhookDelivery`; its handlers are already safe to repeat, so it isn't needed now.
-- Merging with #26: `packages/core/package.json` `exports` and `docs/architecture/current-architecture.md` both change; keep both sides.
