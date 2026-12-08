@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | 🟡 PR open |
-| **Branch** | `resend-webhook` |
-| **PR** | [#27](https://github.com/NivSolomon-Socal/LaNeta/pull/27) → `main` |
+| **Branch** | `ResendWebhook&unsubscribeRoute` (was `resend-webhook`; renamed 2026-12-08) |
+| **PR** | [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) → `main` (was #27, closed by the branch rename; #55 also replaces #54) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `9117723` resend-webhook: architecture - 409 for a delivery still being handled |
-| **Tests** | db 2, redis 38, core 190, api 166 (2026-12-08; with `email` #26 from `main`) |
+| **Last logged commit** | `d9bc968` ResendWebhook&unsubscribeRoute: architecture and MIGRATION.md - branch renamed, PR #55 |
+| **Tests** | db 2, redis 38, core 200, api 178 (2026-12-08; with `email` #26 from `main` and the unsubscribe route merged in) |
 | **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`) and redis (#8, shared Redis client), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
 ## Why
@@ -82,6 +82,14 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+### 2026-12-08: unsubscribe route merged in; branch renamed; PR #55
+- **Why:** steps 2 and 3 of the email feature ship as one PR. **Asked by:** the user ("merge 2 branches into 1, both taking care of the same email feature").
+- **Changed:** `unsubscribeRoute` (step 3, PR #54) merged into this branch: `POST /api/unsubscribe` and `unsubscribeUser` in `@laneta/core/email`. Its design lives in [2026-12-08-unsubscribeRoute.md](2026-12-08-unsubscribeRoute.md). No change to the webhook. Conflicts only in docs, both sides kept: the architecture doc (both routes, both core modules, gaps) and the build-log index. #54 closed and `unsubscribeRoute` deleted. The branch was renamed on GitHub from `resend-webhook` to `ResendWebhook&unsubscribeRoute`; GitHub closed #27 because its head branch was renamed (a PR's head can't change), so the work continues in #55.
+- **Commits:** `c649b98` Merge unsubscribeRoute into resend-webhook: email steps 2 and 3 in one branch
+  `d9bc968` ResendWebhook&unsubscribeRoute: architecture and MIGRATION.md - branch renamed, PR #55
+- **Tests:** core 190 → 200, api 166 → 178 (the unsubscribe tests).
+- **Checked:** `pnpm turbo run lint test --force`: 9/9 tasks, 418 tests. Live, both routes on one server (`laneta_test`, real Svix signatures and HMAC links): `email.delivered` `sent` → `delivered`; unsubscribe → preferences `f|f|t|f|f`; `email.complained` → `f|f|f|f|f` and `complained`; unsubscribe again 200; bad signature 400.
+
 ### 2026-12-08: `main` merged in (#26 email, #53 workflow)
 - **Why:** #26 (signup emails) and #53 (stacked-branch rule) merged into `main`; #27 conflicted with it. **Asked by:** the user ("pull the last version of main and fix conflicts").
 - **Changed:** no behaviour change in this step. Conflicts, all "both added", resolved by keeping both: `packages/core/package.json` (`./email` and `./email-events` exports), `apps/api/.env.example` (email vars, then `RESEND_WEBHOOK_SECRET`), `MIGRATION.md` (this branch's Resend row, now listing the dedup; `main`'s QStash row), `docs/build-log/README.md` (Email 20, Resend webhook 21, Workflow 22), `docs/architecture/current-architecture.md` (both packages, both webhooks, Resend as sending + delivery events, all env vars, QStash not used).
@@ -149,8 +157,11 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
   - `9117723` 2026-12-08 resend-webhook: architecture - 409 for a delivery still being handled
   - `1783c84` 2026-12-08 resend-webhook: build log - 409 for a delivery still being handled
   - `8413b35` 2026-12-08 Merge origin/main into resend-webhook
+  - `c649b98` 2026-12-08 Merge unsubscribeRoute into resend-webhook (merge; brings `7778cd1`, `3e5cdb7`, `469fb12`, `1153807`, `10e30e3`, `ded9238`)
+  - `d9bc968` 2026-12-08 ResendWebhook&unsubscribeRoute: architecture and MIGRATION.md - branch renamed, PR #55
 
 ## Verification
+- 2026-12-08 (unsubscribe route merged in): 9/9 lint + test tasks, db 2 / redis 38 / core 200 / api 178; live run of both routes as in the Changelog.
 - 2026-12-08 (409 fix): `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 159, `pnpm build` ✅; live check with real Redis as in the Changelog.
 - 2026-12-08: install ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 156, `pnpm build` ✅. Dedup tested against a real local Redis (DB 15) and an unreachable one.
 - 2026-12-07: install (frozen lockfile) ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / core 143 / api 96, `pnpm build` ✅ (`ƒ /api/webhooks/resend`).

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Status** | 🟡 PR open |
-| **Branch** | `unsubscribeRoute` |
-| **PR** | [#54](https://github.com/NivSolomon-Socal/LaNeta/pull/54) → `main` |
+| **Branch** | `ResendWebhook&unsubscribeRoute` (was `unsubscribeRoute`, merged in and deleted 2026-12-08) |
+| **PR** | [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) → `main`, with the Resend webhook (was #54, closed) |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `10e30e3` unsubscribeRoute: build log - PR #54 opened |
@@ -68,6 +68,10 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 - Branch named `unsubscribeRoute` by the user (camel case, unlike the other branches) (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: merged into the Resend webhook branch, PR #55
+- **Why:** steps 2 and 3 of the email feature ship as one PR. **Asked by:** the user.
+- **Changed:** this branch was merged into `resend-webhook` (`c649b98`), PR #54 closed and `unsubscribeRoute` deleted. The combined branch is `ResendWebhook&unsubscribeRoute`, PR #55; the merge and its checks are recorded in [2026-12-07-ResendWebhook&unsubscribeRoute.md](2026-12-07-ResendWebhook&unsubscribeRoute.md). No code change to this step.
 
 ### 2026-12-08: PR opened
 - **Why:** `/pr-check` passed (independent, based on `main` at `4afebbe`, no code shared with other open PRs). **Asked by:** the user.
