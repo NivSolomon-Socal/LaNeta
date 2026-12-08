@@ -29,6 +29,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|---|
 | Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 | Targets `main` (retargeted 2026-12-02 after `db` merged). |
 | User soft delete | `POST /api/webhooks/clerk` `user.deleted` | pr | `user-soft-delete` #21 | The row is kept as `DELETED` with name, email, phone number, time zone and other details; their comments are kept as `removed` (other users' replies under them stay); everything else the user owns in other tables is deleted; onboarding is reset. Tremendous orders, audit logs, campaigns and segments are kept. |
+| Clerk webhook event order | `POST /api/webhooks/clerk` `user.created`, `user.updated` | pr | `clerk-webhook-order` #24 | `user.created` and `user.updated` use the user Clerk has now, not the event payload, so a late or retried delivery can't write older data; a `user.updated` that arrives before a failed `user.created` is retried creates the row instead of being lost. Gone from Clerk → 200, no change; a brief Clerk 429 or 5xx is retried (3 tries, ~1.2s); still unreachable → 500 and Svix retries. One Clerk API call per event (more on retry); no schema change. |
 | Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #20 (replaces #5, which was merged by mistake and undone on 2026-12-03) | Phone number is now required: `apps/client` must send `phoneNumber`. `amountToBet` is optional and defaults to 100 (also the database default and the `/me` fallback; was 0). A deleted user who signs up again with the same email starts onboarding over. The PostHog event is deferred. |
 | User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (stacked on `onboarding`) | Stacked on `onboarding`: wait for it to merge, then update from `main`. |
 | Rewards (player) | `routes/rewards.js`: 11 routes: tasks, my-points, progress, stations claim, referral, apply-referral, feedback, social-follow, upload-post, telegram-join | todo | | Depends on auth. Probably split into 2 branches. Points are `Decimal(12,2)` (Prisma `Decimal`, not `number`): convert at the API edge. One core function is the only writer of points: it records the `PointTransaction` and updates `UserPoints.totalPoints` in one DB transaction. |
@@ -36,14 +37,14 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Comments | `routes/comments.js`: 7 routes, mounted on `/api` | todo | | Includes reports and likes. |
 | Sports / odds | `routes/sports.js`: 8 routes | pr | `sports` #10 (replaces closed #9) | Through the La Neta sports service with a vendor-agnostic provider layer. Redis cache follows #8. |
 | Top events | `routes/topEvents.js`: 2 routes | pr | `sports` #10 | `GET /api/top-events` is ported. `POST /populate` stays on the sports service. Paired with `topEventsScheduler` (worker). |
-| Unsubscribe | `routes/unsubscribe.js`: 1 route | todo | | Email preferences. |
+| Unsubscribe | `routes/unsubscribe.js`: 1 route | pr | `ResendWebhook&unsubscribeRoute` #55 (was `unsubscribeRoute` #54) | Email step 3. `POST /api/unsubscribe`, `unsubscribeUser` in `@laneta/core/email`; same token as laneta-server, so old links keep working. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` (`oddsAlerts` stays on, as before: decided by the user). Changes: deleted user 404, missing preferences row created (both were 500). The client `/unsubscribe` page moves with `apps/client`. |
 
 ## Webhooks
 
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Resend | `POST /api/webhooks/resend` | todo | | Moves with email. |
-| QStash | `POST /api/webhooks/qstash` | todo | | |
+| Resend | `POST /api/webhooks/resend` | pr | `ResendWebhook&unsubscribeRoute` #55 (was `resend-webhook` #27) | Email step 2. `@laneta/core/email-events`. Statuses only move forward; first open/click kept; hard bounce (`Permanent`) or complaint turns off all email preferences (laneta-server never caught hard bounces). Unexpected errors 500. New env: `RESEND_WEBHOOK_SECRET`. Redis dedup by `svix-id` (409 while a delivery is still being handled). Deferred: campaign counters + admin sockets (campaigns/worker); dropped: inbound `email.received` (support tickets removed), `contact.unsubscribed` (dead in old code). |
+| QStash | `POST /api/webhooks/qstash` | deferred | `email` | Not migrating: QStash only delayed the testimonial email by 24h; Resend `scheduledAt` replaces it. |
 | Tremendous | `POST /api/webhooks/tremendous` | todo | | Moves with rewards payouts. |
 | Genius | `routes/geniusWebhooks.js`: 2 routes | todo | | |
 
@@ -64,7 +65,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Functionality | Old code | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
-| Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
+| Email: signup emails (Resend) | `services/email/emailService.js` `sendWelcomeEmail`, `sendNewUserAdminNotification` | pr | `email` #26 | Step 1 of 3. `@laneta/core/email`; sent from the Clerk webhook and `/user/me` when they create the user. New env: `RESEND_API_KEY`, `UNSUBSCRIBE_SECRET` (required, no fallback), `ADMIN_NOTIFY_EMAILS`. Testimonial deferred by the user (old content had invented testimonials); it will use Resend `scheduledAt`. Steps 2 (Resend webhook) and 3 (unsubscribe route): `ResendWebhook&unsubscribeRoute` #55. |
+| Email queue (BullMQ) + queued emails | `emailQueue.js`, `emailWorker.js`; hot-game, odds-movement, reward-delivered, campaign emails | todo | | Needs Redis (#8) and `apps/worker`. No SMTP. |
 | Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
 
 ## Other apps
