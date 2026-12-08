@@ -7,8 +7,8 @@
 | **PR** | [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) → `main` (was #27, closed by the branch rename; #55 also replaces #54) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `e756a3d` ResendWebhook&unsubscribeRoute: MIGRATION.md - oddsAlerts stays on (decided) |
-| **Tests** | db 2, redis 38, core 200, api 178 (2026-12-08; with `email` #26 from `main` and the unsubscribe route merged in) |
+| **Last logged commit** | `1c857a0` Merge origin/main into ResendWebhook&unsubscribeRoute (#24 clerk-webhook-order) |
+| **Tests** | db 2, redis 38, core 200, api 210 (2026-12-08; with `main` at `9aac99d`, including #24) |
 | **Depends on** | db (`EmailLog`, `UserPreferences`, `EmailStatus`) and redis (#8, shared Redis client), on `main`. Independent of `email` (#26): it updates `EmailLog` rows whoever wrote them |
 
 ## Why
@@ -82,6 +82,12 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+### 2026-12-08: `main` merged in (#24 clerk-webhook-order)
+- **Why:** #24 merged into `main` and #55 had conflicts. **Asked by:** the user ("fix conflicts on #55").
+- **Changed:** no behaviour change in this step. Conflicts only in docs, both sides kept: the build-log index (main's Clerk webhook order row plus this branch's Resend webhook and Unsubscribe rows, renumbered 19–24) and the architecture doc (the unsubscribe and Resend webhook routes, plus main's updated Clerk webhook row; #24, #26 and this PR dropped from In flight; base `9aac99d`). `MIGRATION.md` merged without conflicts. No code file changed on both sides.
+- **Commits:** `1c857a0` Merge origin/main into ResendWebhook&unsubscribeRoute (#24 clerk-webhook-order)
+- **Checked:** `pnpm turbo run lint test --force`: 9/9 tasks, db 2 / redis 38 / core 200 / api 210.
+
 ### 2026-12-08: checked live against Resend
 - **Why:** check sending and the webhook against the real Resend, not only signed test requests. **Asked by:** the user.
 - **Changed:** nothing in the code.
@@ -177,8 +183,11 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
   - `d9bc968` 2026-12-08 ResendWebhook&unsubscribeRoute: architecture and MIGRATION.md - branch renamed, PR #55
   - `438d3bc` 2026-12-08 ResendWebhook&unsubscribeRoute: build log - unsubscribe route merged in, branch renamed, PR #55
   - `e756a3d` 2026-12-08 ResendWebhook&unsubscribeRoute: MIGRATION.md - oddsAlerts stays on (decided)
+  - `2a22daf` 2026-12-08 ResendWebhook&unsubscribeRoute: build log - checked live against Resend
+  - `1c857a0` 2026-12-08 Merge origin/main into ResendWebhook&unsubscribeRoute (merge; #24 clerk-webhook-order)
 
 ## Verification
+- 2026-12-08 (`main` with #24 merged in): 9/9 lint + test tasks, db 2 / redis 38 / core 200 / api 210.
 - 2026-12-08 (unsubscribe route merged in): 9/9 lint + test tasks, db 2 / redis 38 / core 200 / api 178; live run of both routes as in the Changelog.
 - 2026-12-08 (409 fix): `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 159, `pnpm build` ✅; live check with real Redis as in the Changelog.
 - 2026-12-08: install ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / redis 38 / core 143 / api 156, `pnpm build` ✅. Dedup tested against a real local Redis (DB 15) and an unreachable one.
