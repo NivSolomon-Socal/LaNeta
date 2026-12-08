@@ -4,11 +4,16 @@ import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
+const REFERRAL_MISMATCH = "Referral code does not match the one used at signup";
+
 /**
  * POST /api/rewards/apply-referral { code } — the signed-in (new) user applies
  * a referral code, once. Same responses as laneta-server: 200 { processed },
  * 200 { alreadyProcessed }, 400 "Referral code is required",
  * 400 "Invalid or self-referral code".
+ *
+ * New: 400 "Referral code does not match the one used at signup" when signup
+ * stored another user's real code in referredBy and this code differs.
  *
  * Changed: the referral is recorded (and the referrer's signupCount counted)
  * even while the referral task is inactive; codes match case-insensitively.
@@ -30,6 +35,7 @@ export const POST = withAuth(async (req, auth) => {
   try {
     const result = await applyReferral(auth.user.id, validation.data.code);
     if (result.status === "invalid") return jsonError(400, "Invalid or self-referral code");
+    if (result.status === "mismatch") return jsonError(400, REFERRAL_MISMATCH);
     if (result.status === "already_processed") return Response.json({ success: true, data: { alreadyProcessed: true } });
     return Response.json({ success: true, data: { processed: true } });
   } catch (error) {

@@ -65,6 +65,42 @@ describe("applyReferral", () => {
     expect(await applyReferral(newcomer.id, code, db)).toMatchObject({ status: "processed" });
   });
 
+  it("rejects a code that differs from another user's real code stored at signup, and records nothing", async () => {
+    const [a, b, newcomer] = [await newUser(), await newUser(), await newUser()];
+    const [codeA, codeB] = [await getOrCreateReferralCode(a.id, db), await getOrCreateReferralCode(b.id, db)];
+    await db.user.update({ where: { id: newcomer.id }, data: { referredBy: codeA } });
+
+    expect(await applyReferral(newcomer.id, codeB, db)).toEqual({ status: "mismatch" });
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: newcomer.id } });
+    expect(user.referralAppliedAt).toBeNull();
+    expect(user.referredBy).toBe(codeA);
+    expect((await db.referralCode.findUniqueOrThrow({ where: { code: codeB } })).signupCount).toBe(0);
+    // The signup code itself still works.
+    expect(await applyReferral(newcomer.id, codeA, db)).toMatchObject({ status: "processed" });
+  });
+
+  it("compares the stored signup code ignoring case and spaces", async () => {
+    const [referrer, newcomer] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    await db.user.update({ where: { id: newcomer.id }, data: { referredBy: ` ${code.toLowerCase()} ` } });
+
+    expect(await applyReferral(newcomer.id, code, db)).toMatchObject({ status: "processed" });
+    expect((await db.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referredBy).toBe(code);
+  });
+
+  it.each([
+    ["a code that doesn't exist", () => Promise.resolve("TYPO0000")],
+    ["the user's own code", (userId: string) => getOrCreateReferralCode(userId, db)],
+  ])("doesn't enforce a stored signup code that is %s: the applied code replaces it", async (_label, stored) => {
+    const [referrer, newcomer] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    await db.user.update({ where: { id: newcomer.id }, data: { referredBy: await stored(newcomer.id) } });
+
+    expect(await applyReferral(newcomer.id, code, db)).toMatchObject({ status: "processed" });
+    expect((await db.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referredBy).toBe(code);
+  });
+
   it("treats a referral laneta-server already awarded as processed", async () => {
     const [referrer, newcomer] = [await newUser(), await newUser()];
     const code = await getOrCreateReferralCode(referrer.id, db);

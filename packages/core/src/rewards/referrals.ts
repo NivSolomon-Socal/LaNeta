@@ -49,6 +49,8 @@ export async function getReferralStats(userId: string, db: PrismaClient = prisma
 export type ApplyReferralResult =
   | { status: "processed"; pointsAwarded: boolean }
   | { status: "already_processed" }
+  // Signup stored another user's real code in referredBy, and this is a different one.
+  | { status: "mismatch" }
   // Unknown code, the user's own code, or the user is no longer active.
   | { status: "invalid" };
 
@@ -57,6 +59,11 @@ export type ApplyReferralResult =
  * marks User.referralAppliedAt and sets referredBy to the code, adds one to
  * the code's signupCount, and awards the referrer through the points writer
  * (only while the referral task is active; the seed ships it inactive).
+ *
+ * A code that differs from the referredBy stored at signup (Clerk metadata) is
+ * refused as "mismatch", but only when that stored value is another user's real
+ * code: a typo or junk there (the browser writes that metadata) doesn't block
+ * the user, and the applied code replaces it.
  *
  * Changes from laneta-server: the referral is recorded even when no points are
  * awarded (it was lost, and the user saw "Invalid or self-referral code");
@@ -70,7 +77,7 @@ export async function applyReferral(newUserId: string, rawCode: string, db: Pris
   return db.$transaction(async (tx): Promise<ApplyReferralResult> => {
     const user = await tx.user.findFirst({
       where: { id: newUserId, status: "ACTIVE" },
-      select: { referralAppliedAt: true },
+      select: { referralAppliedAt: true, referredBy: true },
     });
     if (!user) return { status: "invalid" };
     // A referral laneta-server already awarded has its transaction but no referralAppliedAt.
@@ -80,6 +87,12 @@ export async function applyReferral(newUserId: string, rawCode: string, db: Pris
 
     const referral = await tx.referralCode.findUnique({ where: { code }, select: { userId: true } });
     if (!referral || referral.userId === newUserId) return { status: "invalid" };
+
+    const signupCode = user.referredBy ? normalizeReferralCode(user.referredBy) : "";
+    if (signupCode && signupCode !== code) {
+      const stored = await tx.referralCode.findUnique({ where: { code: signupCode }, select: { userId: true } });
+      if (stored && stored.userId !== newUserId) return { status: "mismatch" };
+    }
 
     // The conditional update locks the user row: a parallel request waits here, then matches nothing.
     const { count } = await tx.user.updateMany({

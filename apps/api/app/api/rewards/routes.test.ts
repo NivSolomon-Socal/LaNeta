@@ -205,6 +205,21 @@ describe("referrals", () => {
     expect((await testDb.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referredBy).toBe(data.code);
   });
 
+  it("400 when the code differs from another user's code stored at signup", async () => {
+    const referrer = await signedInUser();
+    const { data } = await (await referral.GET(get("/referral"), routeCtx)).json();
+    const other = await signedInUser();
+    const otherCode = (await (await referral.GET(get("/referral"), routeCtx)).json()).data.code;
+    expect(referrer.id).not.toBe(other.id);
+
+    const newcomer = await signedInUser();
+    await testDb.user.update({ where: { id: newcomer.id }, data: { referredBy: data.code } });
+    const res = await applyReferral.POST(post("/apply-referral", { code: otherCode }), routeCtx);
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "Referral code does not match the one used at signup" });
+  });
+
   it.each([
     [{}, "Referral code is required"],
     [{ code: "NOPE0000" }, "Invalid or self-referral code"],
