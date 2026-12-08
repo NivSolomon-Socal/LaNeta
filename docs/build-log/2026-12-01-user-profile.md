@@ -7,8 +7,8 @@
 | **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `935b407` user-profile: architecture - Clerk step within the transaction's time left, outcomes of PATCH /me |
-| **Tests** | db 2, redis 38, core 281, api 252 (2026-12-08, with #55 merged in) |
+| **Last logged commit** | `de9251a` user-profile: architecture - PATCH /me calls Clerk before the transaction |
+| **Tests** | db 2, redis 38, core 276, api 254 (2026-12-08) |
 | **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06), clerk-webhook-order (#24, merged 2026-12-08: `withClerkRetry`) |
 
 ## Goal
@@ -65,6 +65,18 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - **Verification (2026-12-03):** `pnpm lint`, `pnpm test`, `pnpm build` green. 233 tests: db 2, core 128, api 103. Leftover scan clean.
 
 ## Changelog
+
+### 2026-12-08: `PATCH /me` calls Clerk before opening the transaction
+- **Why:** the Clerk call ran inside the database transaction, so each name change held the user's row lock and a pooled connection for the whole Clerk round trip (up to 5s with retries). Calling Clerk first keeps the transaction to a few milliseconds, which is faster and lets the database take more writes. **Asked by:** the user ("open db transactions after u make the clerk call").
+- **Changed:**
+  - Route: when the request has a name, `withClerkRetry` sends it to Clerk (5s limit); `updateProfile` runs only after Clerk accepts. Clerk 400/422 → 400; other Clerk failures and timeouts → 502; the database is not touched in either case.
+  - New outcome: Clerk accepts but the database write fails (rare) → 500. The name is changed in Clerk and the `user.updated` webhook syncs it; the other fields aren't saved. Retrying the same request is safe. Logged as "after Clerk accepted the name".
+  - `updateProfile(userId, input, db)`: no options argument. Removed `beforeCommit`, `BeforeCommitContext`, `UpdateProfileOptions`, `TRANSACTION_TIMEOUT_MS` (back to Prisma's 5s default) and `COMMIT_MARGIN_MS`. The route no longer has the `not-sent` outcome or the time-left check.
+- **Trade-off:** before, a Clerk failure left nothing changed anywhere, and a database failure after Clerk was already rare. Now that same rare case leaves the name changed while the other fields aren't saved, until the webhook syncs the name or the client retries.
+- **Commits:** `7e5fc68` user-profile: PATCH /me calls Clerk before opening the transaction; `de9251a` user-profile: architecture - PATCH /me calls Clerk before the transaction
+- **Files:** `packages/core/src/profile/service.ts`, `packages/core/src/profile/index.ts`, `apps/api/app/api/user/me/route.ts`, their tests, `docs/architecture/current-architecture.md`.
+- **Tests:** core 281 → 276 (the five `beforeCommit` tests removed); api 252 → 254 (removed "too little time left → Clerk not called"; added: Clerk runs before the database write, a Clerk failure never calls `updateProfile`, Clerk ok + database failure → 500).
+- **Checked:** `pnpm lint`, `pnpm test` green: db 2, redis 38, core 276, api 254.
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
 
