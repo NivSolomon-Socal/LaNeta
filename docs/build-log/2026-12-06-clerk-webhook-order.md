@@ -7,9 +7,9 @@
 | **PR** | [#24](https://github.com/NivSolomon-Socal/LaNeta/pull/24) → `main` |
 | **Dates** | started 2026-12-06 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `3720531` clerk-webhook-order: user.created reads Clerk's current user; user.updated creates a missing row |
-| **Tests** | db 2, core 122, redis 38, api 165 (2026-12-08) |
-| **Depends on** | auth (Clerk webhook, `updateUserFromClerk`), user soft delete (`updateUserFromClerk` only updates `ACTIVE` rows); both on `main` |
+| **Last logged commit** | `6c9ad48` Merge origin/main into clerk-webhook-order |
+| **Tests** | db 2, core 169, redis 38, api 172 (2026-12-08) |
+| **Depends on** | auth (Clerk webhook, `updateUserFromClerk`), user soft delete (`updateUserFromClerk` only updates `ACTIVE` rows), email (signup emails from the call that creates the row); all on `main` |
 
 ## Why
 Clerk sends webhooks through Svix, which doesn't deliver them in order and retries a failed delivery for about a day. `user.updated` wrote the event's own payload, so a late event, most likely a retry after we answered 500, wrote an older name, image or email over newer data. The row then disagreed with Clerk until the user's next change. A stale email is the costly case: email goes to an old address, and email is unique among `ACTIVE` users, so it can block another account or a link by email. Found in the user-profile review, where `PATCH /api/user/me` also changes names; the bug doesn't depend on that branch.
@@ -48,7 +48,7 @@ Both `user.created` and `user.updated` start with `currentClerkUser(event.data.i
 
 `user.updated`:
 1. `updateUserFromClerk(clerkUserUpdateFromUser(user))` as before: only `ACTIVE` rows, email skipped on a unique conflict. A row was updated → done.
-2. No row (`user.created` failed and hasn't been retried yet, and `/me` hasn't run): `clerkUserInputFromUser(user)`; no verified email → 200, nothing created. Otherwise `linkOrCreateUserFromClerk`, then `updateUserFromClerk` again: a row `user.created` or `/me` wrote from older data in between (or a row linked by email) gets the current data, and the last sign-in is set. A row kept as `DELETED` stays unchanged.
+2. No row (`user.created` failed and hasn't been retried yet, and `/me` hasn't run): `clerkUserInputFromUser(user)`; no verified email → 200, nothing created. Otherwise `linkOrCreateUserFromClerk`, then `updateUserFromClerk` again: a row `user.created` or `/me` wrote from older data in between (or a row linked by email) gets the current data, and the last sign-in is set. A row kept as `DELETED` stays unchanged. When it created the row, it sends the signup emails (`sendSignupEmails`, as `user.created` and `/me` do), since the late `user.created` will find the row and send nothing.
 
 The flow this fixes: `user.created` answered 500 → a `user.updated` arrives before Svix's retry, found no row and was answered 200 (lost) → the retry created the row from the signup-time payload, out of date until the user's next change.
 
@@ -69,6 +69,14 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 - `user.updated` re-runs `updateUserFromClerk` after `linkOrCreateUserFromClerk` even when it created the row: one extra query, but it sets the last sign-in and covers a row written by another delivery in between, without a separate branch (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: main merged in (email)
+- **Why:** PR #24 had conflicts with `main` after the email PR (#26) merged. **Asked by:** the user.
+- **Changed:** merged `origin/main`. Conflicts: the webhook test's `beforeEach`/`afterEach` (kept the Clerk mock resets and the email outbox setup) and the build-log index (this step stays 19; main's rows move to 20-22). Main sends the signup emails only from the call that creates the row; `user.updated` can now create it, so it sends them too when it does, otherwise the welcome email would be lost. Main's `user.created` email tests set Clerk's current user.
+- **Commits:** `6c9ad48` Merge origin/main into clerk-webhook-order
+- **Files:** `apps/api/app/api/webhooks/clerk/route.ts`, `apps/api/app/api/webhooks/clerk/route.test.ts`, `docs/build-log/README.md`.
+- **Tests:** api 165 → 172 (the new cases are main's email tests; this merge only adds checks). New checks: `user.updated` that creates the row sends the welcome and team emails; in the lost-update flow they go out once, and the late `user.created` sends nothing; a row another delivery wrote mid-create sends nothing; "links an existing row sends no signup emails" now really links (it passed only because Clerk answered 404).
+- **Checked:** `pnpm lint` and `pnpm test` for the whole repo (db 2, core 169, redis 38, api 172) green.
 
 ### 2026-12-08: user.created reads Clerk's current user; user.updated creates a missing row
 - **Why:** a flow check found a lost update: when `user.created` failed (500) and a `user.updated` arrived before Svix's retry, `updateUserFromClerk` found no row and we answered 200, so Svix never resent it; the late `user.created` then created the row from its signup-time payload. Only `/me` running in between avoided it (e.g. not when the user closed the tab, or the change came from Clerk's dashboard or an OAuth profile sync). **Asked by:** the user.
@@ -126,9 +134,11 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
   - `1dff7dd` 2026-12-08 clerk-webhook-order: Clerk retry covers network failures, Retry-After, user.created and /me
   - `1bc6e10` 2026-12-08 clerk-webhook-order: build log and architecture - Clerk retry covers network, Retry-After, user.created and /me
   - `3720531` 2026-12-08 clerk-webhook-order: user.created reads Clerk's current user; user.updated creates a missing row
+  - `f228b75` 2026-12-08 clerk-webhook-order: build log and architecture - user.created reads Clerk's current user; user.updated creates a missing row
+  - `6c9ad48` 2026-12-08 Merge origin/main into clerk-webhook-order
 
 ## Verification
-`pnpm lint` (tsc), `pnpm test` (db 2, core 122, redis 38, api 156) and `pnpm build` (api) green on 2026-12-08 at `1dff7dd`; at `3720531`, api `pnpm lint` and `pnpm test` (165) green (only `apps/api` changed). Not checked against live Clerk: route tests mock `users.getUser`; the retry's unit tests run the real SDK against a stubbed `fetch`.
+`pnpm lint` (tsc), `pnpm test` (db 2, core 122, redis 38, api 156) and `pnpm build` (api) green on 2026-12-08 at `1dff7dd`; at `3720531`, api `pnpm lint` and `pnpm test` (165) green (only `apps/api` changed); at `6c9ad48` (main merged in), `pnpm lint` and `pnpm test` for the whole repo green (db 2, core 169, redis 38, api 172). Not checked against live Clerk: route tests mock `users.getUser`; the retry's unit tests run the real SDK against a stubbed `fetch`.
 
 ## Open issues & follow-ups
 - A live check with a real Clerk webhook (e.g. via `/manual-test`) before or after deploy.
