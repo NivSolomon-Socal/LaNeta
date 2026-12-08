@@ -68,6 +68,10 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 
 ## Changelog
 
+### 2026-12-08: checked live against Resend
+- **Why:** check the link in a real sent email. **Asked by:** the user.
+- **Checked:** the welcome email Resend delivered to a test inbox has one unsubscribe link, `https://laneta.ai/unsubscribe?uid=…&token=…`. Its `uid` and `token` posted to `/api/unsubscribe` through ngrok → 200, preferences `f|f|t|f|f`; the same token with one character changed → 403. Full run in [2026-12-07-ResendWebhook&unsubscribeRoute.md](2026-12-07-ResendWebhook&unsubscribeRoute.md).
+
 ### 2026-12-08: `oddsAlerts` stays on (decided)
 - **Why:** open question from review prep: unsubscribe leaves `oddsAlerts` on, while a complaint or hard bounce turns it off. **Asked by:** the user ("keep oddsAlerts on, same as the old server").
 - **Changed:** no code change. `oddsAlerts` gates the odds-movement alerts for watchlist bets (in-app and email, `oddsWatchlistScheduler.js` in laneta-server); unsubscribe keeps leaving it on. Moved from "Calls made by Claude" and Open issues to Design, as decided by the user.

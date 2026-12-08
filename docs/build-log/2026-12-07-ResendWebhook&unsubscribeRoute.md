@@ -82,6 +82,17 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+### 2026-12-08: checked live against Resend
+- **Why:** check sending and the webhook against the real Resend, not only signed test requests. **Asked by:** the user.
+- **Changed:** nothing in the code.
+- **Checked:** the PR branch's api in dev on port 4000, exposed by ngrok, with `laneta_dev` and local Redis. The Resend account has no verified domain, so the sender was the sandbox `onboarding@resend.dev`, sending to Resend's test inboxes. Three signed Clerk `user.created` events (200 each) created users with `delivered+…`, `bounced+…` and `complained+…@resend.dev`. Each got a real welcome email, and Resend's webhooks, through ngrok, gave:
+  - delivered: `EmailLog` `delivered`, `deliveredAt` within a second of `sentAt`; preferences unchanged.
+  - bounced: `bounced`, with Resend's `Permanent: …hard bounce…` message; all five preferences off (the hard-bounce fix, on the real payload).
+  - complained: `delivered`, then `complained` (`Spam complaint`); all five preferences off.
+  - Redis: every Resend delivery left one `webhook:svix:<id>` key marked `done`.
+  - Unsubscribe: the welcome email fetched from Resend has one link, `https://laneta.ai/unsubscribe?uid=…&token=…`. Its `uid` and `token` posted to `/api/unsubscribe` through ngrok → 200, preferences `f|f|t|f|f`. The same token with one character changed → 403.
+  - Not covered: opens and clicks (test inboxes don't make them), the team notification (`ADMIN_NOTIFY_EMAILS` unset), the real sender `lanetamailer.com` (not verified in this Resend account). The test users were deleted afterwards.
+
 ### 2026-12-08: `oddsAlerts` decision recorded
 - **Why:** the user decided unsubscribe keeps `oddsAlerts` on, as in laneta-server. **Asked by:** the user.
 - **Changed:** docs only (`MIGRATION.md`, the unsubscribe step's build log, PR #55's description); see [2026-12-08-unsubscribeRoute.md](2026-12-08-unsubscribeRoute.md).
@@ -174,7 +185,8 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 2026-12-07: install (frozen lockfile) ✅, `prisma generate` ✅, `pnpm lint` ✅, `pnpm test` ✅ db 2 / core 143 / api 96, `pnpm build` ✅ (`ƒ /api/webhooks/resend`).
 - Core (real test DB): each event type; late `sent` and `delivered`, bounced vs failed, repeated open/click/delivered; missing `created_at`; tag fallback with and without a stored id; no matching log; no `email_id` / malformed; ignored types write nothing; Permanent vs Transient bounce; complaint; missing preferences row.
 - API (real Svix signatures): missing secret 500, missing headers 400, wrong secret 400 with nothing changed, tampered body 400, signed non-JSON 400; delivered 200; hard bounce suppression; repeated delivery; skipped shapes; ignored types; DB error 500 then a successful retry.
-- Not checked live yet against Resend.
+- 2026-12-08, live against Resend (sandbox sender, Resend's test inboxes, through ngrok): delivered, hard bounce and complaint update `EmailLog` and preferences as designed; unsubscribe from the real email's link works. Opens, clicks, the team notification and the `lanetamailer.com` sender are not covered yet.
 
 ## Open issues & follow-ups
+- Before deploy: verify `lanetamailer.com` in the production Resend account, and check opens and clicks with a real inbox.
 - The Clerk webhook (also Svix) could use the same `claimWebhookDelivery`; its handlers are already safe to repeat, so it isn't needed now.
