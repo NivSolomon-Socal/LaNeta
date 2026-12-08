@@ -10,7 +10,8 @@ export const dynamic = "force-dynamic";
  *
  * Changed: 404 "Comment not found" when the parent doesn't exist or was
  * removed (laneta-server returned an empty list); an invalid limit becomes 20
- * and a cursor that isn't a comment id is a 400.
+ * and a cursor that isn't a comment id is a 400; pages stay right when the
+ * cursor reply is removed meanwhile; moderationNote is no longer returned.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const { id } = await ctx.params;

@@ -9,7 +9,8 @@ const NOT_FOUND = "Comment not found";
 /**
  * GET /api/comments/:id — public (the shareable comment page). The comment
  * with its first 5 active replies; 404 if it doesn't exist or was removed. A
- * flagged comment is still shown, as in laneta-server.
+ * flagged comment is still shown, as in laneta-server, but moderationNote is
+ * no longer in the response.
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const { id } = await ctx.params;

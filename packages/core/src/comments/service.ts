@@ -20,8 +20,15 @@ export const AUTO_FLAG_REPORTS = 3;
 const ADMIN_ROLES: readonly Role[] = ["admin", "superadmin"];
 
 const withUser = { user: { select: COMMENT_USER_SELECT } } as const;
-const activeReplies = (take: number) =>
-  ({ where: { status: "active" }, orderBy: { createdAt: "asc" }, take, include: withUser }) as const;
+/** Moderation notes are for admins: never in a public comment response (laneta-server sent them). */
+const PUBLIC_OMIT = { moderationNote: true } as const;
+const activeReplies = (take: number) => ({
+  where: { status: "active" as const },
+  orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }],
+  take,
+  include: withUser,
+  omit: PUBLIC_OMIT,
+});
 
 /** Cursor pagination: fetch one extra row to know whether there is a next page. */
 function paginate<T extends { id: string }>(rows: T[], limit: number) {
@@ -30,11 +37,31 @@ function paginate<T extends { id: string }>(rows: T[], limit: number) {
   return { items, hasMore, nextCursor: hasMore ? (items.at(-1)?.id ?? null) : null };
 }
 
-/** Start after `cursor` (a comment id), or at the beginning. */
-const cursorArgs = (cursor: string | null) => ({
-  cursor: cursor ? { id: cursor } : undefined,
-  skip: cursor ? 1 : 0,
-});
+type PageOrder = "newest" | "top" | "oldest";
+
+/**
+ * Rows that come after the cursor comment in `order` (keyset pagination):
+ * compared by the cursor row's values, with id breaking ties, so the next page
+ * is right even if the cursor comment was removed or flagged meanwhile. With
+ * "top", a comment whose likes change between requests can still move across
+ * pages. No cursor → {}; a cursor that matches no comment → null (empty page).
+ */
+async function afterCursor(
+  cursor: string | null,
+  order: PageOrder,
+  db: PrismaClient,
+): Promise<Prisma.CommentWhereInput | null> {
+  if (!cursor) return {};
+  const row = await db.comment.findUnique({ where: { id: cursor }, select: { id: true, createdAt: true, likesCount: true } });
+  if (!row) return null;
+  if (order === "top") {
+    return { OR: [{ likesCount: { lt: row.likesCount } }, { likesCount: row.likesCount, id: { lt: row.id } }] };
+  }
+  if (order === "newest") {
+    return { OR: [{ createdAt: { lt: row.createdAt } }, { createdAt: row.createdAt, id: { lt: row.id } }] };
+  }
+  return { OR: [{ createdAt: { gt: row.createdAt } }, { createdAt: row.createdAt, id: { gt: row.id } }] };
+}
 
 /** Active top-level comments for an event, each with its first 3 active replies. */
 export async function listEventComments(
@@ -42,13 +69,15 @@ export async function listEventComments(
   query: PageQuery & { sort: CommentSort },
   db: PrismaClient = prisma,
 ) {
+  const after = await afterCursor(query.cursor, query.sort, db);
+  if (!after) return { comments: [], hasMore: false, nextCursor: null };
   const rows = await db.comment.findMany({
-    where: { eventId, parentId: null, status: "active" },
+    where: { eventId, parentId: null, status: "active", ...after },
     // id breaks ties, so pages don't skip or repeat comments with equal likes or times.
     orderBy: query.sort === "top" ? [{ likesCount: "desc" }, { id: "desc" }] : [{ createdAt: "desc" }, { id: "desc" }],
     take: query.limit + 1,
-    ...cursorArgs(query.cursor),
     include: { ...withUser, replies: activeReplies(LIST_REPLY_PREVIEW) },
+    omit: PUBLIC_OMIT,
   });
   const { items, hasMore, nextCursor } = paginate(rows, query.limit);
   return { comments: items, hasMore, nextCursor };
@@ -59,6 +88,7 @@ export async function getComment(id: string, db: PrismaClient = prisma) {
   const comment = await db.comment.findUnique({
     where: { id },
     include: { ...withUser, replies: activeReplies(SINGLE_REPLY_PREVIEW) },
+    omit: PUBLIC_OMIT,
   });
   return comment && comment.status !== "removed" ? comment : null;
 }
@@ -70,12 +100,14 @@ export async function getComment(id: string, db: PrismaClient = prisma) {
 export async function listReplies(parentId: string, query: PageQuery, db: PrismaClient = prisma) {
   const parent = await db.comment.findUnique({ where: { id: parentId }, select: { status: true } });
   if (!parent || parent.status === "removed") return null;
+  const after = await afterCursor(query.cursor, "oldest", db);
+  if (!after) return { replies: [], hasMore: false, nextCursor: null };
   const rows = await db.comment.findMany({
-    where: { parentId, status: "active" },
+    where: { parentId, status: "active", ...after },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: query.limit + 1,
-    ...cursorArgs(query.cursor),
     include: withUser,
+    omit: PUBLIC_OMIT,
   });
   const { items, hasMore, nextCursor } = paginate(rows, query.limit);
   return { replies: items, hasMore, nextCursor };
@@ -91,18 +123,21 @@ export type CreateCommentResult =
   | { ok: true; comment: Awaited<ReturnType<typeof createRow>> }
   | { ok: false; reason: "banned" | "parent_not_found" | "reply_to_reply" | "filtered" };
 
-function createRow(tx: Prisma.TransactionClient, userId: string, input: CreateCommentInput) {
+type EventFields = Pick<CreateCommentInput, "eventId" | "eventName" | "eventLeague" | "eventDate">;
+
+function createRow(tx: Prisma.TransactionClient, userId: string, input: CreateCommentInput, event: EventFields) {
   return tx.comment.create({
     data: {
-      eventId: input.eventId,
-      eventName: input.eventName,
-      eventLeague: input.eventLeague,
-      eventDate: input.eventDate,
+      eventId: event.eventId,
+      eventName: event.eventName,
+      eventLeague: event.eventLeague,
+      eventDate: event.eventDate,
       userId,
       parentId: input.parentId,
       content: input.content,
     },
     include: withUser,
+    omit: PUBLIC_OMIT,
   });
 }
 
@@ -110,7 +145,8 @@ function createRow(tx: Prisma.TransactionClient, userId: string, input: CreateCo
  * Posts a top-level comment or a reply (replies are one level deep). Checks,
  * in laneta-server's order: comment ban, parent, banned words. The comment is
  * published as active; the reply count of the parent goes up in the same
- * transaction.
+ * transaction. A reply takes its parent's event fields, whatever the request
+ * says (laneta-server stored the request's, so a reply could claim another event).
  *
  * Not ported yet: AI moderation (worker), +points for commenting (rewards
  * points writer), the comment:new socket event (worker), PostHog.
@@ -122,19 +158,21 @@ export async function createComment(
 ): Promise<CreateCommentResult> {
   if (await isCommentBanned(userId, db)) return { ok: false, reason: "banned" };
 
+  let event: EventFields = input;
   if (input.parentId) {
     const parent = await db.comment.findUnique({
       where: { id: input.parentId },
-      select: { status: true, parentId: true },
+      select: { status: true, parentId: true, eventId: true, eventName: true, eventLeague: true, eventDate: true },
     });
     if (!parent || parent.status === "removed") return { ok: false, reason: "parent_not_found" };
     if (parent.parentId) return { ok: false, reason: "reply_to_reply" };
+    event = parent;
   }
 
   if (!(await checkContent(input.content, db)).passed) return { ok: false, reason: "filtered" };
 
   const comment = await db.$transaction(async (tx) => {
-    const created = await createRow(tx, userId, input);
+    const created = await createRow(tx, userId, input, event);
     if (input.parentId) {
       await tx.comment.update({ where: { id: input.parentId }, data: { repliesCount: { increment: 1 } } });
     }

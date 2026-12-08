@@ -122,6 +122,13 @@ describe("createComment", () => {
     expect((await db.comment.findUnique({ where: { id: parent.id } }))?.repliesCount).toBe(1);
   });
 
+  it("gives a reply its parent's event, whatever the request says", async () => {
+    const user = await newUser();
+    const parent = await post(user.id, "top", { eventName: "América vs Chivas", eventLeague: "Liga MX" });
+    const reply = await post(user.id, "reply", { parentId: parent.id, eventId: "other_event", eventName: "Other", eventLeague: "" });
+    expect(reply).toMatchObject({ eventId, eventName: "América vs Chivas", eventLeague: "Liga MX" });
+  });
+
   it("refuses a reply to a reply, or to a missing or removed comment", async () => {
     const user = await newUser();
     const parent = await post(user.id);
@@ -216,6 +223,38 @@ describe("listEventComments", () => {
     expect(comments.map((c) => c.content)).toEqual(["mine"]);
     expect(await getComment(theirs.id, db)).toBeNull();
     expect((await db.comment.findUnique({ where: { id: reply.id } }))?.status).toBe("active");
+  });
+
+  it("doesn't drop a comment when the cursor comment is removed between pages", async () => {
+    const user = await newUser();
+    const base = Date.now() - 60_000;
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const c = await post(user.id, `c${i}`);
+      await db.comment.update({ where: { id: c.id }, data: { createdAt: new Date(base + i * 1_000) } });
+      ids.push(c.id);
+    }
+    const first = await listEventComments(eventId, { cursor: null, limit: 2, sort: "newest" }, db);
+    expect(first.comments.map((c) => c.content)).toEqual(["c3", "c2"]);
+    await db.comment.update({ where: { id: first.nextCursor! }, data: { status: "removed" } });
+
+    const second = await listEventComments(eventId, { cursor: first.nextCursor, limit: 2, sort: "newest" }, db);
+    expect(second.comments.map((c) => c.content)).toEqual(["c1", "c0"]);
+  });
+
+  it("never returns moderation notes", async () => {
+    const user = await newUser();
+    const parent = await post(user.id);
+    const reply = await post(user.id, "reply", { parentId: parent.id });
+    await db.comment.updateMany({ where: { id: { in: [parent.id, reply.id] } }, data: { moderationNote: "secret" } });
+
+    const listed = await listEventComments(eventId, { ...page, sort: "newest" }, db);
+    const single = await getComment(parent.id, db);
+    const replies = await listReplies(parent.id, page, db);
+    for (const row of [listed.comments[0], listed.comments[0]?.replies[0], single, single?.replies[0], replies?.replies[0], reply]) {
+      expect(row).toBeDefined();
+      expect(row).not.toHaveProperty("moderationNote");
+    }
   });
 
   it("returns an empty page for an unknown cursor", async () => {

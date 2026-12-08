@@ -58,6 +58,18 @@ describe("validateCreateComment", () => {
     expect(validateCreateComment(body)).toEqual({ ok: false, error: REQUIRED_ERROR });
   });
 
+  it("limits eventId to 128 characters and cuts event name and league to 200", () => {
+    expect(validateCreateComment({ eventId: "e".repeat(128), content: "hi" }).ok).toBe(true);
+    expect(validateCreateComment({ eventId: "e".repeat(129), content: "hi" })).toEqual({
+      ok: false,
+      error: "eventId must be 128 characters or less",
+    });
+    expect(validateCreateComment({ eventId: "e", content: "hi", eventName: "n".repeat(300), eventLeague: "l".repeat(300) })).toMatchObject({
+      ok: true,
+      data: { eventName: "n".repeat(200), eventLeague: "l".repeat(200) },
+    });
+  });
+
   it("allows 500 characters after trimming, refuses 501", () => {
     expect(validateCreateComment({ eventId: "e", content: ` ${"a".repeat(500)} ` }).ok).toBe(true);
     expect(validateCreateComment({ eventId: "e", content: "a".repeat(501) })).toEqual({ ok: false, error: TOO_LONG_ERROR });

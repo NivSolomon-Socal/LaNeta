@@ -22,7 +22,10 @@ const CREATE_ERRORS = {
  * error strings as laneta-server.
  *
  * Changed: while Redis is down the rate limit counts per instance instead of
- * switching off.
+ * switching off; banned words match whole words (or a `*` prefix) instead of
+ * any substring; eventId longer than 128 characters is a 400 (was a database
+ * 500); a reply takes its parent's event fields; moderationNote is no longer
+ * in the response.
  *
  * Not ported yet: AI moderation after posting (worker), +points for
  * commenting (rewards points writer), the comment:new socket event (worker),

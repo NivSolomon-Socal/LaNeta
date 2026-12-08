@@ -91,6 +91,7 @@ describe("POST /api/comments", () => {
     [{ content: "hola" }, "eventId and content are required"],
     [{ eventId: "e", content: "   " }, "eventId and content are required"],
     [{ eventId: "e", content: "a".repeat(501) }, "Comment must be 500 characters or less"],
+    [{ eventId: "e".repeat(129), content: "hola" }, "eventId must be 128 characters or less"],
   ])("400 for %j", async (body, error) => {
     const user = await createTestUser();
     signInAs(user.clerkId);

@@ -11,7 +11,9 @@ export const dynamic = "force-dynamic";
  * { success, data: { comments, hasMore, nextCursor } }.
  *
  * Changed: an invalid limit becomes 20 (laneta-server passed NaN to the
- * database), and a cursor that isn't a comment id is a 400.
+ * database), a cursor that isn't a comment id is a 400, the next page is
+ * found from the cursor comment's values, so removing it meanwhile doesn't
+ * drop a comment, and moderationNote is no longer in the response.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ eventId: string }> }): Promise<Response> {
   const { eventId } = await ctx.params;

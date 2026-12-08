@@ -4,6 +4,9 @@ export const COMMENT_MAX_LENGTH = 500;
 export const REPORT_DETAILS_MAX_LENGTH = 300;
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 50;
+export const EVENT_ID_MAX_LENGTH = 128;
+/** eventName and eventLeague are display text: longer values are cut, not refused. */
+export const EVENT_TEXT_MAX_LENGTH = 200;
 
 export const REPORT_REASONS = ["spam", "harassment", "hate_speech", "misinformation", "other"] as const;
 export type ReportReasonInput = (typeof REPORT_REASONS)[number];
@@ -13,6 +16,7 @@ export const REQUIRED_ERROR = "eventId and content are required";
 export const TOO_LONG_ERROR = `Comment must be ${COMMENT_MAX_LENGTH} characters or less`;
 export const REASON_ERROR = "Valid reason is required";
 export const CURSOR_ERROR = "Invalid cursor";
+export const EVENT_ID_TOO_LONG_ERROR = `eventId must be ${EVENT_ID_MAX_LENGTH} characters or less`;
 
 export interface CreateCommentInput {
   eventId: string;
@@ -28,7 +32,7 @@ export type Validation<T> = { ok: true; data: T } | { ok: false; error: string }
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const optionalText = (value: unknown): string => (typeof value === "string" ? value : "");
+const optionalText = (value: unknown): string => (typeof value === "string" ? value.slice(0, EVENT_TEXT_MAX_LENGTH) : "");
 
 /** An unparseable eventDate is stored as null, as in laneta-server. */
 function parseEventDate(value: unknown): Date | null {
@@ -37,7 +41,11 @@ function parseEventDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** POST /api/comments body. Content is trimmed; the length limit applies to the trimmed text. */
+/**
+ * POST /api/comments body. Content is trimmed; the length limit applies to the
+ * trimmed text. eventId is limited to 128 characters (laneta-server had no
+ * limit, and a very long one failed in the database index with a 500).
+ */
 export function validateCreateComment(body: unknown): Validation<CreateCommentInput> {
   if (!isPlainObject(body)) return { ok: false, error: REQUIRED_ERROR };
   const { eventId, content, parentId } = body;
@@ -46,6 +54,7 @@ export function validateCreateComment(body: unknown): Validation<CreateCommentIn
   }
   const text = content.trim();
   if (text.length > COMMENT_MAX_LENGTH) return { ok: false, error: TOO_LONG_ERROR };
+  if (eventId.length > EVENT_ID_MAX_LENGTH) return { ok: false, error: EVENT_ID_TOO_LONG_ERROR };
   return {
     ok: true,
     data: {
