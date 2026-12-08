@@ -7,7 +7,7 @@
 | **PR** | none (no PR into `main` until #32 merges) |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `638f1a2` rewards-social: MIGRATION.md - social tasks on a branch stacked on rewards-points-core |
+| **Last logged commit** | `fc208d0` rewards-social: architecture - social-follow, upload-post and telegram-join routes |
 | **Tests** | db 2, redis 38, core 379, api 284 (2026-12-08) |
 | **Depends on** | rewards-points-core (`awardPoints`, `toPoints`, rewards validation module), auth (`withAuth`) |
 | **Stacked on** | `rewards-points-core` (#32) |
@@ -78,8 +78,8 @@ Changes from laneta-server, approved by the user 2026-12-08: a parallel duplicat
 
 ### 2026-12-08: first version
 - **Why:** port the last four player rewards routes. **Asked by:** the user; changes 1–4 approved by the user.
-- **Changed:** the four routes added as described in Design; `MIGRATION.md` row set to `branch`.
-- **Commits:** `4a4838a` rewards-social: social-follow, upload-post (GET/POST) and telegram-join routes; `638f1a2` rewards-social: MIGRATION.md - social tasks on a branch stacked on rewards-points-core
+- **Changed:** the four routes added as described in Design; `MIGRATION.md` row set to `branch`; `docs/architecture/current-architecture.md` lists the four routes and the new core functions.
+- **Commits:** `4a4838a` rewards-social: social-follow, upload-post (GET/POST) and telegram-join routes; `638f1a2` rewards-social: MIGRATION.md - social tasks on a branch stacked on rewards-points-core; `fc208d0` rewards-social: architecture - social-follow, upload-post and telegram-join routes
 - **Files:** `packages/core/src/rewards/validation.ts` (three validators), `packages/core/src/rewards/social.ts` (claims and submissions), `packages/core/src/rewards/index.ts` (exports), `apps/api/app/api/rewards/{social-follow,upload-post,telegram-join}/route.ts`.
 - **Tests:** core 342 → 379 (+37: validators, claims and submissions, parallel requests), api 271 → 284 (+13: the four routes).
 - **Checked:** type-check (5 workspaces), all tests, build: all pass.
@@ -98,6 +98,8 @@ Changes from laneta-server, approved by the user 2026-12-08: a parallel duplicat
 Commits on this branch (after `rewards-points-core`'s `ff65312`), oldest first:
 - `4a4838a` 2026-12-08 rewards-social: social-follow, upload-post (GET/POST) and telegram-join routes
 - `638f1a2` 2026-12-08 rewards-social: MIGRATION.md - social tasks on a branch stacked on rewards-points-core
+- `e222062` 2026-12-08 rewards-social: build log - first version
+- `fc208d0` 2026-12-08 rewards-social: architecture - social-follow, upload-post and telegram-join routes
 
 ## Verification
 2026-12-08: `pnpm install --frozen-lockfile`, `db:generate`, `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 379, api 284, all passing) and `pnpm build` (the three new routes built).
