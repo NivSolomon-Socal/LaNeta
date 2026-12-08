@@ -1,6 +1,7 @@
 import { SportsError } from "../errors";
 import type { SportsBody, SportsProvider } from "../provider";
 import type { SportsServiceClient } from "./client";
+import { sortEventsByStartTime } from "./sort-events";
 
 /**
  * A SportsProvider backed by the La Neta sports service, for one vendor: every
@@ -116,6 +117,13 @@ export function createSportsServiceProvider(
 
   const noSport = (body: SportsBody) => sportsOf(body).length === 0;
 
+  /** Events soonest first, as laneta-server sorted every sport and league answer. */
+  const sorted = async (answer: Promise<SportsBody>) => {
+    const body = await answer;
+    sortEventsByStartTime(dataOf(body).Sport);
+    return body;
+  };
+
   return {
     topEvents: ({ days, timezone, odds, ai } = {}) =>
       client.get("/api/top-events", { vendor, days, timezone, odds, ai }, { timeoutMs: TOP_EVENTS_TIMEOUT_MS }),
@@ -139,15 +147,17 @@ export function createSportsServiceProvider(
 
       // A real sport with no events: the sport with an empty list, in the feed's shape.
       eventsForSport: (sportCode) =>
-        withMiss(sportCode, () => client.get(`/api/sports/${seg(sportCode)}`, { vendor }), noSport, (sport, cause) => {
+        sorted(withMiss(sportCode, () => client.get(`/api/sports/${seg(sportCode)}`, { vendor }), noSport, (sport, cause) => {
           if (!sport) throw notFound("Sport not found", cause);
           return { success: true, data: { Sport: { sport_code: sport.sport_code, name: sport.name, SBClass: [] } } };
-        }),
+        })),
 
       eventsForLeague: (sportCode, leagueId) =>
-        withMiss(sportCode, () => client.get(`/api/sports/${seg(sportCode)}/${seg(leagueId)}`, { vendor }), noSport, (sport, cause) => {
-          throw notFound(sport ? "League not found" : "Sport not found", cause);
-        }),
+        sorted(
+          withMiss(sportCode, () => client.get(`/api/sports/${seg(sportCode)}/${seg(leagueId)}`, { vendor }), noSport, (sport, cause) => {
+            throw notFound(sport ? "League not found" : "Sport not found", cause);
+          }),
+        ),
 
       // A real sport with no market types keeps its (empty) answer.
       marketTypes: (sportCode) =>
