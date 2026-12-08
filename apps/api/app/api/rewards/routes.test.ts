@@ -16,6 +16,9 @@ const referral = await import("./referral/route");
 const applyReferral = await import("./apply-referral/route");
 const feedback = await import("./feedback/route");
 const claim = await import("./stations/[id]/claim/route");
+const socialFollow = await import("./social-follow/route");
+const uploadPost = await import("./upload-post/route");
+const telegramJoin = await import("./telegram-join/route");
 
 const AUTH = { authorization: "Bearer valid" };
 const get = (path: string) => new Request(`http://localhost/api/rewards${path}`, { headers: AUTH });
@@ -226,6 +229,98 @@ describe("referrals", () => {
   ])("400 for %j", async (body, error) => {
     await signedInUser();
     const res = await applyReferral.POST(post("/apply-referral", body), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error });
+  });
+});
+
+describe("POST /api/rewards/social-follow", () => {
+  it("saves a pending claim once per platform, then 409 with its status", async () => {
+    const user = await signedInUser();
+
+    const first = await socialFollow.POST(post("/social-follow", { platform: "instagram", username: "  @fan " }), routeCtx);
+    expect(first.status).toBe(200);
+    const { success, data } = await first.json();
+    expect(success).toBe(true);
+    expect(data).toMatchObject({ userId: user.id, platform: "instagram", username: "@fan", status: "pending" });
+
+    const again = await socialFollow.POST(post("/social-follow", { platform: "instagram", username: "@fan" }), routeCtx);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ success: false, error: "Already claimed for this platform", data: { status: "pending" } });
+
+    // No points until an admin verifies it.
+    expect(await testDb.pointTransaction.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it.each([
+    [{ platform: "myspace", username: "x" }, "Invalid platform"],
+    [{ platform: "tiktok" }, "Username is required"],
+    [{ platform: "tiktok", username: "a".repeat(101) }, "Username must be at most 100 characters"],
+    ["not json", "Invalid platform"],
+  ])("400 for %j", async (body, error) => {
+    await signedInUser();
+    const res = await socialFollow.POST(post("/social-follow", body), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error });
+  });
+});
+
+describe("GET and POST /api/rewards/upload-post", () => {
+  it("null at first, then the submission; a second POST is 409 while pending", async () => {
+    const user = await signedInUser();
+
+    const empty = await uploadPost.GET(get("/upload-post"), routeCtx);
+    expect(await empty.json()).toEqual({ success: true, data: null });
+
+    const created = await uploadPost.POST(post("/upload-post", { tiktokUrl: " https://tiktok.com/@fan/video/1 ", instagramUrl: "" }), routeCtx);
+    expect(created.status).toBe(200);
+    const { data } = await created.json();
+    expect(data).toMatchObject({ userId: user.id, tiktokUrl: "https://tiktok.com/@fan/video/1", instagramUrl: null, status: "pending" });
+
+    const latest = await uploadPost.GET(get("/upload-post"), routeCtx);
+    expect((await latest.json()).data.id).toBe(data.id);
+
+    const again = await uploadPost.POST(post("/upload-post", { twitterUrl: "https://x.com/fan/status/1" }), routeCtx);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ success: false, error: "Submission pending review", data: { id: data.id } });
+
+    await testDb.userPostSubmission.update({ where: { id: data.id }, data: { status: "approved" } });
+    const approved = await uploadPost.POST(post("/upload-post", { twitterUrl: "https://x.com/fan/status/1" }), routeCtx);
+    expect(approved.status).toBe(409);
+    expect((await approved.json()).error).toBe("Already approved");
+  });
+
+  it.each([
+    [{}, "At least one social network URL is required"],
+    ["not json", "At least one social network URL is required"],
+    [{ youtubeUrl: "youtube" }, "Invalid URL for youtubeUrl"],
+    [{ facebookUrl: `https://facebook.com/${"a".repeat(2048)}` }, "URL for facebookUrl must be at most 2048 characters"],
+  ])("400 for %j", async (body, error) => {
+    await signedInUser();
+    const res = await uploadPost.POST(post("/upload-post", body), routeCtx);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error });
+  });
+});
+
+describe("POST /api/rewards/telegram-join", () => {
+  // The seeded telegram_join task is inactive (as in laneta-server), and tests
+  // never change seeded tasks, so only the refusal is tested here; awardPoints
+  // itself is covered in @laneta/core.
+  it("409 while the task is inactive, writing nothing", async () => {
+    const user = await signedInUser();
+    const res = await telegramJoin.POST(post("/telegram-join", { username: "@fan" }), routeCtx);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ success: false, error: "Already claimed or task inactive" });
+    expect(await testDb.pointTransaction.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it.each([
+    [{ username: 5 }, "Username must be a string"],
+    [{ username: "a".repeat(101) }, "Username must be at most 100 characters"],
+  ])("400 for %j", async (body, error) => {
+    await signedInUser();
+    const res = await telegramJoin.POST(post("/telegram-join", body), routeCtx);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ success: false, error });
   });
