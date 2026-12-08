@@ -6,9 +6,9 @@
 | **Branch** | `rewards-points-core` |
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-07 |
-| **Last logged commit** | `9299630` rewards-points-core: MIGRATION.md - PR #32 open |
-| **Tests** | db 2, core 178, api 98 (2026-12-07) |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `fb0924b` Merge origin/main into rewards-points-core |
+| **Tests** | db 2, redis 38, core 225, api 186 (2026-12-08, with `main` merged in) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -102,6 +102,12 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 
 ## Changelog
+### 2026-12-08: main merged in (#24, #26, #53)
+- **Why:** bring the branch up to date with `main` before review. **Asked by:** the user ("pull the last version of main to the branch and fix conflicts").
+- **Changed:** conflicts only where both sides added lines: `packages/core/package.json` (exports `./rewards` and `./email`), the build-log index (rewards row renumbered to 23), `current-architecture.md` (both `email` and `rewards` listed; based on `main` at `9aac99d`). No code conflicts.
+- **Commits:** `fb0924b` Merge origin/main into rewards-points-core
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 225, api 186), `pnpm build` ✅.
+
 ### 2026-12-07: PR #32 opened
 - **Why:** dependency check passed. **Asked by:** the user ("yes, open the PR").
 - **Changed:** status 🔵 branch only → 🟡 PR open (#32 → `main`); `MIGRATION.md` row `branch` → `pr`.
@@ -136,6 +142,7 @@ Old code (legacy map plus reading the files):
   - `c0f2a0b` 2026-12-07 rewards-points-core: architecture - rewards routes, @laneta/core/rewards, referralAppliedAt, rewards seed
   - `b7e2604` 2026-12-07 rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out
   - `9299630` 2026-12-07 rewards-points-core: MIGRATION.md - PR #32 open
+  - `fb0924b` 2026-12-08 Merge origin/main into rewards-points-core
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
@@ -146,4 +153,4 @@ Old code (legacy map plus reading the files):
 - Clerk webhook: apply the signup referral code there too (after #24 and #26 merge).
 - `rewards:points_earned` socket event with the worker; PostHog with analytics; claim rate limit with `redis`.
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
-- Shared-file overlap with open PRs: `packages/core/package.json` (#7, #26, #27, #28), `MIGRATION.md`, the architecture doc and the build-log index.
+- Shared-file overlap with open PRs: `packages/core/package.json` (#7, #27, #28), `MIGRATION.md`, the architecture doc and the build-log index.
