@@ -30,10 +30,22 @@ export async function getWatchlist(userId: string, now = new Date(), db: PrismaC
   return view;
 }
 
-/** Deletes the given items of one user (the expired ones `getWatchlist` returned). */
-export async function deleteWatchlistItems(userId: string, ids: string[], db: PrismaClient = prisma): Promise<number> {
+/**
+ * Deletes the given items of one user (the expired ones `getWatchlist` returned), but
+ * only those still expired now: a selection re-added after `getWatchlist` read it keeps
+ * its row id with a new startTime, and must not be deleted.
+ */
+export async function deleteWatchlistItems(
+  userId: string,
+  ids: string[],
+  now = new Date(),
+  db: PrismaClient = prisma,
+): Promise<number> {
   if (ids.length === 0) return 0;
-  const { count } = await db.watchlistItem.deleteMany({ where: { userId, id: { in: ids } } });
+  const cutoff = new Date(now.getTime() - FINISHED_KEEP_MS);
+  const { count } = await db.watchlistItem.deleteMany({
+    where: { userId, id: { in: ids }, startTime: { lte: cutoff } },
+  });
   return count;
 }
 

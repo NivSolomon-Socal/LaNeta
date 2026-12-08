@@ -132,7 +132,7 @@ describe("getWatchlist", () => {
     expect(view.finished.map((i) => i.eventId)).toEqual(["evt-3", "evt-5"]);
     expect(view.expiredIds).toHaveLength(1);
 
-    expect(await deleteWatchlistItems(user.id, view.expiredIds, db)).toBe(1);
+    expect(await deleteWatchlistItems(user.id, view.expiredIds, now, db)).toBe(1);
     expect((await getWatchlist(user.id, now, db)).expiredIds).toEqual([]);
   });
 
@@ -142,8 +142,22 @@ describe("getWatchlist", () => {
     const theirs = await getWatchlist(a.id, now, db);
 
     expect((await getWatchlist(b.id, now, db)).expiredIds).toEqual([]);
-    expect(await deleteWatchlistItems(b.id, theirs.expiredIds, db)).toBe(0);
-    expect(await deleteWatchlistItems(b.id, [], db)).toBe(0);
+    expect(await deleteWatchlistItems(b.id, theirs.expiredIds, now, db)).toBe(0);
+    expect(await deleteWatchlistItems(b.id, [], now, db)).toBe(0);
+  });
+
+  it("doesn't delete an expired item that was re-added before the cleanup ran", async () => {
+    const user = await newUser();
+    await addToWatchlist(user.id, selection(1, new Date(now.getTime() - 48 * HOUR)), db);
+    const view = await getWatchlist(user.id, now, db);
+    expect(view.expiredIds).toHaveLength(1);
+
+    // The user watches the same selection again: same row, new startTime.
+    const readded = await addToWatchlist(user.id, selection(1, new Date(now.getTime() + HOUR)), db);
+    expect(readded.status === "saved" && readded.item.id).toBe(view.expiredIds[0]);
+
+    expect(await deleteWatchlistItems(user.id, view.expiredIds, now, db)).toBe(0);
+    expect((await getWatchlist(user.id, now, db)).items.map((i) => i.eventId)).toEqual(["evt-1"]);
   });
 });
 
