@@ -51,6 +51,19 @@ describe("PATCH /api/user/tracking", () => {
     });
   });
 
+  it("fills clickId and network stored as empty strings (they count as not set)", async () => {
+    const user = await createTestUser();
+    await testDb.user.update({ where: { id: user.id }, data: { clickId: "", network: "" } });
+    verifyToken.mockResolvedValue({ sub: user.clerkId });
+
+    const res = await PATCH(trackingRequest({ clickId: "abc", network: "n1" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true });
+
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(row).toMatchObject({ clickId: "abc", network: "n1" });
+  });
+
   it("answers 'Tracking already set' and changes nothing once both are set", async () => {
     const user = await createTestUser();
     await testDb.user.update({ where: { id: user.id }, data: { clickId: "old", network: "old" } });

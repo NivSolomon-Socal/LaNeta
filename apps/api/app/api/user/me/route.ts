@@ -9,6 +9,13 @@ import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * How long PATCH waits for Clerk's name update, retries included. It must end well
+ * before updateProfile's transaction timeout (10s), so a slow Clerk rolls back
+ * cleanly (502) instead of the transaction expiring under it (500).
+ */
+const CLERK_NAME_UPDATE_DEADLINE_MS = 5_000;
+
 /** Clerk rejected the name change inside PATCH's transaction, which is then rolled back. */
 class ClerkUpdateError extends Error {
   constructor(cause: unknown) {
@@ -73,6 +80,9 @@ export const GET = withAuth(
  * One database transaction holds the whole update. A name change is pushed to Clerk
  * as its last step, after every write succeeded and before the commit:
  * - Clerk fails → the transaction is rolled back and we answer 502: nothing saved anywhere.
+ *   Brief Clerk errors (429, 5xx, network) are retried first (withClerkRetry); the
+ *   whole Clerk step is limited to CLERK_NAME_UPDATE_DEADLINE_MS. A request that timed
+ *   out may still reach Clerk later; its user.updated webhook then mirrors the name.
  * - a write fails → Clerk is never called and we answer 500.
  * - Clerk succeeds but the commit fails (rare) → 500; Clerk's user.updated webhook
  *   still mirrors the name into the database.
@@ -108,7 +118,9 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
   const beforeCommit = nameUpdate
     ? async () => {
         try {
-          await clerkClient().users.updateUser(clerkId, nameUpdate);
+          await withClerkRetry(() => clerkClient().users.updateUser(clerkId, nameUpdate), {
+            deadlineMs: CLERK_NAME_UPDATE_DEADLINE_MS,
+          });
         } catch (error) {
           throw new ClerkUpdateError(error);
         }

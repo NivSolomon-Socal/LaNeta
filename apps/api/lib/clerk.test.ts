@@ -2,6 +2,7 @@ import type { User } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ClerkDeadlineError,
   clerkClient,
   clerkUserExists,
   clerkUserInputFromUser,
@@ -167,6 +168,36 @@ describe("withClerkRetry", () => {
     const { waits, options } = recorder({ delaysMs: [1500] });
     await expect(withClerkRetry(failing(clerkError(429, 1)), options)).resolves.toBe("ok");
     expect(waits).toEqual([1500]);
+  });
+
+  describe("with deadlineMs", () => {
+    it("throws ClerkDeadlineError when a try doesn't answer in time, and starts no other try", async () => {
+      const call = vi.fn(() => new Promise<string>(() => {}));
+      const started = Date.now();
+      await expect(withClerkRetry(call, { deadlineMs: 50 })).rejects.toBeInstanceOf(ClerkDeadlineError);
+      expect(Date.now() - started).toBeLessThan(500);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it("still retries a brief error that fits within the deadline", async () => {
+      const call = failing(clerkError(503));
+      await expect(withClerkRetry(call, { delaysMs: [10], deadlineMs: 1000 })).resolves.toBe("ok");
+      expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't start a retry whose wait would end after the deadline: throws the last error", async () => {
+      const { waits, options } = recorder({ delaysMs: [1000] });
+      const error = clerkError(503);
+      const call = failing(error);
+      await expect(withClerkRetry(call, { ...options, deadlineMs: 500 })).rejects.toBe(error);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(waits).toEqual([]);
+    });
+
+    it("returns a quick answer as usual", async () => {
+      await expect(withClerkRetry(async () => "ok", { deadlineMs: 50 })).resolves.toBe("ok");
+    });
   });
 
   it("gives up at once when Retry-After is longer than the most it may wait", async () => {

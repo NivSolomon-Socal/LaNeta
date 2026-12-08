@@ -27,7 +27,8 @@ export type UpdateProfileOptions = {
   beforeCommit?: () => Promise<unknown>;
 };
 
-// Room for beforeCommit's network call; Prisma's default is 5s.
+// Room for beforeCommit's network call; Prisma's default is 5s. Callers must give
+// that call a shorter time limit (PATCH /me allows Clerk 5s), so it ends before this does.
 const TRANSACTION_TIMEOUT_MS = 10_000;
 
 /**

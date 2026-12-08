@@ -24,6 +24,17 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   }),
 }));
 
+// PATCH /me gives Clerk 5s; the tests shorten that time limit, keeping everything else real.
+const TEST_CLERK_DEADLINE_MS = 500;
+vi.mock("@/lib/clerk", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/clerk")>();
+  return {
+    ...actual,
+    withClerkRetry: <T>(call: () => Promise<T>, options: import("@/lib/clerk").ClerkRetryOptions = {}) =>
+      actual.withClerkRetry(call, options.deadlineMs === undefined ? options : { ...options, deadlineMs: TEST_CLERK_DEADLINE_MS }),
+  };
+});
+
 const { GET, PATCH } = await import("./route");
 
 function meRequest(): Request {
@@ -308,6 +319,69 @@ describe("PATCH /api/user/me", () => {
     expect(res.status).toBe(200);
     expect(updateUser).toHaveBeenCalledWith(user.clerkId, { firstName: "Lu", lastName: "Diaz" });
     expect((await res.json()).user).toMatchObject({ firstName: "Lu", lastName: "Diaz", alerts: false });
+  });
+
+  it("retries a brief Clerk error on the name change, then saves", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser
+      .mockRejectedValueOnce(new ClerkAPIResponseError("Service Unavailable", { data: [], status: 503 }))
+      .mockResolvedValue({});
+
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 77 }), routeCtx);
+    expect(res.status).toBe(200);
+    expect(updateUser).toHaveBeenCalledTimes(2);
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row.firstName).toBe("Lu");
+    expect(row.preferences?.amountToBet).toBe(77);
+  });
+
+  it("doesn't retry a Clerk error that won't pass (422): 502 after one try", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockRejectedValue(new ClerkAPIResponseError("Unprocessable", { data: [], status: 422 }));
+
+    const res = await PATCH(patchRequest({ firstName: "Lu" }), routeCtx);
+    expect(res.status).toBe(502);
+    expect(updateUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("502 and nothing saved when Clerk doesn't answer in time; no other try is sent", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    updateUser.mockReturnValue(new Promise(() => {}));
+
+    const started = Date.now();
+    const res = await PATCH(patchRequest({ firstName: "Lu", amountToBet: 999 }), routeCtx);
+    expect(res.status).toBe(502);
+    expect(Date.now() - started).toBeLessThan(TEST_CLERK_DEADLINE_MS + 1000);
+    expect(await res.json()).toEqual({ success: false, error: "Failed to update profile with auth provider" });
+
+    const row = await testDb.user.findUniqueOrThrow({ where: { id: user.id }, include: { preferences: true } });
+    expect(row.firstName).not.toBe("Lu");
+    expect(row.preferences?.amountToBet).not.toBe(999);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(updateUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("200 for a lone time zone it doesn't know, with nothing changed", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest({ timeZone: "Etc/Unknown" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.id).toBe(user.id);
+  });
+
+  it("ignores an unknown phoneCountry sent without a phoneNumber", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest({ alerts: false, phoneCountry: "XX" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user.alerts).toBe(false);
   });
 
   it("502 and nothing saved when Clerk rejects the name change", async () => {

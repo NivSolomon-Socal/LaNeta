@@ -156,6 +156,13 @@ function nextDelayMs(error: unknown, plannedMs: number, maxRetryAfterMs: number)
 export interface ClerkRetryOptions {
   /** Wait before each retry; its length is the number of retries. */
   delaysMs?: readonly number[];
+  /**
+   * Overall time limit, retries and waits included. When it passes, withClerkRetry
+   * throws ClerkDeadlineError and starts no new try; a retry whose wait would end
+   * after it isn't started either (the last error is thrown). The SDK can't cancel
+   * a request, so a try already sent may still reach Clerk after the deadline.
+   */
+  deadlineMs?: number;
   /** The longest Retry-After to wait for; longer means give up at once. */
   maxRetryAfterMs?: number;
   /** For tests. */
@@ -164,22 +171,41 @@ export interface ClerkRetryOptions {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Thrown by withClerkRetry when Clerk hasn't answered within `deadlineMs`. */
+export class ClerkDeadlineError extends Error {
+  constructor(deadlineMs: number) {
+    super(`Clerk did not answer within ${deadlineMs}ms`);
+    this.name = "ClerkDeadlineError";
+  }
+}
+
+/** `promise`, or ClerkDeadlineError once `giveUpAt` (a Date.now() time) passes. */
+function beforeDeadline<T>(promise: Promise<T>, giveUpAt: number, deadlineMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ClerkDeadlineError(deadlineMs)), Math.max(0, giveUpAt - Date.now()));
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Runs a Clerk API call, retrying it while Clerk answers 429 or 5xx or can't be reached
  * (by default 3 tries over about 1.2s, longer if a 429's Retry-After asks for it, capped
  * at 2s a wait: short enough for a webhook's response time).
  * Any other error is thrown at once; when every try fails, the last error is thrown.
  * A longer outage or rate limit is left to the caller (the webhook answers 500 and Svix retries).
+ * With `deadlineMs`, the whole thing also ends by then (ClerkDeadlineError).
  */
 export async function withClerkRetry<T>(call: () => Promise<T>, options: ClerkRetryOptions = {}): Promise<T> {
-  const { delaysMs = CLERK_RETRY_DELAYS_MS, maxRetryAfterMs = MAX_RETRY_AFTER_MS, sleep: wait = sleep } = options;
+  const { delaysMs = CLERK_RETRY_DELAYS_MS, maxRetryAfterMs = MAX_RETRY_AFTER_MS, deadlineMs, sleep: wait = sleep } = options;
+  const giveUpAt = deadlineMs === undefined ? Infinity : Date.now() + deadlineMs;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await call();
+      return await (deadlineMs === undefined ? call() : beforeDeadline(call(), giveUpAt, deadlineMs));
     } catch (error) {
       if (attempt >= delaysMs.length || !isTransientClerkError(error)) throw error;
       const delay = nextDelayMs(error, delaysMs[attempt]!, maxRetryAfterMs);
-      if (delay === null) throw error;
+      if (delay === null || Date.now() + delay >= giveUpAt) throw error;
       await wait(delay);
     }
   }
