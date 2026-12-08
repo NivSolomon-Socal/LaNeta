@@ -7,8 +7,8 @@
 | **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `b6c01d0` Merge origin/main into admin-core |
-| **Tests** | db 2, redis 38, core 299, api 271 (2026-12-08, with `main` at `ddd457f` merged in) |
+| **Last logged commit** | `5a416ad` admin-core: admin actions get their own rate-limit bucket |
+| **Tests** | db 2, redis 38, core 299, api 272 (2026-12-08, with `main` at `ddd457f` merged in) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -68,7 +68,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - `users.ts`: every query filters `status: "ACTIVE"`. Role, ban and preferences run in one transaction with `recordAdminAction`. Role changes take `pg_advisory_xact_lock('admin:roles')` and refuse to demote the last active superadmin (`canDemoteSuperadmin`). Delete: `checkUserDelete`, the route deletes the Clerk account, then `softDeleteUser` (`deleteUserByClerkId`, then the audit row; a webhook that got there first is fine).
 - `audit.ts`: `recordAdminAction(db | tx, actor, { action, targetId, targetType, details })`; `listAuditLog` with filters, an `{ email: "internal", firstName: "Internal" }` stand-in for rows without an admin, and CSV.
 - `stats.ts`: `getAdminStats` (active users; filtered relation counts per subscription), `getStatsTrends`.
-- `apps/api/lib/admin.ts`: `adminActor` (user id or null for the API key, IP from `auditIp`: `X-Real-IP`, with the last `X-Forwarded-For` entry only outside production), `withAdminRateLimit` (sensitive limit per admin, API key not counted), `csvResponse`, `readJson`, `routeId`.
+- `apps/api/lib/admin.ts`: `adminActor` (user id or null for the API key, IP from `auditIp`: `X-Real-IP`, with the last `X-Forwarded-For` entry only outside production), `withAdminRateLimit` (sensitive limit per admin under `admin:<id>`, API key not counted), `csvResponse`, `readJson`, `routeId`.
 - The Clerk delete runs through `withClerkRetry` (3 tries on 429, 5xx or network errors); a retry that gets 404 means the first try went through.
 - `csv.ts` prefixes text starting with `=`, `+`, `-`, `@`, tab or CR with `'` (spreadsheet formula injection).
 
@@ -93,8 +93,18 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Public exports trimmed to what the routes use (2026-12-07).
 - Rate limit keyed per admin, not per IP, and skipped for the API key, as `proxy.ts` skips it (2026-12-08).
 - Referred users capped at 100, like the watchlist (2026-12-08).
+- Admin actions counted in their own `admin:<id>` bucket, not the `user:<id>` one `PATCH /api/user/me` uses (2026-12-08).
 
 ## Changelog
+### 2026-12-08: admin rate-limit bucket separated
+- **Why:** checking the rate limit and retries after user-profile merged: `PATCH /api/user/me` counts its sensitive limit under `user:<id>`, the same key admin role changes and deletes used, so an admin's profile edits and admin actions shared one 10-a-minute limit (laneta-server shared one per-IP bucket across every sensitive route; the later admin features, campaigns and segments with ~30 sensitive routes, would make that worse). **Asked by:** the user ("make the admin bucket change and relevant fixes").
+- **Changed:** `withAdminRateLimit` counts under `admin:<id>` (`adminRateLimitKey`). Same limit, same routes, API key still not counted.
+- **Checked, no change needed:** a Redis failure or slow command (1s timeout) falls back to counting in memory, never a 500; the limit runs before any database or Clerk work; Clerk retries only on 429/5xx/network, at most 3 tries (~1.2s, Retry-After up to 2s), 404 on a retried delete = done.
+- **Not changed (outside admin core):** Clerk SDK calls have no request timeout of their own, so a Clerk that accepts and then hangs holds every Clerk caller (webhook, `/me`, this delete) for Node's default timeouts. A fix belongs in `apps/api/lib/clerk.ts` for all callers, on its own branch.
+- **Commits:** `ff173f4` admin-core: build log - main merged in again, PR description updated, `5a416ad` admin-core: admin actions get their own rate-limit bucket
+- **Files:** `apps/api/lib/admin.ts`, `apps/api/app/api/admin/routes.test.ts`, `docs/architecture/current-architecture.md`, `MIGRATION.md`.
+- **Tests:** api 271 → 272 (an exhausted `/me` limit doesn't block admin actions and the other way round; fails with the shared key). `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 299, api 272), `pnpm build` ✅.
+
 ### 2026-12-08: main merged in again (user-profile)
 - **Why:** `main` moved 36 commits (user-profile merged) after the review fixes; the branch must contain the latest `main` before review. **Asked by:** the user ("yes, do both": merge `main` and update the PR description).
 - **Merge:** `origin/main` at `ddd457f` merged in. One conflict, `docs/architecture/current-architecture.md`, resolved by keeping both (profile routes, `@laneta/core/profile` and its deferred PostHog events next to admin core). The `packages/core` summary row and the diagram now also list `profile`, which `main`'s copy left out. `packages/core/package.json` merged on its own (`./profile` and `./admin`).
@@ -160,14 +170,17 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `879a5fa` 2026-12-08 admin-core: trusted audit IP, CSV formula guard, referred users cap, rate limit and Clerk retries
   - `3700a0e` 2026-12-08 admin-core: architecture, tracker and build log - review fixes, rate limit, Clerk retries
   - `b6c01d0` 2026-12-08 Merge origin/main into admin-core
+  - `ff173f4` 2026-12-08 admin-core: build log - main merged in again, PR description updated
+  - `5a416ad` 2026-12-08 admin-core: admin actions get their own rate-limit bucket
 
 ## Verification
-- `pnpm lint`, `pnpm test` (db 2, redis 38, core 299, api 271) and `pnpm build` pass.
+- `pnpm lint`, `pnpm test` (db 2, redis 38, core 299, api 272) and `pnpm build` pass.
 - Route tests cover access (401, 403, superadmin-only, API key), every error string above, the Clerk 404, 500 and retry cases, the rate limit, the audit IP, and a ban blocking the user's next `/api/user/me` (403).
 - Not checked against the real admin app yet (needs a deployed API).
 
 ## Open issues & follow-ups
 - The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker), trends data (snapshot job in the worker).
+- Clerk SDK calls have no request timeout (all callers; fix in `lib/clerk.ts` on its own branch).
 - Found in review, not changed: the delete's staff check runs before the Clerk call, outside a transaction (a target promoted at that moment is still deleted in Clerk); the delete's audit row is written after the soft delete, not with it; audit-log `search` and `adminId` can't select API key ("Internal") rows; a ban only blocks the API, so the worker's sockets and the Telegram bot must check `isBanned` when they move.
 - The rest of `routes/admin.js` (see the tracker).
 - Shared-file overlap with open PRs: `packages/core/package.json` (#7, #26, #27, #28, #30, #32), `MIGRATION.md`, the architecture doc and the build-log index.
