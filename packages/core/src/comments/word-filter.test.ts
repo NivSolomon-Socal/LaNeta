@@ -60,7 +60,7 @@ describe("blocking", () => {
     "a la verga",
     "culero",
     "maricón",
-    "muérete",
+    "muérete, ojalá te mueras",
     "te voy a matar",
     "sé dónde vives",
     "suicídate",
@@ -135,6 +135,11 @@ describe("ordinary comments pass", () => {
     "Esa expulsión es una pelotudez",
     "There's a chink in their armour",
     "Imbecilidad total del VAR",
+    "Golazo de Kike García",
+    "Le metió un puñal al Atlas en el 90",
+    "Te mato con este pronóstico: 2-0",
+    "Muérete de envidia, ganamos",
+    "Paki Sánchez la rompió"
   ])("passes %j", (text) => {
     expect(findBannedWord(text, matcher)).toBeNull();
   });

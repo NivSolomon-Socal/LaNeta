@@ -62,15 +62,15 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
       "tragasable*", "tragaleche*", "follar", "follame", "te voy a coger", "te cojo",
     ],
     slurs: [
-      "marica", "maricas", "maricon*", "joto", "jotos", "jotito", "jotitos", "jotillo", "puñal",
+      "marica", "maricas", "maricon*", "joto", "jotos", "jotito", "jotitos", "jotillo",
       "tortillera", "tortilleras", "marimacha", "marimachas", "bollera", "bolleras", "travelo", "travelos",
       "negro de mierda", "negra de mierda", "pinche negro", "pinche negra", "indio de mierda", "india de mierda",
       "pinche indio", "pinche india", "sudaca", "sudacas", "mayate", "mayates", "mono de mierda",
       "simio de mierda", "judio de mierda", "chino de mierda", "gringo de mierda",
     ],
     "threats and self-harm": [
-      "te voy a matar", "te mato", "voy a matarte", "te matare", "los voy a matar", "te vamos a matar",
-      "muerete", "muéranse", "ojala te mueras", "ojala se muera", "ojala te maten",
+      "te voy a matar", "voy a matarte", "te matare", "los voy a matar", "te vamos a matar",
+      "ojala te mueras", "ojala se muera", "ojala te maten",
       "se donde vives", "te voy a violar", "violarte",
       "matate", "suicidate", "cortate las venas", "date un tiro", "pegate un tiro", "ahorcate",
       "tirate de un puente",
@@ -95,8 +95,8 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
       "i will kill you", "i'll kill you", "ill kill you",
     ],
     slurs: [
-      "tranny", "trannies", "spic", "spics", "wetback*", "beaner*", "chinks", "kike", "kikes",
-      "dyke", "dykes", "towelhead*", "raghead*", "gook*", "paki", "pakis",
+      "tranny", "trannies", "spic", "spics", "wetback*", "beaner*", "chinks", "kikes",
+      "dyke", "dykes", "towelhead*", "raghead*", "gook*",
     ],
     spam: ["free money", "buy now", "click here", "dm me", "link in bio", "follow me", "check my profile"],
   },
@@ -124,11 +124,13 @@ export const DEFAULT_BANNED_WORDS: readonly { word: string; language: Language }
  * Entries of laneta-server's list taken out: with whole-word matching they
  * refuse ordinary comments ("mi perro", "partido retrasado", the letter
  * "jota", a "cono", "Indio" as a name, "forro" = lining, "chupar", "gana
- * dinero" on a betting site, Dick Advocaat, "a chink in the armour"). Left to AI
+ * dinero" on a betting site, Dick Advocaat, "a chink in the armour", "le metió
+ * un puñal", "te mato con este pronóstico"). Left to AI
  * moderation. The seed turns them off in databases that came from laneta-server.
  */
 export const RETIRED_BANNED_WORDS: readonly string[] = [
-  "perro", "jota", "indio", "cono", "forro", "chupar", "retrasado", "punal", "gana dinero", "dick", "chink",
+  "perro", "jota", "indio", "cono", "forro", "chupar", "retrasado", "punal", "puñal", "te mato", "gana dinero",
+  "dick", "chink",
 ];
 
 /**
