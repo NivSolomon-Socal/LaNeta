@@ -1,7 +1,7 @@
 import { prisma, type PrismaClient } from "@laneta/db";
 
 /** Banned words are read from the database at most this often per process. */
-export const BANNED_WORDS_CACHE_MS = 5 * 60 * 1000;
+const BANNED_WORDS_CACHE_MS = 5 * 60 * 1000;
 
 /**
  * How a banned-word entry matches (BannedWord.word):
@@ -116,7 +116,7 @@ export function invalidateBannedWordsCache(): void {
   cached = null;
 }
 
-export type FilterResult = { passed: true } | { passed: false; matchedWord: string };
+type FilterResult = { passed: true } | { passed: false; matchedWord: string };
 
 /** Fails when the comment contains an active banned word or phrase (see Matcher for the rules). */
 export async function checkContent(content: string, db: PrismaClient = prisma): Promise<FilterResult> {

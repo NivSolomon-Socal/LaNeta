@@ -3,7 +3,7 @@ import type { CommentSort, CreateCommentInput, PageQuery, ReportReasonInput } fr
 import { checkContent } from "./word-filter";
 
 /** The author fields every comment response carries (as in laneta-server). */
-export const COMMENT_USER_SELECT = {
+const COMMENT_USER_SELECT = {
   id: true,
   clerkId: true,
   firstName: true,
@@ -12,10 +12,10 @@ export const COMMENT_USER_SELECT = {
 } as const satisfies Prisma.UserSelect;
 
 /** Replies shown under each top-level comment in a list, and under a single comment. */
-export const LIST_REPLY_PREVIEW = 3;
-export const SINGLE_REPLY_PREVIEW = 5;
+const LIST_REPLY_PREVIEW = 3;
+const SINGLE_REPLY_PREVIEW = 5;
 /** This many reports flag a comment for review. */
-export const AUTO_FLAG_REPORTS = 3;
+const AUTO_FLAG_REPORTS = 3;
 
 const ADMIN_ROLES: readonly Role[] = ["admin", "superadmin"];
 
@@ -119,7 +119,7 @@ export async function isCommentBanned(userId: string, db: PrismaClient = prisma)
   return ban !== null && (ban.expiresAt === null || ban.expiresAt > new Date());
 }
 
-export type CreateCommentResult =
+type CreateCommentResult =
   | { ok: true; comment: Awaited<ReturnType<typeof createRow>> }
   | { ok: false; reason: "banned" | "parent_not_found" | "reply_to_reply" | "filtered" };
 
@@ -181,7 +181,7 @@ export async function createComment(
   return { ok: true, comment };
 }
 
-export type DeleteCommentResult = { ok: true } | { ok: false; reason: "not_found" | "forbidden" };
+type DeleteCommentResult = { ok: true } | { ok: false; reason: "not_found" | "forbidden" };
 
 /**
  * Marks a comment removed. Its author or an admin may do it. Deleting a
@@ -244,7 +244,7 @@ export async function toggleLike(
   });
 }
 
-export type ReportCommentResult = { ok: true } | { ok: false; reason: "not_found" | "already_reported" };
+type ReportCommentResult = { ok: true } | { ok: false; reason: "not_found" | "already_reported" };
 
 /**
  * Records one report per user per comment. When a comment reaches 3 reports

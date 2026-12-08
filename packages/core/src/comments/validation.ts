@@ -1,14 +1,14 @@
 import { z } from "zod";
 
-export const COMMENT_MAX_LENGTH = 500;
-export const REPORT_DETAILS_MAX_LENGTH = 300;
-export const DEFAULT_PAGE_SIZE = 20;
-export const MAX_PAGE_SIZE = 50;
-export const EVENT_ID_MAX_LENGTH = 128;
+const COMMENT_MAX_LENGTH = 500;
+const REPORT_DETAILS_MAX_LENGTH = 300;
+const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 50;
+const EVENT_ID_MAX_LENGTH = 128;
 /** eventName and eventLeague are display text: longer values are cut, not refused. */
-export const EVENT_TEXT_MAX_LENGTH = 200;
+const EVENT_TEXT_MAX_LENGTH = 200;
 
-export const REPORT_REASONS = ["spam", "harassment", "hate_speech", "misinformation", "other"] as const;
+const REPORT_REASONS = ["spam", "harassment", "hate_speech", "misinformation", "other"] as const;
 export type ReportReasonInput = (typeof REPORT_REASONS)[number];
 
 // Error strings are laneta-server's, which the client shows as-is.
@@ -16,7 +16,7 @@ export const REQUIRED_ERROR = "eventId and content are required";
 export const TOO_LONG_ERROR = `Comment must be ${COMMENT_MAX_LENGTH} characters or less`;
 export const REASON_ERROR = "Valid reason is required";
 export const CURSOR_ERROR = "Invalid cursor";
-export const EVENT_ID_TOO_LONG_ERROR = `eventId must be ${EVENT_ID_MAX_LENGTH} characters or less`;
+const EVENT_ID_TOO_LONG_ERROR = `eventId must be ${EVENT_ID_MAX_LENGTH} characters or less`;
 
 export interface CreateCommentInput {
   eventId: string;
