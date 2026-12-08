@@ -1,3 +1,15 @@
+export {
+  feedCacheKey,
+  FEED_CACHE_TTL_SECONDS,
+  filterMarkets,
+  MARKET_SEARCH_MIN_LENGTH,
+  TOP_EVENTS_CACHE_TTL_SECONDS,
+  topEventsCacheKey,
+  withSportsCache,
+  type CacheInfo,
+  type SportsCacheOptions,
+  type SportsCacheStore,
+} from "./cache";
 export { SportsError, type SportsErrorDetails } from "./errors";
 export type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from "./provider";
 export {
