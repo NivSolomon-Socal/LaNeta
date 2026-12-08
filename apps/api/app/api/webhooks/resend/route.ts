@@ -1,6 +1,7 @@
 import { applyResendEmailEvent } from "@laneta/core/email-events";
 import { Webhook } from "svix";
 import { jsonError } from "@/lib/http";
+import { claimWebhookDelivery } from "@/lib/webhook-dedup";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +9,13 @@ export const dynamic = "force-dynamic";
  * POST /api/webhooks/resend — Resend delivery events → EmailLog.
  * Signed by Resend through Svix (RESEND_WEBHOOK_SECRET). Matches laneta-server
  * routes/resendWebhook.js: same status codes and error strings, `{ received: true }`
- * on success, plus `skipped: "no email_id" | "no matching log"` when nothing matched.
+ * on success, plus `skipped: "no email_id" | "no matching log" | "duplicate"` when
+ * nothing was done.
+ *
+ * A delivery is deduplicated by svix-id in Redis, like laneta-server: claimed for 5 min
+ * while it is handled, remembered for 24h once handled, and released on a 500 so the
+ * retry is handled. Without Redis every delivery is handled; every write is safe to
+ * repeat, so that only costs repeated work.
  *
  * Changes from laneta-server:
  * - An unexpected error (database down) answers 500 so Resend retries; laneta-server
@@ -19,8 +26,6 @@ export const dynamic = "force-dynamic";
  *   suppression fixed) is in @laneta/core/email-events.
  *
  * Not ported yet:
- * - Redis dedup by svix-id: comes with Redis (#8). Every write is safe to repeat, so a
- *   duplicate delivery changes nothing meanwhile.
  * - email.received (inbound support tickets, removed), contact.unsubscribed, campaign
  *   counters and the admin socket events.
  */
@@ -51,11 +56,18 @@ export async function POST(req: Request): Promise<Response> {
     return jsonError(400, "Webhook verification failed");
   }
 
+  const claim = await claimWebhookDelivery(svixId, "[resend-webhook]");
+  if (claim.duplicate) {
+    console.info(`[resend-webhook] delivery ${svixId}: duplicate, skipped`);
+    return Response.json({ received: true, skipped: "duplicate" });
+  }
+
   try {
     const result = await applyResendEmailEvent(payload);
     switch (result.outcome) {
       case "skipped":
         console.info(`[resend-webhook] delivery ${svixId}: skipped (${result.reason})`);
+        await claim.handled();
         return Response.json({ received: true, skipped: result.reason });
       case "ignored":
         console.info(`[resend-webhook] delivery ${svixId}: ${result.type} not tracked`);
@@ -70,8 +82,10 @@ export async function POST(req: Request): Promise<Response> {
   } catch (error) {
     // Unexpected (database down, a bug): 500 so Resend retries the delivery.
     console.error(`[resend-webhook] failed handling delivery ${svixId}:`, error);
+    await claim.failed();
     return jsonError(500, "Webhook handling failed");
   }
 
+  await claim.handled();
   return Response.json({ received: true });
 }

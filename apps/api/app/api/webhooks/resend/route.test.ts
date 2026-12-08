@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Webhook } from "svix";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, testDb } from "@/test/helpers";
+import { MemoryDedupStore, setDedupStore } from "@/lib/webhook-dedup";
 
 // Real event handling by default; a test can make the next call fail (database down).
 const failNext = vi.hoisted(() => ({ apply: false }));
@@ -24,9 +25,8 @@ const { POST } = await import("./route");
 // A real signing secret, so these tests exercise the actual Svix signature check.
 const SECRET = `whsec_${randomBytes(24).toString("base64")}`;
 
-function signedRequest(payload: object, secret = SECRET): Request {
+function signedRequest(payload: object, secret = SECRET, id = `msg_${randomUUID()}`): Request {
   const body = JSON.stringify(payload);
-  const id = `msg_${randomUUID()}`;
   const timestamp = new Date();
   return new Request("http://localhost/api/webhooks/resend", {
     method: "POST",
@@ -56,8 +56,10 @@ function emailEvent(type: string, emailId: string, extra: Record<string, unknown
 beforeEach(() => {
   process.env.RESEND_WEBHOOK_SECRET = SECRET;
   vi.spyOn(console, "info").mockImplementation(() => {});
+  setDedupStore(new MemoryDedupStore());
 });
 afterEach(async () => {
+  setDedupStore(undefined);
   vi.restoreAllMocks();
   await cleanupTestUsers();
 });
@@ -182,5 +184,65 @@ describe("POST /api/webhooks/resend — events", () => {
 
     expect((await POST(signedRequest(emailEvent("email.delivered", resendId)))).status).toBe(200);
     expect((await testDb.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("delivered");
+  });
+});
+
+describe("POST /api/webhooks/resend — dedup by svix-id", () => {
+  const suppressed = { alerts: false, sportsAlerts: false, oddsAlerts: false, weeklyDigest: false, promotions: false };
+
+  it("a redelivery with the same svix-id is skipped: a repeated complaint doesn't turn preferences off again", async () => {
+    const { user, resendId } = await newLog();
+    const id = `msg_${randomUUID()}`;
+    const payload = emailEvent("email.complained", resendId);
+
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true });
+    expect(await testDb.userPreferences.findUniqueOrThrow({ where: { userId: user.id } })).toMatchObject(suppressed);
+
+    // The user turns their emails back on; the same delivery arrives again.
+    await testDb.userPreferences.update({ where: { userId: user.id }, data: { alerts: true, promotions: true } });
+    const res = await POST(signedRequest(payload, SECRET, id));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true, skipped: "duplicate" });
+    expect(await testDb.userPreferences.findUniqueOrThrow({ where: { userId: user.id } })).toMatchObject({ alerts: true, promotions: true });
+  });
+
+  it("a skipped delivery is remembered too", async () => {
+    const id = `msg_${randomUUID()}`;
+    const payload = emailEvent("email.delivered", `re_${randomUUID()}`);
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true, skipped: "no matching log" });
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true, skipped: "duplicate" });
+  });
+
+  it("a 500 releases the svix-id, so Resend's retry of the same delivery is handled", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { log, resendId } = await newLog();
+    const id = `msg_${randomUUID()}`;
+    const payload = emailEvent("email.delivered", resendId);
+    failNext.apply = true;
+
+    expect((await POST(signedRequest(payload, SECRET, id))).status).toBe(500);
+    const retry = await POST(signedRequest(payload, SECRET, id));
+    expect(await retry.json()).toEqual({ received: true });
+    expect((await testDb.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("delivered");
+  });
+
+  it("a delivery with a bad signature doesn't claim its svix-id", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { log, resendId } = await newLog();
+    const id = `msg_${randomUUID()}`;
+    const payload = emailEvent("email.delivered", resendId);
+
+    expect((await POST(signedRequest(payload, `whsec_${randomBytes(24).toString("base64")}`, id))).status).toBe(400);
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true });
+    expect((await testDb.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("delivered");
+  });
+
+  it("without a dedup store (no Redis) every delivery is handled", async () => {
+    setDedupStore(null);
+    const { resendId } = await newLog();
+    const id = `msg_${randomUUID()}`;
+    const payload = emailEvent("email.opened", resendId);
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true });
+    expect(await (await POST(signedRequest(payload, SECRET, id))).json()).toEqual({ received: true });
   });
 });
