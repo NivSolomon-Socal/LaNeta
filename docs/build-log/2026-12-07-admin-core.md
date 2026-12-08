@@ -7,8 +7,8 @@
 | **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `80f974b` Merge origin/main into admin-core |
-| **Tests** | db 2, redis 38, core 220, api 222 (2026-12-08, with `main` at `f739990` merged in) |
+| **Last logged commit** | `879a5fa` admin-core: trusted audit IP, CSV formula guard, referred users cap, rate limit and Clerk retries |
+| **Tests** | db 2, redis 38, core 223, api 227 (2026-12-08, with `main` at `f739990` merged in) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -25,6 +25,7 @@ Old code (legacy map plus reading `routes/admin.js`, `utils/adminFilters.js`, `s
 - The admin audit-log page reads `log.admin.firstName` without a null check, so rows without an admin (API key, deleted admin) break it.
 - `referredUsers` in the detail comes from referral point transactions, empty while the referral task is inactive.
 - The engagement segment (list filter and detail) is computed from `EmailLog` by the email services, not ported.
+- Role and delete had `sensitiveRateLimit` (10 a minute per IP).
 
 ## Goals
 1. The same 10 routes, responses and error strings, for active users only.
@@ -35,7 +36,7 @@ Old code (legacy map plus reading `routes/admin.js`, `utils/adminFilters.js`, `s
 ## Non-goals
 - The rest of `routes/admin.js`: email logs/stats/suppress/test (with email), watchlist stats, hot games (with sports), notifications and system health (worker), comment moderation (with comments). Reports and support tickets are gone for good.
 - Admin rewards, campaigns, segments, email templates.
-- The engagement `segment`, the `audit:action` socket event, `onlineUsers`, rate limits on role and delete (Redis), the daily stats snapshot job (worker).
+- The engagement `segment`, the `audit:action` socket event, `onlineUsers`, the daily stats snapshot job (worker).
 
 ## Anti-goals
 - A deleted user showing up in a list, search, stats or detail. Tested.
@@ -67,7 +68,9 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - `users.ts`: every query filters `status: "ACTIVE"`. Role, ban and preferences run in one transaction with `recordAdminAction`. Role changes take `pg_advisory_xact_lock('admin:roles')` and refuse to demote the last active superadmin (`canDemoteSuperadmin`). Delete: `checkUserDelete`, the route deletes the Clerk account, then `softDeleteUser` (`deleteUserByClerkId`, then the audit row; a webhook that got there first is fine).
 - `audit.ts`: `recordAdminAction(db | tx, actor, { action, targetId, targetType, details })`; `listAuditLog` with filters, an `{ email: "internal", firstName: "Internal" }` stand-in for rows without an admin, and CSV.
 - `stats.ts`: `getAdminStats` (active users; filtered relation counts per subscription), `getStatsTrends`.
-- `apps/api/lib/admin.ts`: `adminActor` (user id or null for the API key, IP from the first `x-forwarded-for` hop), `csvResponse`, `readJson`, `routeId`.
+- `apps/api/lib/admin.ts`: `adminActor` (user id or null for the API key, IP from `auditIp`: `X-Real-IP`, with the last `X-Forwarded-For` entry only outside production), `withAdminRateLimit` (sensitive limit per admin, API key not counted), `csvResponse`, `readJson`, `routeId`.
+- The Clerk delete runs through `withClerkRetry` (3 tries on 429, 5xx or network errors); a retry that gets 404 means the first try went through.
+- `csv.ts` prefixes text starting with `=`, `+`, `-`, `@`, tab or CR with `'` (spreadsheet formula injection).
 
 ### Changes from laneta-server
 - Delete is a soft delete after the Clerk delete (was a hard delete).
@@ -77,7 +80,9 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Audit rows are written with the change, in its transaction (were fire-and-forget afterwards).
 - Audit rows without an admin get the "Internal" stand-in (the admin page crashed).
 - `referredUsers` come from `referredBy` (`points: null`, `referredAt` = signup) instead of referral point transactions.
-- The detail returns at most 100 watchlist items (was all).
+- The detail returns at most 100 watchlist items and 100 referred users (was all).
+- The role and delete rate limit counts per admin (was per IP); internal API key calls aren't counted.
+- CSV exports neutralize text that starts like a formula.
 - `segment` is null and the `segment` list filter is ignored until email engagement is ported.
 
 ## Calls made by Claude
@@ -86,8 +91,21 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Missing preferences rows created on override (2026-12-07).
 - Detail watchlist capped at 100 (2026-12-07).
 - Public exports trimmed to what the routes use (2026-12-07).
+- Rate limit keyed per admin, not per IP, and skipped for the API key, as `proxy.ts` skips it (2026-12-08).
+- Referred users capped at 100, like the watchlist (2026-12-08).
 
 ## Changelog
+### 2026-12-08: review fixes, rate limit and Clerk retries
+- **Why:** a review for potential issues. **Asked by:** the user ("fix 1, 2 and 3a, and check the rate limit & retries -> only if needed").
+- **Fixed:**
+  - Audit IP: taken from `X-Real-IP` (Railway's edge) instead of the first `X-Forwarded-For` entry, which the client writes, so an admin could put any address in the audit log. Same rule as the rate limiter's `clientIp`, but the exact address.
+  - CSV formula injection: user-entered text starting with `=`, `+`, `-`, `@`, tab or CR gets a leading `'` in the users and audit-log exports (laneta-server had the same gap).
+  - `referredUsers` in the detail capped at the 100 newest (was unbounded).
+- **Added (needed):** the sensitive rate limit (10 a minute) on role changes and deletes, as laneta-server had; it was deferred until Redis, which is on `main` now. Counted per admin, API key calls skipped. The Clerk delete now uses `withClerkRetry`, which `main` applies to every other Clerk call; without it a brief Clerk error returned 502.
+- **Commits:** `879a5fa` admin-core: trusted audit IP, CSV formula guard, referred users cap, rate limit and Clerk retries
+- **Files:** `apps/api/lib/admin.ts`, `apps/api/app/api/admin/users/[id]/route.ts`, `apps/api/app/api/admin/users/[id]/role/route.ts`, `apps/api/app/api/admin/routes.test.ts`, `packages/core/src/admin/csv.ts`, `packages/core/src/admin/csv.test.ts` (new), `packages/core/src/admin/users.ts`, `packages/core/src/admin/users.test.ts`, `docs/architecture/current-architecture.md`, `MIGRATION.md`.
+- **Tests:** core 220 → 223 (CSV formulas, plain values, referred cap), api 222 → 227 (audit IP, IP in production, rate limit, refused requests not counted, Clerk retry). The API key audit test now expects the `X-Real-IP` address, not the forged first `X-Forwarded-For` entry. `pnpm lint` ✅, `pnpm test` ✅, `pnpm build` ✅.
+
 ### 2026-12-08: main merged in
 - **Why:** bring the branch up to date with `main` (Clerk webhook order, signup emails, Resend webhook and unsubscribe, stacked-branch workflow). **Asked by:** the user ("pull the last main version to admin-core branch").
 - **Merge:** `origin/main` at `f739990` merged in. Conflicts, all both-sides additions, resolved by keeping both: `packages/core/package.json` exports (`./email`, `./email-events`, `./admin`), the build-log index (admin core is now row 25) and `docs/architecture/current-architecture.md` (admin routes, package and deferred items added to `main`'s text; admin core no longer listed as in flight on this branch's copy). An earlier `main` merge on 2026-12-07 (`c7d4174`) had no conflicts and is logged here too.
@@ -130,13 +148,16 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `14b68b6` 2026-12-07 admin-core: build log - this step is now PR #33
   - `c7d4174` 2026-12-07 Merge origin/main into admin-core
   - `80f974b` 2026-12-08 Merge origin/main into admin-core
+  - `8e073ba` 2026-12-08 admin-core: build log - main merged in
+  - `879a5fa` 2026-12-08 admin-core: trusted audit IP, CSV formula guard, referred users cap, rate limit and Clerk retries
 
 ## Verification
-- `pnpm lint`, `pnpm test` (db 2, core 142, api 96) and `pnpm build` pass.
-- Route tests cover access (401, 403, superadmin-only, API key), every error string above, the Clerk 404 and 500 cases, and a ban blocking the user's next `/api/user/me` (403).
+- `pnpm lint`, `pnpm test` (db 2, redis 38, core 223, api 227) and `pnpm build` pass.
+- Route tests cover access (401, 403, superadmin-only, API key), every error string above, the Clerk 404, 500 and retry cases, the rate limit, the audit IP, and a ban blocking the user's next `/api/user/me` (403).
 - Not checked against the real admin app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker), rate limits on role and delete (redis), trends data (snapshot job in the worker).
+- The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker), trends data (snapshot job in the worker).
+- Found in review, not changed: the delete's staff check runs before the Clerk call, outside a transaction (a target promoted at that moment is still deleted in Clerk); the delete's audit row is written after the soft delete, not with it; audit-log `search` and `adminId` can't select API key ("Internal") rows; a ban only blocks the API, so the worker's sockets and the Telegram bot must check `isBanned` when they move.
 - The rest of `routes/admin.js` (see the tracker).
 - Shared-file overlap with open PRs: `packages/core/package.json` (#7, #26, #27, #28, #30, #32), `MIGRATION.md`, the architecture doc and the build-log index.
