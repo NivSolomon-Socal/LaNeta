@@ -1,0 +1,52 @@
+import { createComment, validateCreateComment } from "@laneta/core/comments";
+import { withAuth } from "@/lib/auth";
+import { jsonError, readJson } from "@/lib/http";
+import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
+
+export const dynamic = "force-dynamic";
+
+const CREATE_ERRORS = {
+  banned: [403, "You are banned from commenting"],
+  parent_not_found: [404, "Parent comment not found"],
+  reply_to_reply: [400, "Cannot reply to a reply"],
+  filtered: [400, "Your comment contains inappropriate content. Please revise."],
+} as const;
+
+/**
+ * POST /api/comments — signed in. Body: { eventId, content, parentId?,
+ * eventName?, eventLeague?, eventDate? }. Posts a top-level comment, or a
+ * reply when parentId is set (one level deep). 201 { success, data: comment }.
+ *
+ * Checks, in laneta-server's order: auth, the comment rate limit (10 an hour
+ * per user), body, comment ban, parent, banned words. Same status codes and
+ * error strings as laneta-server.
+ *
+ * Changed: while Redis is down the rate limit counts per instance instead of
+ * switching off.
+ *
+ * Not ported yet: AI moderation after posting (worker), +points for
+ * commenting (rewards points writer), the comment:new socket event (worker),
+ * PostHog "comment_posted".
+ */
+export const POST = withAuth(async (req, auth) => {
+  if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
+
+  const { blocked, headers } = await checkRateLimit(req, RATE_LIMITS.comment, `user:${auth.user.id}`);
+  if (blocked) return blocked;
+
+  const parsed = await readJson(req);
+  const validation = validateCreateComment(parsed.ok ? parsed.body : undefined);
+  if (!validation.ok) return withHeaders(jsonError(400, validation.error), headers);
+
+  try {
+    const result = await createComment(auth.user.id, validation.data);
+    if (!result.ok) {
+      const [status, error] = CREATE_ERRORS[result.reason];
+      return withHeaders(jsonError(status, error), headers);
+    }
+    return withHeaders(Response.json({ success: true, data: result.comment }, { status: 201 }), headers);
+  } catch (error) {
+    console.error(`[comments] create failed for user ${auth.user.id}:`, error);
+    return withHeaders(jsonError(500, "Failed to post comment"), headers);
+  }
+});
