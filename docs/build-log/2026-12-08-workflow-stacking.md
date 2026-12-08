@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `workflow-stacking` |
-| **PR** | none |
+| **PR** | [#53](https://github.com/NivSolomon-Socal/LaNeta/pull/53) → `main` |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `e654d7d` workflow-stacking: allow a stacked branch when it's needed |
@@ -58,6 +58,10 @@ Working on a stacked branch:
 - Hooks left unchanged after checking how they compare with `origin/main` (2026-12-08).
 
 ## Changelog
+### 2026-12-08: PR #53 opened
+- **Why:** the rule change is ready. **Asked by:** the user ("yes, open the PR").
+- **Changed:** status 🔵 branch only → 🟡 PR open (#53 → `main`).
+
 ### 2026-12-08: stacked branches allowed when needed
 - **Why:** unblock work that depends on an open PR (first case: email step 3 on #26). **Asked by:** the user ("change the Claude.md rules to enable it when it needed in order to unblock the working flow"; plan approved: "create a branch for rule changes - then implement the logic").
 - **Changed:** "never stack" → independent by default, stacked only when needed and approved, one level, PR after the base merges.
@@ -73,4 +77,4 @@ Working on a stacked branch:
 - 2026-12-08: docs and skills only; no code, so no test run. `grep -rn "Never stack\|never stacked" CLAUDE.md .claude/` finds only the new "Never stack without the user's explicit yes" in `/migrate`.
 
 ## Open issues & follow-ups
-- Until this PR is merged, `main`'s CLAUDE.md still forbids stacking; email step 3 on `email` (#26) needs the user's one-time approval in the meantime, or this PR merged first.
+- Until #53 is merged, `main`'s CLAUDE.md still forbids stacking; email step 3 on `email` (#26) needs the user's one-time approval in the meantime, or this PR merged first.
