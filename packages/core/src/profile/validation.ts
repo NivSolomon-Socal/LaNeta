@@ -34,8 +34,22 @@ const nameField = (field: "firstName" | "lastName", min: number) => {
     .max(NAME_MAX, lengthError);
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * phoneCountry only says how to read phoneNumber, so without a phoneNumber it's
+ * ignored: a client that always sends the picked country (even an unknown one)
+ * can still change other fields.
+ */
+function dropUnusedPhoneCountry(body: unknown): unknown {
+  if (!isPlainObject(body) || body.phoneNumber !== undefined || !("phoneCountry" in body)) return body;
+  const { phoneCountry: _ignored, ...rest } = body;
+  return rest;
+}
+
 // PATCH /api/user/me: any subset of these. Unknown top-level fields are ignored (as before).
-const profileSchema = z.object(
+const profileObject = z.object(
   {
     firstName: nameField("firstName", 1).optional(),
     lastName: nameField("lastName", 0).optional(),
@@ -55,7 +69,9 @@ const profileSchema = z.object(
   .refine(...phoneCheck)
   .transform(withNormalizedPhone);
 
-export type ProfileUpdate = z.output<typeof profileSchema>;
+const profileSchema = z.preprocess(dropUnusedPhoneCountry, profileObject);
+
+export type ProfileUpdate = z.output<typeof profileObject>;
 
 export type ProfileValidation = { ok: true; data: ProfileUpdate } | { ok: false; details: string[] };
 
@@ -68,7 +84,10 @@ export function validateProfileUpdate(body: unknown): ProfileValidation {
   const hasField =
     Object.entries(data).some(([key, value]) => key !== "emailPreferences" && value !== undefined) ||
     Object.values(prefs).some((value) => value !== undefined);
-  if (!hasField) return { ok: false, details: ["No valid fields to update"] };
+  // A time zone we don't know is dropped (see profileTimeZoneField), but it was a
+  // valid request: laneta-server stored it and answered 200, so it isn't "nothing to update".
+  const sentTimeZone = isPlainObject(body) && body.timeZone !== undefined;
+  if (!hasField && !sentTimeZone) return { ok: false, details: ["No valid fields to update"] };
 
   return { ok: true, data };
 }

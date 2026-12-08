@@ -80,14 +80,16 @@ export async function updateProfile(
  * First-touch affiliate attribution: each of clickId, network and referredBy
  * (from `area`) is set only while it's still empty. One UPDATE with COALESCE,
  * so simultaneous requests can't overwrite each other (laneta-server checked
- * a snapshot of the user, then wrote). Returns false if the user doesn't exist.
+ * a snapshot of the user, then wrote). An empty string counts as empty, as it
+ * did in laneta-server (`!user.clickId`) and does in formatUserResponse.
+ * Returns false if the user doesn't exist.
  */
 export async function saveTracking(userId: string, input: TrackingInput, db: PrismaClient = prisma): Promise<boolean> {
   const count = await db.$executeRaw`
     UPDATE "User" SET
-      "clickId"    = COALESCE("clickId", ${input.clickId ?? null}),
-      "network"    = COALESCE("network", ${input.network ?? null}),
-      "referredBy" = COALESCE("referredBy", ${input.area ?? null}),
+      "clickId"    = COALESCE(NULLIF("clickId", ''), ${input.clickId ?? null}, "clickId"),
+      "network"    = COALESCE(NULLIF("network", ''), ${input.network ?? null}, "network"),
+      "referredBy" = COALESCE(NULLIF("referredBy", ''), ${input.area ?? null}, "referredBy"),
       "updatedAt"  = NOW()
     WHERE "id" = ${userId}`;
   return count > 0;

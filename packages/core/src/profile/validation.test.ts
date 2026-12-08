@@ -115,6 +115,27 @@ describe("validateProfileUpdate", () => {
     });
   });
 
+  it("accepts a lone time zone it doesn't know as an update with nothing to save, as laneta-server answered 200", () => {
+    expect(validateProfileUpdate({ timeZone: "Etc/Unknown" })).toEqual({ ok: true, data: {} });
+  });
+
+  it("still rejects a time zone that isn't a string", () => {
+    expect(profileDetails({ timeZone: 5 })).toEqual(["timeZone must be a string up to 64 characters"]);
+  });
+
+  it.each([{ phoneCountry: "XX" }, { phoneCountry: 5 }, { phoneCountry: null }])(
+    "ignores phoneCountry without a phoneNumber: %j doesn't block the other fields",
+    (country) => {
+      expect(validateProfileUpdate({ firstName: "Ana", ...country })).toEqual({ ok: true, data: { firstName: "Ana" } });
+    },
+  );
+
+  it("still checks phoneCountry when a phoneNumber is sent", () => {
+    expect(profileDetails({ phoneNumber: "55 1234 5678", phoneCountry: 5 })).toEqual([
+      expect.stringMatching(/^phoneCountry must be/),
+    ]);
+  });
+
   it("ignores a null or non-object emailPreferences and unknown keys, as laneta-server did", () => {
     expect(validateProfileUpdate({ alerts: false, emailPreferences: null })).toEqual({ ok: true, data: { alerts: false } });
     expect(validateProfileUpdate({ emailPreferences: { promotions: true, oddsAlerts: false } })).toEqual({

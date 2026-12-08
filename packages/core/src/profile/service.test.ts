@@ -149,6 +149,25 @@ describe("updateProfile with beforeCommit", () => {
 });
 
 describe("saveTracking", () => {
+  it("fills values stored as empty strings, which count as not set", async () => {
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { clickId: "", network: "", referredBy: "" } });
+
+    expect(await saveTracking(user.id, { clickId: "c1", network: "n1", area: "a1" }, db)).toBe(true);
+
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(row).toMatchObject({ clickId: "c1", network: "n1", referredBy: "a1" });
+  });
+
+  it("keeps an empty string when nothing new is sent for it", async () => {
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { network: "" } });
+
+    await saveTracking(user.id, { clickId: "c1" }, db);
+
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).network).toBe("");
+  });
+
   it("sets clickId, network and referredBy when empty", async () => {
     const user = await newUser();
     expect(await saveTracking(user.id, { clickId: "c1", network: "n1", area: "a1" }, db)).toBe(true);
