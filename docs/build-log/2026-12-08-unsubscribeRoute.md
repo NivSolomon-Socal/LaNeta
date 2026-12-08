@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `unsubscribeRoute` |
-| **PR** | none |
+| **PR** | [#54](https://github.com/NivSolomon-Socal/LaNeta/pull/54) → `main` |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `3e5cdb7` unsubscribeRoute: architecture and MIGRATION.md - POST /api/unsubscribe |
@@ -68,6 +68,11 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 - Branch named `unsubscribeRoute` by the user (camel case, unlike the other branches) (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: PR opened
+- **Why:** `/pr-check` passed (independent, based on `main` at `4afebbe`, no code shared with other open PRs). **Asked by:** the user.
+- **Changed:** branch pushed; PR #54 into `main`. `MIGRATION.md` Unsubscribe row `branch` → `pr`.
+- **Commits:** the docs commit that records this (no code change).
 
 ### 2026-12-08: first version
 - **Why:** email step 3. **Asked by:** the user.
