@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `130c477` Merge origin/main into rewards-points-core (#7) |
-| **Tests** | db 2, redis 38, core 338, api 270 (2026-12-08, with #7 merged in) |
+| **Last logged commit** | `d77a626` rewards-points-core: reject a referral code that differs from the signup referredBy |
+| **Tests** | db 2, redis 38, core 342, api 271 (2026-12-08) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -67,7 +67,7 @@ Old code (legacy map plus reading the files):
 
 ### Referrals
 - `getOrCreateReferralCode`: 8 uppercase hex, retries on collisions, parallel first calls return the same code.
-- `applyReferral(newUserId, code)`, one transaction: already applied (`referralAppliedAt`, or laneta-server's `referral:<newUserId>` transaction) → `already_processed`; unknown or own code → `invalid`; else conditional update sets `referralAppliedAt` and `referredBy` (normalized code), `signupCount + 1`, then `awardPointsInTx` for the referrer (`referral:<newUserId>` dedup).
+- `applyReferral(newUserId, code)`, one transaction: already applied (`referralAppliedAt`, or laneta-server's `referral:<newUserId>` transaction) → `already_processed`; unknown or own code → `invalid`; `referredBy` (set at signup from Clerk metadata) normalizes to another user's existing code and differs from this one → `mismatch` (a stored code that matches no referral code, or the user's own, isn't enforced and is replaced); else conditional update sets `referralAppliedAt` and `referredBy` (normalized code), `signupCount + 1`, then `awardPointsInTx` for the referrer (`referral:<newUserId>` dedup).
 
 ### API (`apps/api/app/api/rewards/`, all `withAuth`)
 | Route | Response | Errors |
@@ -76,7 +76,7 @@ Old code (legacy map plus reading the files):
 | `GET /my-points` | `data: { totalPoints, transactions[{ id, type, points, description, createdAt, task{type,name} }], total, page, limit, totalPages }` | 500 `Failed to load points` |
 | `GET /progress` | `data: { totalPoints, stations[…], nextStation }` | 500 `Failed to load progress` |
 | `GET /referral` | `data: { code, signupCount, pointsEarned }` | 500 `Failed to load referral` |
-| `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 500 |
+| `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 400 `Referral code does not match the one used at signup`, 500 |
 | `POST /feedback` | `data: { pointsAwarded: true, points, totalPoints }` or `{ pointsAwarded: false, points: 0 }` | 400 at least 10 / at most 2000 characters, 400 rating, 500 |
 | `POST /stations/:id/claim` | `data: UserStation + station` | 400 `Station not unlocked yet`, `Station already <status>`, `Station not available`, 429 after 2 attempts per hour per user, 500 |
 
@@ -84,6 +84,7 @@ Old code (legacy map plus reading the files):
 - Awards and claims are race-free; a dedup collision is a skip.
 - Deleted users earn nothing.
 - Referrals are recorded even while the task is inactive; `signupCount` counts each new user once; codes match case-insensitively.
+- A code that differs from the signup `referredBy` is refused when that stored value is another user's real code (laneta-server accepted any code and overwrote nothing; `referredBy` was never compared).
 - Claim: inactive stations refused; unexpected errors are 500 with a generic message (was 400 with the raw message).
 - `/my-points`: bad `page`/`limit` fall back to defaults (was 500 / `Infinity`); transactions carry only display fields (laneta-server sent every column, including `metadata` with the referred user's id or the feedback text, and `dedupKey`; the player app reads none of them).
 - Claim rate limit counted per user, not per IP (2/hour as before), so users behind one carrier IP don't block each other.
@@ -103,6 +104,13 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 
 ## Changelog
+### 2026-12-08: reject a referral code that differs from the signup referredBy
+- **Why:** a user who signed up through one referrer's link shouldn't be able to credit a different referrer later. **Asked by:** the user ("reject a code that differs from an existing referredBy"; chose a new 400 message, and enforcing only real codes).
+- **Changed:** `applyReferral` returns `mismatch` when `referredBy` (normalized) is another user's existing code and the applied code differs; nothing is recorded. A stored value that matches no code (typo, junk: the browser writes that metadata) or is the user's own code isn't enforced, and the applied code replaces it. `POST /apply-referral` answers 400 `Referral code does not match the one used at signup`.
+- **Commits:** `d77a626` rewards-points-core: reject a referral code that differs from the signup referredBy
+- **Tests:** core 338 → 342 (mismatch records nothing and the signup code still works, case/space-insensitive compare, unknown and own stored codes not enforced), api 270 → 271 (the 400 message).
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 342, api 271), `pnpm build` ✅.
+
 ### 2026-12-08: main merged in again (#7)
 - **Why:** PR #7 (`user-profile`) merged into `main`, so PR #32 showed conflicts. **Asked by:** the user ("resolve merge conflicts").
 - **Changed:** conflicts only where both sides added lines: `packages/core/package.json` (exports `./profile` and `./rewards`), `MIGRATION.md` (main's user-profile and affiliate rows, this branch's rewards rows instead of the old rewards `todo` row), `current-architecture.md` (profile routes, the `sensitive` per-user limit on `PATCH /me` and the rewards `strict` claim limit, both deferred lists; based on `main` at `ddd457f`). No code conflicts.
@@ -171,6 +179,8 @@ Old code (legacy map plus reading the files):
   - `6827260` 2026-12-08 Merge origin/main into rewards-points-core (#55)
   - `5d6123e` 2026-12-08 rewards-points-core: build log - main merged in (#55)
   - `130c477` 2026-12-08 Merge origin/main into rewards-points-core (#7)
+  - `3b8e41a` 2026-12-08 rewards-points-core: build log - main merged in (#7)
+  - `d77a626` 2026-12-08 rewards-points-core: reject a referral code that differs from the signup referredBy
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
