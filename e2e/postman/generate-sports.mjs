@@ -4,6 +4,7 @@
 //   npx newman@6 run e2e/postman/sports.postman_collection.json \
 //     -e e2e/postman/laneta.postman_environment.example.json [--env-var baseUrl=http://localhost:4001]
 // The sports routes are public: no token or secret is needed.
+// The "Cache and order" folder expects the cache on: set REDIS_URL in apps/api/.env.local and run Redis.
 //
 // It runs against the real sports service, so nothing here names a vendor, sport, league or event:
 // - vendors come from the API's own 400 for an unknown vendor ("Allowed values: ...");
@@ -385,6 +386,69 @@ pm.test("no events", function () { pm.expect(lib.arr(sport.SBClass)).to.have.len
         pre: 'lib.needs("eventId");',
         test: `lib.rawFeed();
 pm.test("the event's sport is there", function () { pm.expect(lib.json().data.Sport).to.be.an("object"); });`,
+      }),
+    ],
+  },
+  {
+    name: "Cache and order (needs REDIS_URL)",
+    item: [
+      req("GET /api/sports/:sportCode → events soonest first", "/api/sports/{{sportCode}}", {
+        pre: 'lib.needs("sportCode");',
+        test: `lib.rawFeed();
+var sport = lib.json().data.Sport;
+var lists = [lib.arr(sport.Event)];
+lib.arr(sport.SBClass).forEach(function (c) { lib.arr(c.SBType).forEach(function (t) { lists.push(lib.arr(t.Ev)); }); });
+pm.test("every event list is sorted by start_time", function () {
+  lists.forEach(function (evs) {
+    for (var i = 1; i < evs.length; i++) {
+      pm.expect(new Date(evs[i - 1].start_time || 0).getTime()).to.be.at.most(new Date(evs[i].start_time || 0).getTime());
+    }
+  });
+});`,
+      }),
+      req("…same request again → cache hit (180 s)", "/api/sports/{{sportCode}}", {
+        pre: 'lib.needs("sportCode");',
+        test: `lib.rawFeed();
+var cache = lib.json().cache;
+pm.test("cache: { cached: true, ttl, ttlMinutes, ttlSeconds } as in laneta-server", function () {
+  pm.expect(cache).to.be.an("object");
+  pm.expect(Object.keys(cache).sort()).to.eql(["cached", "ttl", "ttlMinutes", "ttlSeconds"]);
+  pm.expect(cache.cached).to.eql(true);
+  pm.expect(cache.ttl).to.be.within(1, 180);
+  pm.expect(cache.ttlMinutes).to.eql(Math.floor(cache.ttl / 60));
+  pm.expect(cache.ttlSeconds).to.eql(cache.ttl % 60);
+});`,
+      }),
+      req("GET /api/sports/event/:eventId/markets → cached (180 s)", "/api/sports/event/{{eventId}}/markets", {
+        pre: 'lib.needs("eventId");',
+        test: `var event = lib.neutralEvent(lib.v("eventId"));
+lib.set("cachedMarketCount", event.markets.length);
+pm.test("cache field in laneta-server's shape", function () {
+  pm.expect(Object.keys(lib.json().cache).sort()).to.eql(["cached", "ttl", "ttlMinutes", "ttlSeconds"]);
+});`,
+      }),
+      req("…?search=to → filtered from the cached answer", "/api/sports/event/{{eventId}}/markets?search=to", {
+        pre: 'lib.needs("eventId");',
+        test: `var event = lib.neutralEvent(lib.v("eventId"));
+pm.test("a cache hit", function () { pm.expect(lib.json().cache.cached).to.eql(true); });
+pm.test("every market name contains the search (case-insensitive)", function () {
+  event.markets.forEach(function (m) { pm.expect(String(m.name).toLowerCase()).to.include("to"); });
+  pm.expect(event.markets.length).to.be.at.most(Number(lib.v("cachedMarketCount")));
+});`,
+      }),
+      req("…?search=t (1 character) → not filtered", "/api/sports/event/{{eventId}}/markets?search=t", {
+        pre: 'lib.needs("eventId");',
+        test: `var event = lib.neutralEvent(lib.v("eventId"));
+pm.test("all markets, as without search", function () { pm.expect(event.markets.length).to.eql(Number(lib.v("cachedMarketCount"))); });`,
+      }),
+      req("GET /api/top-events?days=3 → stored", "/api/top-events?days=3", {
+        test: `var body = lib.topEvents();
+lib.set("topEventsBody", JSON.stringify(body));`,
+      }),
+      req("…same request again → the same answer (900 s cache)", "/api/top-events?days=3", {
+        pre: 'lib.needs("topEventsBody");',
+        test: `lib.topEvents();
+pm.test("identical to the first answer", function () { pm.expect(lib.json()).to.eql(JSON.parse(lib.v("topEventsBody"))); });`,
       }),
     ],
   },

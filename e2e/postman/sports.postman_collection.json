@@ -2002,6 +2002,238 @@
       ]
     },
     {
+      "name": "Cache and order (needs REDIS_URL)",
+      "item": [
+        {
+          "name": "GET /api/sports/:sportCode → events soonest first",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"sportCode\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.rawFeed();",
+                  "var sport = lib.json().data.Sport;",
+                  "var lists = [lib.arr(sport.Event)];",
+                  "lib.arr(sport.SBClass).forEach(function (c) { lib.arr(c.SBType).forEach(function (t) { lists.push(lib.arr(t.Ev)); }); });",
+                  "pm.test(\"every event list is sorted by start_time\", function () {",
+                  "  lists.forEach(function (evs) {",
+                  "    for (var i = 1; i < evs.length; i++) {",
+                  "      pm.expect(new Date(evs[i - 1].start_time || 0).getTime()).to.be.at.most(new Date(evs[i].start_time || 0).getTime());",
+                  "    }",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/{{sportCode}}",
+            "header": []
+          }
+        },
+        {
+          "name": "…same request again → cache hit (180 s)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"sportCode\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.rawFeed();",
+                  "var cache = lib.json().cache;",
+                  "pm.test(\"cache: { cached: true, ttl, ttlMinutes, ttlSeconds } as in laneta-server\", function () {",
+                  "  pm.expect(cache).to.be.an(\"object\");",
+                  "  pm.expect(Object.keys(cache).sort()).to.eql([\"cached\", \"ttl\", \"ttlMinutes\", \"ttlSeconds\"]);",
+                  "  pm.expect(cache.cached).to.eql(true);",
+                  "  pm.expect(cache.ttl).to.be.within(1, 180);",
+                  "  pm.expect(cache.ttlMinutes).to.eql(Math.floor(cache.ttl / 60));",
+                  "  pm.expect(cache.ttlSeconds).to.eql(cache.ttl % 60);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/{{sportCode}}",
+            "header": []
+          }
+        },
+        {
+          "name": "GET /api/sports/event/:eventId/markets → cached (180 s)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"eventId\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "var event = lib.neutralEvent(lib.v(\"eventId\"));",
+                  "lib.set(\"cachedMarketCount\", event.markets.length);",
+                  "pm.test(\"cache field in laneta-server's shape\", function () {",
+                  "  pm.expect(Object.keys(lib.json().cache).sort()).to.eql([\"cached\", \"ttl\", \"ttlMinutes\", \"ttlSeconds\"]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/event/{{eventId}}/markets",
+            "header": []
+          }
+        },
+        {
+          "name": "…?search=to → filtered from the cached answer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"eventId\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "var event = lib.neutralEvent(lib.v(\"eventId\"));",
+                  "pm.test(\"a cache hit\", function () { pm.expect(lib.json().cache.cached).to.eql(true); });",
+                  "pm.test(\"every market name contains the search (case-insensitive)\", function () {",
+                  "  event.markets.forEach(function (m) { pm.expect(String(m.name).toLowerCase()).to.include(\"to\"); });",
+                  "  pm.expect(event.markets.length).to.be.at.most(Number(lib.v(\"cachedMarketCount\")));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/event/{{eventId}}/markets?search=to",
+            "header": []
+          }
+        },
+        {
+          "name": "…?search=t (1 character) → not filtered",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"eventId\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "var event = lib.neutralEvent(lib.v(\"eventId\"));",
+                  "pm.test(\"all markets, as without search\", function () { pm.expect(event.markets.length).to.eql(Number(lib.v(\"cachedMarketCount\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/sports/event/{{eventId}}/markets?search=t",
+            "header": []
+          }
+        },
+        {
+          "name": "GET /api/top-events?days=3 → stored",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "var body = lib.topEvents();",
+                  "lib.set(\"topEventsBody\", JSON.stringify(body));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/top-events?days=3",
+            "header": []
+          }
+        },
+        {
+          "name": "…same request again → the same answer (900 s cache)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.needs(\"topEventsBody\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.topEvents();",
+                  "pm.test(\"identical to the first answer\", function () { pm.expect(lib.json()).to.eql(JSON.parse(lib.v(\"topEventsBody\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/top-events?days=3",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
       "name": "Methods",
       "item": [
         {
