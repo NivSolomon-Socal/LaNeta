@@ -7,9 +7,9 @@
 | **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
 | **Dates** | started 2026-12-01 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `218129c` user-profile: architecture - profile routes, PATCH /me rate limit, open PRs refreshed |
-| **Tests** | db 2, redis 38, core 240, api 167 (2026-12-08) |
-| **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06) |
+| **Last logged commit** | `bd63f8a` user-profile: architecture - Clerk deadline on PATCH /me, review fixes |
+| **Tests** | db 2, redis 38, core 248, api 209 (2026-12-08) |
+| **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06), clerk-webhook-order (#24, merged 2026-12-08: `withClerkRetry`) |
 
 ## Goal
 Port the rest of `laneta-server/routes/user.js`, and make user sync survive a broken Clerk webhook.
@@ -49,7 +49,7 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - Contains `onboarding` (#20). Once #20 merges: update from `main`, retarget #7 to `main`.
 - Organic click fallback (`ensureUserTracking`) deferred: noted in `apps/api/app/api/user/tracking/route.ts` and tracked in `MIGRATION.md`.
 - Onboarding's own preferences upsert has the same `promotions` default; fix it on `onboarding`.
-- Smaller items from the 2026-12-03 review, not changed: `COALESCE` in `saveTracking` keeps an empty-string `clickId`/`network`/`referredBy` (use `NULLIF` if old data has `''`); a name sent to Clerk stays changed if the DB write then fails; `phoneNumber` can't be cleared with `null`; validation is stricter than laneta-server for `timeZone`, `timeToSpendMinutes` (≤1440) and `emailPreferences` (prefixed messages, unknown keys rejected).
+- Smaller items from the 2026-12-03 review, not changed: `phoneNumber` can't be cleared with `null`; validation is stricter than laneta-server for `timeZone`, `timeToSpendMinutes` (≤1440) and `emailPreferences` (prefixed messages, unknown keys rejected).
 - The first commit isn't prefixed `user-profile:` (the convention came later).
 
 ## Updates
@@ -67,6 +67,28 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 ## Changelog
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
+
+### 2026-12-08: PR review fixes: Clerk time limit and retries, tracking, validation
+- **Why:** a review of PR #7 found two bugs and two smaller issues. **Asked by:** the user ("fix 1-4… make sure rate limit & retries manage correct").
+- **Changed:**
+  1. **Clerk name update in `PATCH /me`:** it had no time limit inside the 10s transaction. A Clerk call slower than 10s expired the transaction, answered 500, could still change the name in Clerk, and lost the rest of the update. It now goes through `withClerkRetry` (from #24: 429, 5xx and network errors, 3 tries) with a 5s overall limit (`CLERK_NAME_UPDATE_DEADLINE_MS`). Past it: rollback, 502, and no new try. A request already sent can't be cancelled (the SDK takes no signal); if it lands later, the `user.updated` webhook mirrors the name. `withClerkRetry` takes an optional `deadlineMs` and throws `ClerkDeadlineError`. A retry whose wait would end past the deadline isn't started.
+  2. **Tracking:** `saveTracking` treats `''` as empty (`COALESCE(NULLIF(col, ''), new, col)`), as laneta-server and `formatUserResponse` do. Before, a stored `''` was never filled, but the route answered success. An `''` with nothing new for it stays as it is.
+  3. **Lone unknown time zone:** `{ timeZone: "Etc/Unknown" }` answers 200 with nothing saved (laneta-server: 200). Before: 400 `No valid fields to update`.
+  4. **`phoneCountry` without `phoneNumber`** is ignored, so an invalid one no longer blocks the other fields.
+  - Not changed: the tracking route still answers `Tracking already set` once `clickId` and `network` are both set, so `area` isn't saved then (laneta-server's behaviour, kept on purpose).
+- **Rate limits and retries, after the merge:** `PATCH /me` keeps its 10-a-minute-per-user limit; the other routes have the general per-IP limit. Every Clerk call here retries (`GET /me` getUser, `PATCH /me` updateUser with the 5s limit). Signup emails retry in `@laneta/core/email`. Database writes aren't retried: each request is one transaction or one atomic statement, and a failure answers 500 for the client to retry.
+- **Commits:** `1ddee4b` user-profile: tracking fills empty strings; PATCH /me ignores phoneCountry without a number and accepts a lone unknown time zone; `7331ded` user-profile: PATCH /me retries Clerk's name update within a 5s limit, inside the 10s transaction; `bd63f8a` user-profile: architecture - Clerk deadline on PATCH /me, review fixes
+- **Files:** `apps/api/lib/clerk.ts` (`deadlineMs`, `ClerkDeadlineError`), `apps/api/app/api/user/me/route.ts`, `packages/core/src/profile/service.ts`, `packages/core/src/profile/validation.ts`, their tests, `apps/api/app/api/user/tracking/route.test.ts`, `docs/architecture/current-architecture.md`.
+- **Tests:** core 240 → 248 (empty-string tracking, lone time zone, `phoneCountry` ignored or still checked); api 199 → 209 after the merge: `withClerkRetry` deadline (4), `PATCH /me` retries a 503, doesn't retry a 422, 502 and nothing saved when Clerk hangs with no second try, lone time zone 200, `phoneCountry` ignored, tracking fills `''`. The `/me` tests shorten the Clerk limit to 500ms.
+- **Checked:** `pnpm lint`, `pnpm test`, `pnpm build` green: db 2, redis 38, core 248, api 209.
+
+### 2026-12-08: updated from `main` (clerk-webhook-order)
+- **Why:** #24 merged into `main` with `withClerkRetry`, which fix 1 uses; PR #7 conflicted with `main`. **Asked by:** the user (chose to merge).
+- **Changed:** merged `origin/main` (clerk-webhook-order #24). Conflicts:
+  - `apps/api/app/api/user/me/route.ts`: imports from both (`withClerkRetry` and this branch's `http`/`rate-limit` helpers).
+  - `docs/architecture/current-architecture.md`: in-flight table without #24, #26 and #27 (merged or replaced by #55).
+- **Commits:** merge `82ff9bc` Merge remote-tracking branch 'origin/main' into user-profile
+- **Checked:** `pnpm lint`, `pnpm test` green: db 2, redis 38, core 248, api 199.
 
 ### 2026-12-08: `PATCH /me` rate limited to 10 a minute per user
 - **Why:** laneta-server put `sensitiveRateLimit` (10 a minute) on `PATCH /me`; it waited for the rate limiter, which is on `main` since redis (#8). **Asked by:** the user ("is rate limit & retries managed well?"), who chose per user over per IP.
