@@ -8,7 +8,8 @@
     "./onboarding": "./src/onboarding/index.ts",
     "./profile": "./src/profile/index.ts",
     "./email": "./src/email/index.ts",
-    "./email-events": "./src/email-events/index.ts"
+    "./email-events": "./src/email-events/index.ts",
+    "./comments": "./src/comments/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
