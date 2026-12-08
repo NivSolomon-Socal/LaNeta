@@ -2,7 +2,7 @@ import type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from ".
 
 /**
  * Response caching for any SportsProvider, with laneta-server's rules
- * (services/calienteApi.js, services/cacheService.js, routes/topEvents.js):
+ * (its feed client in services/, services/cacheService.js, routes/topEvents.js):
  *
  * | Operation                          | Cached | TTL   |
  * |------------------------------------|--------|-------|
@@ -21,7 +21,7 @@ import type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from ".
  *   calls go to the provider, as laneta-server did without Redis.
  *
  * Differences forced by the new API: keys carry the vendor, use `sports:`
- * instead of `caliente:` (no vendor names in code), and the top-events key
+ * instead of laneta-server's vendor-named prefix (no vendor names in code), and the top-events key
  * also carries `timezone`, an option laneta-server didn't have.
  */
 
@@ -64,7 +64,7 @@ const info = (cached: boolean, ttl: number): CacheInfo => ({
 
 /**
  * `sports:<vendor>:<operation>:<base64 of the params as JSON, keys sorted>`,
- * the shape of laneta-server's `caliente:<endpoint>:<base64>` keys.
+ * the shape of laneta-server's `<vendor prefix>:<endpoint>:<base64>` keys.
  */
 export function feedCacheKey(vendor: string, operation: string, params: Record<string, string>): string {
   const sorted = Object.fromEntries(Object.keys(params).sort().map((k) => [k, params[k]]));
