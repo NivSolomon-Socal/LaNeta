@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { awardPoints, getUserTotalPoints, getUserTransactions } from "./points";
+import { awardPoints, getUserTotalPoints, getUserTransactions, isDedupKeyConflict } from "./points";
 import { toPoints } from "./format";
-import { addEarned, cleanupUsers, db, newUser, setTotal, stationAt } from "./test-utils";
+import { addEarned, cleanupUsers, db, newUser, setTotal, stationAt, taskId } from "./test-utils";
 
 afterEach(cleanupUsers);
 afterAll(() => db.$disconnect());
@@ -143,5 +143,38 @@ describe("getUserTransactions", () => {
 
     const second = await getUserTransactions(user.id, { page: 2, limit: 2 }, db);
     expect(second.transactions.map((t) => t.task?.name)).toEqual(["Comentar en un evento"]);
+  });
+});
+
+describe("isDedupKeyConflict", () => {
+  async function caught(write: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await write();
+    } catch (error) {
+      return error;
+    }
+    throw new Error("expected the write to fail");
+  }
+
+  it("is true only for a duplicate PointTransaction.dedupKey", async () => {
+    const user = await newUser();
+    const data = { userId: user.id, taskId: await taskId("feedback"), type: "earned" as const, points: "0.1", dedupKey: `dup:${user.id}` };
+    await db.pointTransaction.create({ data });
+    expect(isDedupKeyConflict(await caught(() => db.pointTransaction.create({ data })))).toBe(true);
+  });
+
+  it("is false for any other unique violation, so awardPoints rethrows it", async () => {
+    const user = await newUser();
+    const station = await stationAt(100);
+    const row = { userId: user.id, stationId: station.id, status: "available" as const };
+    await db.userStation.create({ data: row });
+    const error = await caught(() => db.userStation.create({ data: row }));
+    expect((error as { code?: string }).code).toBe("P2002");
+    expect(isDedupKeyConflict(error)).toBe(false);
+  });
+
+  it("is false for non-Prisma errors", () => {
+    expect(isDedupKeyConflict(new Error("boom"))).toBe(false);
+    expect(isDedupKeyConflict(null)).toBe(false);
   });
 });

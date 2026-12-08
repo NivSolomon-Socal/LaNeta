@@ -27,10 +27,21 @@ export function formatTask(task: TaskForUser) {
   };
 }
 
+/**
+ * Only what a history row shows. laneta-server sent every column, including
+ * metadata (another user's id for referrals, feedback text) and dedupKey.
+ */
 export function formatTransactions(totalPoints: Prisma.Decimal, page: Awaited<ReturnType<typeof getUserTransactions>>) {
   return {
     totalPoints: toPoints(totalPoints),
-    transactions: page.transactions.map((t) => ({ ...t, points: toPoints(t.points) })),
+    transactions: page.transactions.map((t) => ({
+      id: t.id,
+      type: t.type,
+      points: toPoints(t.points),
+      description: t.description,
+      createdAt: t.createdAt,
+      task: t.task,
+    })),
     total: page.total,
     page: page.page,
     limit: page.limit,

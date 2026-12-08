@@ -125,9 +125,31 @@ export async function awardPoints(input: AwardPointsInput, db: PrismaClient = pr
   } catch (error) {
     // The same dedup key awarded to another user at the same moment (different
     // locks): the unique index decides, and the loser is a skip, not an error.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return null;
+    // Any other unique violation is a real error.
+    if (isDedupKeyConflict(error)) return null;
     throw error;
   }
+}
+
+const DEDUP_KEY_INDEX = "PointTransaction_dedupKey_key";
+
+/**
+ * True for a unique violation on PointTransaction.dedupKey only. With Prisma 7's
+ * driver adapter the index is in meta.driverAdapterError.cause.constraint;
+ * meta.target is checked too in case the client reports it that way.
+ */
+export function isDedupKeyConflict(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;
+  const meta = error.meta as
+    | { target?: unknown; driverAdapterError?: { cause?: { constraint?: { index?: unknown; fields?: unknown } } } }
+    | undefined;
+  const target = meta?.target;
+  if (target === DEDUP_KEY_INDEX || (Array.isArray(target) && target.includes("dedupKey"))) return true;
+  const constraint = meta?.driverAdapterError?.cause?.constraint;
+  return (
+    constraint?.index === DEDUP_KEY_INDEX ||
+    (Array.isArray(constraint?.fields) && constraint.fields.some((f) => String(f).replaceAll('"', "") === "dedupKey"))
+  );
 }
 
 export async function getUserTotalPoints(userId: string, db: PrismaClient = prisma): Promise<Prisma.Decimal> {

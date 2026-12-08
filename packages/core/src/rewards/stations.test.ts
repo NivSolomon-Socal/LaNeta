@@ -85,6 +85,44 @@ describe("claimStation", () => {
     }
   });
 
+  it("claims a station the user's points reach that has no UserStation row yet", async () => {
+    const user = await newUser();
+    await setTotal(user.id, "150");
+    const station = await stationAt(100);
+
+    const result = await claimStation(user.id, station.id, db);
+
+    expect(result.status).toBe("claimed");
+    const rows = await db.userStation.findMany({ where: { userId: user.id } });
+    expect(rows.map((r) => [r.stationId, r.status])).toEqual([[station.id, "claimed"]]);
+    expect(rows[0]!.unlockedAt).toBeInstanceOf(Date);
+  });
+
+  it("without a row: refuses a station above the user's points, or an inactive one", async () => {
+    const user = await newUser();
+    await setTotal(user.id, "299.99");
+    expect(await claimStation(user.id, (await stationAt(300)).id, db)).toEqual({ status: "not_unlocked" });
+
+    const inactive = await db.rewardStation.create({ data: { name: "test inactive no row", pointsRequired: "250.44", isActive: false } });
+    try {
+      expect(await claimStation(user.id, inactive.id, db)).toEqual({ status: "not_unlocked" });
+      expect(await db.userStation.count({ where: { userId: user.id } })).toBe(0);
+    } finally {
+      await db.rewardStation.delete({ where: { id: inactive.id } });
+    }
+  });
+
+  it("two simultaneous claims of a reached station with no row: one claims, the other sees it claimed", async () => {
+    const user = await newUser();
+    await setTotal(user.id, "150");
+    const station = await stationAt(100);
+
+    const results = await Promise.all([claimStation(user.id, station.id, db), claimStation(user.id, station.id, db)]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(["already", "claimed"]);
+    expect(await db.userStation.count({ where: { userId: user.id } })).toBe(1);
+  });
+
   it("two simultaneous claims: one claims, the other sees it claimed", async () => {
     const user = await newUser();
     const station = await unlock(user.id, 100);

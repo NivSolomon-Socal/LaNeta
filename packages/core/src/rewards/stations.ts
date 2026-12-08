@@ -1,5 +1,5 @@
 import { prisma, type PrismaClient, type RewardStation, type StationClaimStatus, type UserStation } from "@laneta/db";
-import { getUserTotalPoints } from "./points";
+import { getUserTotalPoints, lockUserPoints } from "./points";
 
 export type StationStatus = StationClaimStatus | "locked";
 
@@ -63,24 +63,42 @@ export type ClaimStationResult =
 
 /**
  * Claims an unlocked station (available → claimed). No money moves here: an
- * admin approves the claim later. The status check is part of the update, so
- * two simultaneous claims can't both succeed (laneta-server checked, then
- * updated unconditionally). An inactive station can't be claimed.
+ * admin approves the claim later. Runs under the user's points lock, so it
+ * can't interleave with an award's station unlocks, and the status check is
+ * part of the update, so two simultaneous claims can't both succeed
+ * (laneta-server checked, then updated unconditionally). An inactive station
+ * can't be claimed.
+ *
+ * A station the user's points already reach but that has no UserStation row
+ * yet (added or reactivated after the user's last award) is unlocked here:
+ * /progress shows it as available, so the claim must work (laneta-server
+ * answered "Station not unlocked yet").
  */
 export async function claimStation(userId: string, stationId: string, db: PrismaClient = prisma): Promise<ClaimStationResult> {
-  const userStation = await db.userStation.findUnique({
-    where: { userId_stationId: { userId, stationId } },
-    include: { station: true },
-  });
-  if (!userStation) return { status: "not_unlocked" };
-  if (userStation.status !== "available") return { status: "already", current: userStation.status };
-  if (!userStation.station.isActive) return { status: "not_available" };
+  return db.$transaction(async (tx): Promise<ClaimStationResult> => {
+    await lockUserPoints(tx, userId);
 
-  const { count } = await db.userStation.updateMany({
-    where: { id: userStation.id, status: "available" },
-    data: { status: "claimed", claimedAt: new Date() },
+    const where = { userId_stationId: { userId, stationId } };
+    let userStation = await tx.userStation.findUnique({ where, include: { station: true } });
+    if (!userStation) {
+      const station = await tx.rewardStation.findUnique({ where: { id: stationId } });
+      if (!station?.isActive) return { status: "not_unlocked" };
+      const points = await tx.userPoints.findUnique({ where: { userId }, select: { totalPoints: true } });
+      if (!points || points.totalPoints.lt(station.pointsRequired)) return { status: "not_unlocked" };
+      userStation = await tx.userStation.create({
+        data: { userId, stationId, status: "available", unlockedAt: new Date() },
+        include: { station: true },
+      });
+    }
+    if (userStation.status !== "available") return { status: "already", current: userStation.status };
+    if (!userStation.station.isActive) return { status: "not_available" };
+
+    const { count } = await tx.userStation.updateMany({
+      where: { id: userStation.id, status: "available" },
+      data: { status: "claimed", claimedAt: new Date() },
+    });
+    const current = await tx.userStation.findUniqueOrThrow({ where: { id: userStation.id }, include: { station: true } });
+    if (count === 0) return { status: "already", current: current.status };
+    return { status: "claimed", userStation: current };
   });
-  const current = await db.userStation.findUniqueOrThrow({ where: { id: userStation.id }, include: { station: true } });
-  if (count === 0) return { status: "already", current: current.status };
-  return { status: "claimed", userStation: current };
 }

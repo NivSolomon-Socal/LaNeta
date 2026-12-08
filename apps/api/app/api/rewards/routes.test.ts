@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRateLimiter } from "@laneta/redis";
 import { cleanupTestUsers, createTestUser, routeCtx, testDb } from "@/test/helpers";
+import { setRateLimiter } from "@/lib/rate-limit";
 
 const verifyToken = vi.fn();
 vi.mock("@clerk/backend", async (importOriginal) => ({
@@ -36,8 +38,11 @@ async function stationAt(pointsRequired: number) {
 
 beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  delete process.env.RATE_LIMIT_ENABLED;
   verifyToken.mockReset();
+  setRateLimiter(new MemoryRateLimiter());
 });
+afterEach(() => setRateLimiter(undefined));
 afterEach(cleanupTestUsers);
 afterAll(() => testDb.$disconnect());
 
@@ -109,7 +114,11 @@ describe("GET /api/rewards/my-points", () => {
     const res = await myPoints.GET(get("/my-points?page=abc&limit=0"), routeCtx);
     const { data } = await res.json();
     expect(data).toMatchObject({ totalPoints: 0.1, total: 1, page: 1, limit: 20, totalPages: 1 });
-    expect(data.transactions[0]).toMatchObject({ userId: user.id, points: 0.1, task: { type: "feedback", name: "Enviar feedback" } });
+    expect(Object.keys(data.transactions[0]).sort()).toEqual(["createdAt", "description", "id", "points", "task", "type"]);
+    expect(data.transactions[0]).toMatchObject({ type: "earned", points: 0.1, description: "Enviar feedback", task: { type: "feedback", name: "Enviar feedback" } });
+    // metadata (here the feedback text), dedupKey and ids aren't sent.
+    expect(JSON.stringify(data)).not.toContain("Me encanta");
+    expect(JSON.stringify(data)).not.toContain(user.id);
   });
 });
 
@@ -141,6 +150,41 @@ describe("GET /api/rewards/progress and POST /api/rewards/stations/:id/claim", (
     const res = await claim.POST(post(`/stations/${station.id}/claim`), withId(station.id));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ success: false, error: "Station not unlocked yet" });
+  });
+});
+
+describe("POST /api/rewards/stations/:id/claim rate limit", () => {
+  it("allows 2 attempts per hour per user, then 429 with Retry-After", async () => {
+    await signedInUser();
+    const station = await stationAt(300);
+    const attempt = () => claim.POST(post(`/stations/${station.id}/claim`), withId(station.id));
+
+    const first = await attempt();
+    expect(first.status).toBe(400);
+    expect(first.headers.get("X-RateLimit-Limit")).toBe("2");
+    expect(first.headers.get("X-RateLimit-Remaining")).toBe("1");
+    expect((await attempt()).status).toBe(400);
+
+    const third = await attempt();
+    expect(third.status).toBe(429);
+    expect(Number(third.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(await third.json()).toMatchObject({ success: false, error: "Too many requests, please try again later" });
+  });
+
+  it("counts per user, not per IP", async () => {
+    const station = await stationAt(300);
+    const attempt = () => {
+      const req = post(`/stations/${station.id}/claim`);
+      req.headers.set("x-real-ip", "203.0.113.7");
+      return claim.POST(req, withId(station.id));
+    };
+    await signedInUser();
+    await attempt();
+    await attempt();
+    expect((await attempt()).status).toBe(429);
+
+    await signedInUser();
+    expect((await attempt()).status).toBe(400);
   });
 });
 
