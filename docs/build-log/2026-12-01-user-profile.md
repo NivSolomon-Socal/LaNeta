@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-01 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `935b407` user-profile: architecture - Clerk step within the transaction's time left, outcomes of PATCH /me |
-| **Tests** | db 2, redis 38, core 250, api 214 (2026-12-08) |
+| **Tests** | db 2, redis 38, core 281, api 252 (2026-12-08, with #55 merged in) |
 | **Depends on** | auth (#3, merged 2026-12-03), onboarding (#20, merged 2026-12-06), clerk-webhook-order (#24, merged 2026-12-08: `withClerkRetry`) |
 
 ## Goal
@@ -67,6 +67,14 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 ## Changelog
 
 Newest first. The sections above are from the earlier layout and are not rewritten: where they differ from an entry here, this entry describes the current behaviour.
+
+### 2026-12-08: updated from `main` (ResendWebhook&unsubscribeRoute)
+- **Why:** #55 merged into `main`, and PR #7 conflicted with it. **Asked by:** the user.
+- **Changed:** merged `origin/main` (#55: Resend delivery webhook, `POST /api/unsubscribe`, `@laneta/core/email-events`). Conflicts, each resolved by keeping both sides:
+  - `packages/core/package.json`: exports `./profile`, `./email` and `./email-events`.
+  - `docs/architecture/current-architecture.md`: the summary row, diagram and `@laneta/core` table list this branch's routes and `profile` next to main's unsubscribe, Resend webhook and `email-events`; deferred items from both; #55 removed from the open PRs.
+- **Commits:** merge `a21e8c1` Merge remote-tracking branch 'origin/main' into user-profile
+- **Checked:** `pnpm lint`, `pnpm test`, `pnpm build` green: db 2, redis 38, core 281, api 252.
 
 ### 2026-12-08: second PR review: Clerk step within the transaction's time, honest outcomes
 - **Why:** a second review of PR #7 found edge cases left by the first fix. **Asked by:** the user (fix 1, 2, 3 and 5 of that review).
