@@ -87,7 +87,7 @@ Per-route wrappers on the Node runtime (not edge middleware), replacing the old 
 - **Client IP:** in production only `X-Real-IP` (set by Railway's edge); `X-Forwarded-For` is ignored there because clients can write it. Outside production the last `X-Forwarded-For` entry is a fallback. Only values `net.isIP` accepts count; IPv4-mapped IPv6 counts as IPv4, other IPv6 by /64. Requests without a valid IP share one `ip:unknown` limit in production and aren't counted elsewhere.
 - `lib/api-key.ts`: the timing-safe `X-API-Key` check, shared by `withApiKey` and the proxy.
 
-Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server so the existing frontends keep working. `lib/clerk.ts` maps Clerk users and webhook payloads to `@laneta/core/users` inputs.
+Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server so the existing frontends keep working. `lib/clerk.ts` maps Clerk users and webhook payloads to `@laneta/core/users` inputs. Every Clerk API call goes through `withClerkRetry`: up to 3 tries on 429, 5xx or a network failure (200ms, then 1s, or a 429's `Retry-After` up to 2s; longer gives up at once).
 
 ### Routes
 

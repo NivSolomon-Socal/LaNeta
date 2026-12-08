@@ -6,9 +6,9 @@
 | **Branch** | `clerk-webhook-order` |
 | **PR** | [#24](https://github.com/NivSolomon-Socal/LaNeta/pull/24) → `main` |
 | **Dates** | started 2026-12-06 |
-| **Last updated** | 2026-12-06 |
-| **Last logged commit** | `66e39eb` clerk-webhook-order: retry user.updated's Clerk call on 429 and 5xx |
-| **Tests** | db 2, core 122, api 96 (2026-12-06) |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `1dff7dd` clerk-webhook-order: Clerk retry covers network failures, Retry-After, user.created and /me |
+| **Tests** | db 2, core 122, redis 38, api 156 (2026-12-08) |
 | **Depends on** | auth (Clerk webhook, `updateUserFromClerk`), user soft delete (`updateUserFromClerk` only updates `ACTIVE` rows); both on `main` |
 
 ## Why
@@ -18,7 +18,7 @@ Clerk sends webhooks through Svix, which doesn't deliver them in order and retri
 1. However `user.updated` events are ordered or retried, the row ends up with Clerk's current name, image, verified primary email and last sign-in.
 2. An event for a user deleted in Clerk since is acknowledged (200) and changes nothing.
 3. If Clerk can't be reached, nothing is written and Svix retries (500).
-4. A brief Clerk error (429 or 5xx) is retried in the request, so the update isn't delayed until Svix's next attempt.
+4. A brief Clerk error (429, 5xx or a network failure) is retried in the request, so the update isn't delayed until Svix's next attempt. A 429's `Retry-After` is respected. The same retry covers every Clerk call in `user.created` and `/me`.
 
 ## Non-goals
 - Ordering for `user.created` and `user.deleted`: `user.created` already links or creates idempotently, and `user.deleted` is final (a deleted row is never updated again).
@@ -38,13 +38,14 @@ Who picked it: the user, from Claude's recommendation.
 ### Webhook (`POST /api/webhooks/clerk`, `user.updated`)
 1. `currentClerkUserUpdate(event.data.id)`: `clerkClient().users.getUser(id)` mapped by `clerkUserUpdateFromUser`. The payload's fields aren't used.
 2. Clerk answers 404 → `null` → logged `gone from Clerk; ignored`, 200.
-3. Clerk answers 429 or 5xx → retried by `withClerkRetry` after 200ms, then 1s (3 tries). Still failing, or any other error → thrown → the handler's existing 500 path (logged with the Svix delivery id); Svix retries.
+3. Clerk answers 429 or 5xx, or can't be reached → retried by `withClerkRetry` after 200ms, then 1s (3 tries), or after a 429's `Retry-After` when that is longer. Still failing, or any other error → thrown → the handler's existing 500 path (logged with the Svix delivery id); Svix retries.
 4. Otherwise `updateUserFromClerk(update)` as before: only `ACTIVE` rows, email skipped on a unique conflict.
 
 ### `apps/api/lib/clerk.ts`
 - `clerkUserUpdateFromUser(user)`: name and image (missing → `""`), verified primary email only (unverified → left out, the stored one is kept), `lastSignInAt` → `Date`.
 - `currentClerkUserUpdate(clerkId)`: the fetch above, through `withClerkRetry`.
-- `withClerkRetry(call, delaysMs = [200, 1000])`: retries only Clerk API errors with status 429 or 5xx; 404, other 4xx and non-Clerk errors (e.g. a network failure) are thrown at once; after the last try, the last error is thrown. About 1.2s at worst, well inside Svix's response timeout. `clerkUserExists` (user.created, `/me`) doesn't use it.
+- `withClerkRetry(call, { delaysMs = [200, 1000], maxRetryAfterMs = 2000, sleep })`: retries Clerk API errors with status 429 or 5xx, and Clerk errors without a status: the SDK wraps a failed fetch (DNS, connection reset) that way. A 429's `Retry-After` (the SDK's `error.retryAfter`, in seconds) replaces the planned delay when longer; over 2s, it gives up at once and leaves the retry to Svix (or the client). 404, other 4xx and non-Clerk errors (bugs) are thrown at once; after the last try, the last error is thrown. About 1.2s at worst without `Retry-After`, about 4s with it, well inside Svix's response timeout.
+- Used by every Clerk API call in `apps/api`: `currentClerkUserUpdate` (user.updated), `clerkUserExists` (user.created's and `/me`'s check on a leftover row's old account) and `/me`'s `getUser`.
 - `clerkUserUpdateFromJSON` removed (no other user).
 
 ### Config
@@ -55,6 +56,15 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 - The fix lives in `apps/api/lib/clerk.ts` next to the other Clerk mappers, not in `@laneta/core` (2026-12-06).
 
 ## Changelog
+
+### 2026-12-08: retry covers network failures, Retry-After, user.created and /me
+- **Why:** a pre-review check found three gaps, each reproduced against the real Clerk SDK with a stubbed `fetch`: a network failure reaches us as a Clerk error without a status and was not retried; a 429's `Retry-After` was ignored (retried after 200ms when Clerk asked for 3s); `clerkUserExists` (user.created's link check) and `/me`'s `getUser` had no retry at all. **Asked by:** the user.
+- **Changed:** `withClerkRetry` retries status-less Clerk errors, waits for `Retry-After` up to 2s and gives up when it asks for longer, and takes an options object (`delaysMs`, `maxRetryAfterMs`, `sleep`). `clerkUserExists` and `/me`'s `getUser` go through it.
+- **Commits:** `1dff7dd` clerk-webhook-order: Clerk retry covers network failures, Retry-After, user.created and /me
+- **Files:** `apps/api/lib/clerk.ts`, `apps/api/app/api/user/me/route.ts`, `apps/api/lib/clerk.test.ts`, `apps/api/app/api/webhooks/clerk/route.test.ts`, `apps/api/app/api/user/me/route.test.ts`.
+- **Tests:** api 145 → 156. The misleading "doesn't retry a non-Clerk `fetch failed`" case is replaced: the SDK never throws that. New: network failure retried; `Retry-After` longer, shorter and over the cap; the real SDK (stubbed `fetch`) reads the `Retry-After` header, retries a failed fetch, and `clerkUserExists` retries a 429 and answers 404 without retrying; webhook `user.created` retries the old-account check and answers 500 when Clerk stays down; `/me` retries a 429 and gives up after 3 tries.
+- **Checked:** `pnpm lint` (tsc), `pnpm test` (db 2, core 122, redis 38, api 156), `pnpm build` for api, all green.
+
 
 ### 2026-12-06: quick retry on 429 and 5xx
 - **Why:** a brief Clerk error made the update wait for Svix's next attempt (seconds to hours). **Asked by:** the user.
@@ -80,7 +90,8 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 | Path | Role |
 |---|---|
 | `apps/api/app/api/webhooks/clerk/route.ts` | `user.updated` fetches the current user before syncing |
-| `apps/api/lib/clerk.ts` | `currentClerkUserUpdate`, `clerkUserUpdateFromUser`, `withClerkRetry` |
+| `apps/api/lib/clerk.ts` | `currentClerkUserUpdate`, `clerkUserUpdateFromUser`, `withClerkRetry` (also used by `clerkUserExists`) |
+| `apps/api/app/api/user/me/route.ts` | `getUser` through `withClerkRetry` |
 | `apps/api/app/api/webhooks/clerk/route.test.ts` | Clerk mock holds each user's current state; order, 404 and outage tests |
 
 - Commits, oldest first:
@@ -88,9 +99,13 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
   - `e3d0061` 2026-12-06 clerk-webhook-order: build log and MIGRATION.md
   - `2de2df7` 2026-12-06 clerk-webhook-order: build log - PR opened
   - `66e39eb` 2026-12-06 clerk-webhook-order: retry user.updated's Clerk call on 429 and 5xx
+  - `cb1782a` 2026-12-06 clerk-webhook-order: build log - quick Clerk retry
+  - `44a31a3` 2026-12-07 Merge origin/main into clerk-webhook-order
+  - `47f5321` 2026-12-07 Merge origin/main into clerk-webhook-order
+  - `1dff7dd` 2026-12-08 clerk-webhook-order: Clerk retry covers network failures, Retry-After, user.created and /me
 
 ## Verification
-`pnpm lint`, `tsc --noEmit`, `pnpm test` (db 2, core 122, api 96) and `pnpm build` green on 2026-12-06. Not checked against live Clerk: the tests mock `users.getUser`.
+`pnpm lint` (tsc), `pnpm test` (db 2, core 122, redis 38, api 156) and `pnpm build` (api) green on 2026-12-08. Not checked against live Clerk: route tests mock `users.getUser`; the retry's unit tests run the real SDK against a stubbed `fetch`.
 
 ## Open issues & follow-ups
 - A live check with a real Clerk webhook (e.g. via `/manual-test`) before or after deploy.
