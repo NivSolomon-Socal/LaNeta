@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `tracker-sync` |
-| **PR** | none |
+| **PR** | [#59](https://github.com/NivSolomon-Socal/LaNeta/pull/59) → `main` |
 | **Dates** | started 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `eb165fd` tracker-sync: MIGRATION.md - 11 rows merged (#3, #6, #7, #8, #18, #20, #21, #24, #26, #55) |
@@ -31,6 +31,10 @@
 - Index rows for open PRs link to the file name each will have once merged (2026-12-08).
 
 ## Changelog
+### 2026-12-08: PR #59 opened
+- **Why:** sync verified. **Asked by:** the user ("yes").
+- **Changed:** status → 🟡 PR open (#59 → `main`).
+
 ### 2026-12-08: first version
 - **Why:** trackers out of date with `main`. **Asked by:** the user ("go ahead" with the sync plan).
 - **Changed:** see Design.
@@ -41,6 +45,7 @@
 ## Implementation
 - Commits, oldest first:
   - `eb165fd` 2026-12-08 tracker-sync: MIGRATION.md - 11 rows merged (#3, #6, #7, #8, #18, #20, #21, #24, #26, #55)
+  - `098728e` 2026-12-08 tracker-sync: build log sync - 12 steps merged, open-PR rows, timeline to #7
 
 ## Verification
 Docs only. `main` at `ddd457f`: `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 276, api 254), `pnpm build` ✅.

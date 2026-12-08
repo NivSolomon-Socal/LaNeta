@@ -39,7 +39,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 29 | 2026-12-08 | [Unsubscribe route](2026-12-08-unsubscribeRoute.md) | ✅ merged | #55, with the Resend webhook (was #54, closed) | 2026-12-08 | Email step 3: `POST /api/unsubscribe` with laneta-server's signed links; deleted users 404, missing preferences row created; merged into `ResendWebhook&unsubscribeRoute` |
 | 30 | 2026-12-08 | [Email queue](2026-12-08-email-queue.md) | 🟡 PR open | #56 → `worker` (stacked on #34) | 2026-12-08 | BullMQ `email` queue in `@laneta/core`, consumer in `apps/worker`; step file on the `email-queue` branch |
 | 31 | 2026-12-08 | [Comments](2026-12-08-comments.md) | 🟡 PR open | #57 | 2026-12-08 | 7 comment routes, 396-entry whole-word banned-word filter, likes, reports, replies; step file on the `comments` branch |
-| 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🔵 branch only | none | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
+| 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
 
 ## Timeline
 
