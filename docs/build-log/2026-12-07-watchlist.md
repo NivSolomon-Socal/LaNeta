@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `a242128` watchlist: expired-item cleanup skips a selection re-added in the meantime |
-| **Tests** | db 2, redis 38, core 232, api 227 (2026-12-08, with `main` at `f739990` merged in) |
+| **Tests** | db 2, redis 38, core 308, api 271 (2026-12-08, with `main` at `ddd457f` merged in) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
 ## Why
@@ -98,6 +98,12 @@ The user approved all 4 on 2026-12-07.
 
 ## Changelog
 
+### 2026-12-08: main merged in again (#7 user-profile)
+- **Why:** `user-profile` (#7) merged into `main` and PR #28 had a conflict. **Asked by:** the user.
+- **Merge:** `origin/main` at `ddd457f` merged in. One conflict, in `docs/architecture/current-architecture.md` (both sides added routes and a core module): kept `main`'s profile routes and `profile` module and added the watchlist ones back. `packages/core/package.json` exports (`./profile` and `./watchlist`) merged without a conflict.
+- **Commits:** `ec62e20` Merge origin/main into watchlist
+- **Tests:** db 2, redis 38, core 308, api 271; type-check clean; build lists both watchlist routes.
+
 ### 2026-12-08: main merged in; expired-item cleanup fixed
 - **Why:** bring the branch up to date with `main` (email, Resend webhook and unsubscribe, Clerk webhook order, stacked-branch workflow), then a review for potential issues. **Asked by:** the user.
 - **Merge:** `origin/main` at `f739990` merged in. Conflicts, all both-sides additions, resolved by keeping both: `packages/core/package.json` exports (`./email`, `./email-events`, `./watchlist`), the build-log index (watchlist is now row 25) and `docs/architecture/current-architecture.md` (watchlist routes, package and deferred items added to `main`'s text; watchlist no longer listed as in flight on this branch's copy).
@@ -173,11 +179,10 @@ Commits:
 - `a242128` 2026-12-08 watchlist: expired-item cleanup skips a selection re-added in the meantime
 
 ## Verification
-`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08): type-check clean, db 2, redis 38, core 232, api 227 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
+`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08, last at `ddd457f`): type-check and build clean, db 2, redis 38, core 308, api 271 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
 
 ## Open issues & follow-ups
 - PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
-- Open PR #7 also adds a line to `packages/core/package.json#exports`. Whichever merges second gets a one-line conflict (the ones with `email` and `email-events` are resolved).
 - Postman runs send real signup emails when `RESEND_API_KEY` is set (since `email` merged): run without the key, or skip `+clerk_test` addresses. Waiting for the user's choice.
 - The 10-item limit counts events that already started, as in laneta-server. Counting only upcoming events would be a behaviour change; the user decides.
 - No maximum length on `eventName`, `sportCode`, `selectionName` (as in laneta-server).
