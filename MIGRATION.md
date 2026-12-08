@@ -29,6 +29,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 |---|---|---|---|---|
 | Auth + Clerk webhook | `GET /api/user/me`, `POST /api/webhooks/clerk` | pr | `auth` #3 | Targets `main` (retargeted 2026-12-02 after `db` merged). |
 | User soft delete | `POST /api/webhooks/clerk` `user.deleted` | pr | `user-soft-delete` #21 | The row is kept as `DELETED` with name, email, phone number, time zone and other details; their comments are kept as `removed` (other users' replies under them stay); everything else the user owns in other tables is deleted; onboarding is reset. Tremendous orders, audit logs, campaigns and segments are kept. |
+| Clerk webhook event order | `POST /api/webhooks/clerk` `user.created`, `user.updated` | pr | `clerk-webhook-order` #24 | `user.created` and `user.updated` use the user Clerk has now, not the event payload, so a late or retried delivery can't write older data; a `user.updated` that arrives before a failed `user.created` is retried creates the row instead of being lost. Gone from Clerk → 200, no change; a brief Clerk 429 or 5xx is retried (3 tries, ~1.2s); still unreachable → 500 and Svix retries. One Clerk API call per event (more on retry); no schema change. |
 | Onboarding | `POST /api/user/onboarding` | pr | `onboarding` #20 (replaces #5, which was merged by mistake and undone on 2026-12-03) | Phone number is now required: `apps/client` must send `phoneNumber`. `amountToBet` is optional and defaults to 100 (also the database default and the `/me` fallback; was 0). A deleted user who signs up again with the same email starts onboarding over. The PostHog event is deferred. |
 | User profile | `PATCH /api/user/me`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription` | pr | `user-profile` #7 (stacked on `onboarding`) | Stacked on `onboarding`: wait for it to merge, then update from `main`. |
 | Rewards (player): points, stations, referrals | `GET /api/rewards/tasks`, `GET /my-points`, `GET /progress`, `GET /referral`, `POST /apply-referral`, `POST /feedback`, `POST /stations/:id/claim` | pr | `rewards-points-core` #32 | `@laneta/core/rewards` `awardPoints` is the only writer of earned points (per-user lock; task, dedup, max, cooldown, transaction, total and station unlocks in one DB transaction). Points `Decimal(12,2)`, numbers on the wire. Atomic station claim. Referral recorded once per new user (`User.referralAppliedAt`, new migration), even while the referral task is inactive. Rewards seed (9 tasks, 5 stations) is create-only via `pnpm db:seed`. Deferred: `rewards:points_earned` socket, PostHog, claim rate limit (redis), the Clerk webhook applying the signup referral code. |
@@ -44,7 +45,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Resend | `POST /api/webhooks/resend` | todo | | Moves with email. |
-| QStash | `POST /api/webhooks/qstash` | todo | | |
+| QStash | `POST /api/webhooks/qstash` | deferred | `email` | Not migrating: QStash only delayed the testimonial email by 24h; Resend `scheduledAt` replaces it. |
 | Tremendous | `POST /api/webhooks/tremendous` | todo | | Moves with rewards payouts. |
 | Genius | `routes/geniusWebhooks.js`: 2 routes | todo | | |
 
@@ -64,7 +65,8 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Functionality | Old code | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Worker app scaffold (Socket.io + Redis adapter, node-cron, BullMQ) | `services/socketService.js`, `services/scheduler/*` | todo | | |
-| Email (Resend) + queue | `services/email/*` | todo | | No SMTP. |
+| Email: signup emails (Resend) | `services/email/emailService.js` `sendWelcomeEmail`, `sendNewUserAdminNotification` | pr | `email` #26 | Step 1 of 3. `@laneta/core/email`; sent from the Clerk webhook and `/user/me` when they create the user. New env: `RESEND_API_KEY`, `UNSUBSCRIBE_SECRET` (required, no fallback), `ADMIN_NOTIFY_EMAILS`. Testimonial deferred by the user (old content had invented testimonials); it will use Resend `scheduledAt`. Next: Resend webhook (step 2), unsubscribe route (step 3). |
+| Email queue (BullMQ) + queued emails | `emailQueue.js`, `emailWorker.js`; hot-game, odds-movement, reward-delivered, campaign emails | todo | | Needs Redis (#8) and `apps/worker`. No SMTP. |
 | Schedulers | `campaignScheduler`, `dailyStatsSnapshot`, `digestScheduler`, `oddsWatchlistScheduler`, `topEventsScheduler`, `tremendousStuckOrderScheduler` | todo | | Port each one with the functionality it serves. |
 
 ## Other apps
