@@ -196,6 +196,42 @@ describe("POST /api/webhooks/clerk — events", () => {
     expect(await testDb.user.count({ where: { email: old.email } })).toBe(1);
   });
 
+  it("user.created retries a brief Clerk error while checking the leftover row's old account, then links: 200", async () => {
+    const old = await createTestUser();
+    const clerkId = newClerkId();
+    clerkAccounts.failNext = 1;
+
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: old.email, verification: { status: "verified" } }] }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(clerkAccounts.calls).toBe(2);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: old.id } })).clerkId).toBe(clerkId);
+  });
+
+  it("user.created is answered 500 when Clerk stays down while checking the old account, so Svix retries", async () => {
+    const old = await createTestUser();
+    const clerkId = newClerkId();
+    clerkAccounts.down = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(
+      signedRequest({
+        type: "user.created",
+        data: userData(clerkId, { email_addresses: [{ id: "em_1", email_address: old.email, verification: { status: "verified" } }] }),
+      }),
+    );
+
+    expect(res.status).toBe(500);
+    expect(clerkAccounts.calls).toBe(3);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: old.id } })).clerkId).toBe(old.clerkId);
+    logged.mockRestore();
+  });
+
   it("an unexpected handling error is logged and answered 500, so Svix retries; the retry succeeds", async () => {
     const user = await createTestUser();
     setClerkUser(user.clerkId, { firstName: "Bea" });

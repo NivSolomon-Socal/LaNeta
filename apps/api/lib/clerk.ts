@@ -11,10 +11,13 @@ export function clerkClient(): ClerkClient {
   return client;
 }
 
-/** Whether a Clerk user still exists: false on Clerk's 404, true on success. Other errors are thrown. */
+/**
+ * Whether a Clerk user still exists: false on Clerk's 404, true on success.
+ * Brief Clerk errors are retried (withClerkRetry); other errors are thrown.
+ */
 export async function clerkUserExists(clerkId: string): Promise<boolean> {
   try {
-    await clerkClient().users.getUser(clerkId);
+    await withClerkRetry(() => clerkClient().users.getUser(clerkId));
     return true;
   } catch (error) {
     if (isClerkAPIResponseError(error) && error.status === 404) return false;
@@ -145,24 +148,62 @@ export async function currentClerkUserUpdate(clerkId: string): Promise<ClerkUser
 
 const CLERK_RETRY_DELAYS_MS = [200, 1000];
 
-/** Whether Clerk answered with an error that can pass on its own: rate limited (429) or a server error (5xx). */
+/**
+ * The longest Retry-After we wait for. Clerk's 429 says how long to back off; a wait
+ * longer than this doesn't fit in a webhook's response time (or a user's /me request),
+ * so we give up at once and leave the retry to the caller (Svix, or the client).
+ */
+const MAX_RETRY_AFTER_MS = 2000;
+
+/**
+ * Whether Clerk's error can pass on its own: rate limited (429), a server error (5xx),
+ * or no answer at all. The SDK wraps a failed fetch (DNS, connection reset, timeout)
+ * in a ClerkAPIResponseError without a status, so a missing status means a network failure.
+ */
 function isTransientClerkError(error: unknown): boolean {
-  return isClerkAPIResponseError(error) && (error.status === 429 || error.status >= 500);
+  if (!isClerkAPIResponseError(error)) return false;
+  return error.status === undefined || error.status === 429 || error.status >= 500;
 }
 
 /**
- * Runs a Clerk API call, retrying it after each delay while Clerk answers 429 or 5xx
- * (by default 3 tries over about 1.2s, short enough for a webhook's response time).
- * Any other error is thrown at once; when every try fails, the last error is thrown.
- * A longer outage is left to the caller (the webhook answers 500 and Svix retries).
+ * How long to wait before the next try: the planned delay, or longer if Clerk's
+ * Retry-After asks for it. Null when Retry-After is longer than maxRetryAfterMs (give up).
  */
-export async function withClerkRetry<T>(call: () => Promise<T>, delaysMs: readonly number[] = CLERK_RETRY_DELAYS_MS): Promise<T> {
+function nextDelayMs(error: unknown, plannedMs: number, maxRetryAfterMs: number): number | null {
+  const retryAfterSeconds = isClerkAPIResponseError(error) ? error.retryAfter : undefined;
+  if (retryAfterSeconds === undefined) return plannedMs;
+  const retryAfterMs = retryAfterSeconds * 1000;
+  return retryAfterMs > maxRetryAfterMs ? null : Math.max(plannedMs, retryAfterMs);
+}
+
+export interface ClerkRetryOptions {
+  /** Wait before each retry; its length is the number of retries. */
+  delaysMs?: readonly number[];
+  /** The longest Retry-After to wait for; longer means give up at once. */
+  maxRetryAfterMs?: number;
+  /** For tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Runs a Clerk API call, retrying it while Clerk answers 429 or 5xx or can't be reached
+ * (by default 3 tries over about 1.2s, longer if a 429's Retry-After asks for it, capped
+ * at 2s a wait: short enough for a webhook's response time).
+ * Any other error is thrown at once; when every try fails, the last error is thrown.
+ * A longer outage or rate limit is left to the caller (the webhook answers 500 and Svix retries).
+ */
+export async function withClerkRetry<T>(call: () => Promise<T>, options: ClerkRetryOptions = {}): Promise<T> {
+  const { delaysMs = CLERK_RETRY_DELAYS_MS, maxRetryAfterMs = MAX_RETRY_AFTER_MS, sleep: wait = sleep } = options;
   for (let attempt = 0; ; attempt++) {
     try {
       return await call();
     } catch (error) {
       if (attempt >= delaysMs.length || !isTransientClerkError(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+      const delay = nextDelayMs(error, delaysMs[attempt]!, maxRetryAfterMs);
+      if (delay === null) throw error;
+      await wait(delay);
     }
   }
 }

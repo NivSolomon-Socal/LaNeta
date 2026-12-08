@@ -1,7 +1,9 @@
 import type { User, UserJSON } from "@clerk/backend";
 import { ClerkAPIResponseError } from "@clerk/backend/errors";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  clerkClient,
+  clerkUserExists,
   clerkUserInputFromJSON,
   clerkUserInputFromUser,
   clerkUserUpdateFromUser,
@@ -144,8 +146,17 @@ describe("clerkUserInputFromUser", () => {
 });
 
 describe("withClerkRetry", () => {
-  const clerkError = (status: number) => new ClerkAPIResponseError(`HTTP ${status}`, { data: [], status });
-  const noDelay = [0, 0];
+  const clerkError = (status: number | undefined, retryAfter?: number) =>
+    new ClerkAPIResponseError(`HTTP ${status}`, { data: [], status: status as number, retryAfter });
+  // What the SDK throws when fetch itself fails (DNS, connection reset): a Clerk error without a status.
+  const networkError = () =>
+    new ClerkAPIResponseError("fetch failed", { data: [{ code: "unexpected_error", message: "fetch failed" }] } as never);
+
+  /** Records each wait instead of sleeping. */
+  function recorder(options: { delaysMs?: number[]; maxRetryAfterMs?: number } = {}) {
+    const waits: number[] = [];
+    return { waits, options: { delaysMs: [200, 1000], ...options, sleep: async (ms: number) => void waits.push(ms) } };
+  }
 
   /** A call that throws the given errors in order, then returns "ok". */
   function failing(...errors: unknown[]) {
@@ -156,26 +167,125 @@ describe("withClerkRetry", () => {
     });
   }
 
-  it.each([429, 500, 503])("retries a %i and returns the next success", async (status) => {
-    const call = failing(clerkError(status));
-    await expect(withClerkRetry(call, noDelay)).resolves.toBe("ok");
+  it.each([
+    ["a 429", clerkError(429)],
+    ["a 500", clerkError(500)],
+    ["a 503", clerkError(503)],
+    ["a network failure (no status)", networkError()],
+  ])("retries %s and returns the next success", async (_, error) => {
+    const { waits, options } = recorder();
+    const call = failing(error);
+    await expect(withClerkRetry(call, options)).resolves.toBe("ok");
     expect(call).toHaveBeenCalledTimes(2);
+    expect(waits).toEqual([200]);
   });
 
   it("gives up after 3 tries and throws the last error", async () => {
+    const { waits, options } = recorder();
     const last = clerkError(502);
-    const call = failing(clerkError(503), clerkError(429), last, clerkError(503));
-    await expect(withClerkRetry(call, noDelay)).rejects.toBe(last);
+    const call = failing(clerkError(503), networkError(), last, clerkError(503));
+    await expect(withClerkRetry(call, options)).rejects.toBe(last);
     expect(call).toHaveBeenCalledTimes(3);
+    expect(waits).toEqual([200, 1000]);
+  });
+
+  it("waits as long as a 429's Retry-After asks when that is longer than the planned delay", async () => {
+    const { waits, options } = recorder();
+    const call = failing(clerkError(429, 1), clerkError(429, 2));
+    await expect(withClerkRetry(call, options)).resolves.toBe("ok");
+    expect(waits).toEqual([1000, 2000]);
+  });
+
+  it("keeps the planned delay when Retry-After is shorter", async () => {
+    const { waits, options } = recorder({ delaysMs: [1500] });
+    await expect(withClerkRetry(failing(clerkError(429, 1)), options)).resolves.toBe("ok");
+    expect(waits).toEqual([1500]);
+  });
+
+  it("gives up at once when Retry-After is longer than the most it may wait", async () => {
+    const { waits, options } = recorder();
+    const error = clerkError(429, 3);
+    const call = failing(error);
+    await expect(withClerkRetry(call, options)).rejects.toBe(error);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(waits).toEqual([]);
   });
 
   it.each([
     ["a 404", clerkError(404)],
     ["a 400", clerkError(400)],
-    ["a non-Clerk error", new TypeError("fetch failed")],
+    ["a non-Clerk error (a bug in our code)", new TypeError("x is not a function")],
   ])("does not retry %s", async (_, error) => {
+    const { waits, options } = recorder();
     const call = failing(error);
-    await expect(withClerkRetry(call, noDelay)).rejects.toBe(error);
+    await expect(withClerkRetry(call, options)).rejects.toBe(error);
     expect(call).toHaveBeenCalledTimes(1);
+    expect(waits).toEqual([]);
+  });
+});
+
+describe("withClerkRetry with the real Clerk SDK", () => {
+  // Stubs fetch, so the SDK's own error handling (status, Retry-After header, network failures) is exercised.
+  const clerkUser = {
+    object: "user",
+    id: "user_1",
+    first_name: "Ana",
+    last_name: null,
+    image_url: "",
+    primary_email_address_id: "em_1",
+    email_addresses: [
+      { object: "email_address", id: "em_1", email_address: "a@example.com", verification: { status: "verified" }, linked_to: [] },
+    ],
+    external_accounts: [],
+    phone_numbers: [],
+    web3_wallets: [],
+    saml_accounts: [],
+    enterprise_accounts: [],
+    unsafe_metadata: {},
+    public_metadata: {},
+    private_metadata: {},
+    last_sign_in_at: null,
+  };
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+  beforeEach(() => {
+    process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubFetch(...answers: (() => Response)[]) {
+    const fetch = vi.fn(async () => answers.shift()!());
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+  const noWait = { sleep: async () => {} };
+
+  it("reads a 429's Retry-After header and waits that long", async () => {
+    stubFetch(() => json(429, { errors: [] }, { "Retry-After": "1" }), () => json(200, clerkUser));
+    const waits: number[] = [];
+    const user = await withClerkRetry(() => clerkClient().users.getUser("user_1"), { sleep: async (ms) => void waits.push(ms) });
+    expect(user.id).toBe("user_1");
+    expect(waits).toEqual([1000]);
+  });
+
+  it("retries when fetch itself fails", async () => {
+    const fetch = stubFetch(() => {
+      throw new TypeError("fetch failed");
+    }, () => json(200, clerkUser));
+    await expect(withClerkRetry(() => clerkClient().users.getUser("user_1"), noWait)).resolves.toMatchObject({ id: "user_1" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("clerkUserExists retries a 429, then answers from Clerk", async () => {
+    const fetch = stubFetch(() => json(429, { errors: [] }), () => json(200, clerkUser));
+    await expect(clerkUserExists("user_1")).resolves.toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("clerkUserExists answers false on 404 without retrying", async () => {
+    const fetch = stubFetch(() => json(404, { errors: [{ code: "resource_not_found", message: "not found" }] }));
+    await expect(clerkUserExists("user_1")).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
