@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `fb0924b` Merge origin/main into rewards-points-core |
-| **Tests** | db 2, redis 38, core 225, api 186 (2026-12-08, with `main` merged in) |
+| **Last logged commit** | `c05a832` rewards-points-core: architecture and MIGRATION.md - claim rate limit, claim unlock, /my-points fields |
+| **Tests** | db 2, redis 38, core 231, api 188 (2026-12-08) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -35,7 +35,6 @@ Old code (legacy map plus reading the files):
 - Social tasks (social-follow, upload-post, telegram-join): next branch, after this merges.
 - Admin rewards, `awardBonusPoints`, `revokePoints`, Tremendous payouts.
 - The `rewards:points_earned` socket event (worker) and PostHog `reward_points_earned`.
-- The claim rate limit (2/hour per IP): with `redis` #8.
 - Applying the signup referral code inside the Clerk webhook: the player app already sends it to `/apply-referral`; the webhook route is being changed by #24 and #26.
 
 ## Anti-goals
@@ -59,12 +58,12 @@ Old code (legacy map plus reading the files):
 1. `pg_advisory_xact_lock(hashtextextended('points:<userId>', 0))`.
 2. Skip (`null`) if the user isn't `ACTIVE`, the task is missing or inactive, the dedup key exists, `maxPerUser` earned rows exist, or an earned row is within `cooldownHours` (inclusive, as before).
 3. Create the `PointTransaction` (`earned`, task points, description defaults to the task name), increment `UserPoints.totalPoints` (upsert), create `UserStation (available)` for every **active** station the new total reaches that the user doesn't have.
-- A P2002 on the dedup key (two users, same key, different locks) returns `null`.
+- A P2002 on the dedup key (two users, same key, different locks) returns `null`; any other unique violation throws (`isDedupKeyConflict`: with Prisma 7's driver adapter the index name is in `meta.driverAdapterError.cause.constraint.index`, not `meta.target`).
 - `awardPointsInTx` is the same inside a caller's transaction (used by `applyReferral`).
 
 ### Stations
 - `getUserProgress`: active stations by points; `unlocked` from the live total; `status` = UserStation status, else `available` / `locked`; `nextStation` with `pointsRemaining`.
-- `claimStation`: `not_unlocked` (no row, or unknown id), `already` (claimed/rejected/fulfilled), `not_available` (station deactivated, new), else `updateMany where status = available` → `claimed`.
+- `claimStation`, in one transaction under the user's points lock: no row → if the station is active and the user's total reaches it, create the `UserStation (available)` (a station added or reactivated after the user's last award), else `not_unlocked`; `already` (claimed/rejected/fulfilled); `not_available` (station deactivated, new); else `updateMany where status = available` → `claimed`.
 
 ### Referrals
 - `getOrCreateReferralCode`: 8 uppercase hex, retries on collisions, parallel first calls return the same code.
@@ -74,19 +73,21 @@ Old code (legacy map plus reading the files):
 | Route | Response | Errors |
 |---|---|---|
 | `GET /tasks` | `data: [{ id, type, name, description, rules, points, isActive, maxPerUser, cooldownHours, completedCount, isMaxed }]` | 500 `Failed to load reward tasks` |
-| `GET /my-points` | `data: { totalPoints, transactions[{…, points, task{type,name}}], total, page, limit, totalPages }` | 500 `Failed to load points` |
+| `GET /my-points` | `data: { totalPoints, transactions[{ id, type, points, description, createdAt, task{type,name} }], total, page, limit, totalPages }` | 500 `Failed to load points` |
 | `GET /progress` | `data: { totalPoints, stations[…], nextStation }` | 500 `Failed to load progress` |
 | `GET /referral` | `data: { code, signupCount, pointsEarned }` | 500 `Failed to load referral` |
 | `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 500 |
 | `POST /feedback` | `data: { pointsAwarded: true, points, totalPoints }` or `{ pointsAwarded: false, points: 0 }` | 400 at least 10 / at most 2000 characters, 400 rating, 500 |
-| `POST /stations/:id/claim` | `data: UserStation + station` | 400 `Station not unlocked yet`, `Station already <status>`, `Station not available`, 500 |
+| `POST /stations/:id/claim` | `data: UserStation + station` | 400 `Station not unlocked yet`, `Station already <status>`, `Station not available`, 429 after 2 attempts per hour per user, 500 |
 
 ### Changes from laneta-server
 - Awards and claims are race-free; a dedup collision is a skip.
 - Deleted users earn nothing.
 - Referrals are recorded even while the task is inactive; `signupCount` counts each new user once; codes match case-insensitively.
 - Claim: inactive stations refused; unexpected errors are 500 with a generic message (was 400 with the raw message).
-- `/my-points`: bad `page`/`limit` fall back to defaults (was 500 / `Infinity`).
+- `/my-points`: bad `page`/`limit` fall back to defaults (was 500 / `Infinity`); transactions carry only display fields (laneta-server sent every column, including `metadata` with the referred user's id or the feedback text, and `dedupKey`; the player app reads none of them).
+- Claim rate limit counted per user, not per IP (2/hour as before), so users behind one carrier IP don't block each other.
+- Claiming a station the user's points reach but with no `UserStation` row unlocks it (laneta-server answered `Station not unlocked yet` while `/progress` showed it available).
 - Feedback `rating` must be 1–5 (was unchecked).
 - Seeds create, never overwrite.
 
@@ -102,6 +103,14 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 
 ## Changelog
+### 2026-12-08: claim rate limit, claim unlocks reached stations, narrower dedup skip, slimmer /my-points
+- **Why:** review of rate limits, retries and potential issues; `redis` is on `main`, so the deferred claim limit can move. **Asked by:** the user ("check rate limit & retries management if needed and look for potentional issues", then "yes go ahead, include #3 too").
+- **Changed:** `POST /stations/:id/claim` 2 attempts per hour per user (`strict`); `claimStation` runs under the points lock and unlocks a reached active station that has no row; `awardPoints` skips only a `dedupKey` violation; `/my-points` sends display fields only. No retries added: a failed award or claim writes nothing.
+- **Commits:** `d70598f` rewards-points-core: claim rate limit per user, claim unlocks reached stations, narrower dedup skip, slimmer /my-points
+  `c05a832` rewards-points-core: architecture and MIGRATION.md - claim rate limit, claim unlock, /my-points fields
+- **Tests:** core 225 → 231 (claim of a reached station with no row, refusals without a row, parallel claims with no row, `isDedupKeyConflict` on real errors), api 186 → 188 (429 after 2 claims, counted per user).
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 231, api 188), `pnpm build` ✅; the parallel no-row claim test fails without the lock (1 of 3 runs) and passes with it.
+
 ### 2026-12-08: main merged in (#24, #26, #53)
 - **Why:** bring the branch up to date with `main` before review. **Asked by:** the user ("pull the last version of main to the branch and fix conflicts").
 - **Changed:** conflicts only where both sides added lines: `packages/core/package.json` (exports `./rewards` and `./email`), the build-log index (rewards row renumbered to 23), `current-architecture.md` (both `email` and `rewards` listed; based on `main` at `9aac99d`). No code conflicts.
@@ -143,6 +152,9 @@ Old code (legacy map plus reading the files):
   - `b7e2604` 2026-12-07 rewards-points-core: MIGRATION.md - player rewards core on branch, social tasks split out
   - `9299630` 2026-12-07 rewards-points-core: MIGRATION.md - PR #32 open
   - `fb0924b` 2026-12-08 Merge origin/main into rewards-points-core
+  - `a20d641` 2026-12-08 rewards-points-core: build log - main merged in (#24, #26, #53)
+  - `d70598f` 2026-12-08 rewards-points-core: claim rate limit per user, claim unlocks reached stations, narrower dedup skip, slimmer /my-points
+  - `c05a832` 2026-12-08 rewards-points-core: architecture and MIGRATION.md - claim rate limit, claim unlock, /my-points fields
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
@@ -150,7 +162,10 @@ Old code (legacy map plus reading the files):
 - Not checked against the real player app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- Clerk webhook: apply the signup referral code there too (after #24 and #26 merge).
-- `rewards:points_earned` socket event with the worker; PostHog with analytics; claim rate limit with `redis`.
+- Clerk webhook: apply the signup referral code there too (#24 and #26 are merged now, so this is unblocked).
+- Any user, not only a new one, can apply a referral code once, and two users can refer each other (as in laneta-server; the referral task ships inactive). If it matters: only within N days of signup, or before onboarding is complete.
+- Feedback is stored only in the first award's metadata: later submissions, or any while the feedback task is inactive, are dropped (as in laneta-server; product decision).
+- Transient DB errors in an award (`P2034` deadlock, `P2028` transaction wait) answer 500; a failed award writes nothing, so the callers still to come (comments, webhooks) can retry once if needed.
+- `rewards:points_earned` socket event with the worker; PostHog with analytics.
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
 - Shared-file overlap with open PRs: `packages/core/package.json` (#7, #27, #28), `MIGRATION.md`, the architecture doc and the build-log index.
