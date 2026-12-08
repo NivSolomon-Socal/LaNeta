@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-08 |
-| **Last logged commit** | `6827260` Merge origin/main into rewards-points-core (#55) |
-| **Tests** | db 2, redis 38, core 262, api 226 (2026-12-08, with #55 merged in) |
+| **Last logged commit** | `130c477` Merge origin/main into rewards-points-core (#7) |
+| **Tests** | db 2, redis 38, core 338, api 270 (2026-12-08, with #7 merged in) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -103,6 +103,12 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 
 ## Changelog
+### 2026-12-08: main merged in again (#7)
+- **Why:** PR #7 (`user-profile`) merged into `main`, so PR #32 showed conflicts. **Asked by:** the user ("resolve merge conflicts").
+- **Changed:** conflicts only where both sides added lines: `packages/core/package.json` (exports `./profile` and `./rewards`), `MIGRATION.md` (main's user-profile and affiliate rows, this branch's rewards rows instead of the old rewards `todo` row), `current-architecture.md` (profile routes, the `sensitive` per-user limit on `PATCH /me` and the rewards `strict` claim limit, both deferred lists; based on `main` at `ddd457f`). No code conflicts.
+- **Commits:** `130c477` Merge origin/main into rewards-points-core (#7)
+- **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, redis 38, core 338, api 270), `pnpm build` ✅.
+
 ### 2026-12-08: main merged in again (#55)
 - **Why:** PR #55 (Resend webhook and unsubscribe route) merged into `main` right after the last merge, so PR #32 showed conflicts. **Asked by:** the user ("pull the last main version and resolve conflicts").
 - **Changed:** conflicts only where both sides added lines: `packages/core/package.json` (exports `./rewards`, `./email`, `./email-events`), the build-log index (rewards row renumbered to 25), `current-architecture.md` (email-events, unsubscribe and Resend webhook listed beside rewards; based on `main` at `f739990`). No code conflicts.
@@ -163,6 +169,8 @@ Old code (legacy map plus reading the files):
   - `c05a832` 2026-12-08 rewards-points-core: architecture and MIGRATION.md - claim rate limit, claim unlock, /my-points fields
   - `9d5cb98` 2026-12-08 rewards-points-core: build log - claim rate limit, claim unlock, dedup skip, /my-points fields
   - `6827260` 2026-12-08 Merge origin/main into rewards-points-core (#55)
+  - `5d6123e` 2026-12-08 rewards-points-core: build log - main merged in (#55)
+  - `130c477` 2026-12-08 Merge origin/main into rewards-points-core (#7)
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
@@ -176,4 +184,4 @@ Old code (legacy map plus reading the files):
 - Transient DB errors in an award (`P2034` deadlock, `P2028` transaction wait) answer 500; a failed award writes nothing, so the callers still to come (comments, webhooks) can retry once if needed.
 - `rewards:points_earned` socket event with the worker; PostHog with analytics.
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
-- Shared-file overlap with open PRs: `packages/core/package.json` (#7, #28), `MIGRATION.md`, the architecture doc and the build-log index.
+- Shared-file overlap with open PRs: `packages/core/package.json` (#28), `MIGRATION.md`, the architecture doc and the build-log index.
