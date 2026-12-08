@@ -18,12 +18,12 @@ describe("proxy: general rate limit", () => {
     expect(config.matcher).toBe("/api/:path*");
   });
 
-  it.each(["/api/webhooks/clerk", "/api/webhooks/resend", "/api/webhooks", "/api/health", "/api/health/"])(
+  it.each(["/api/webhooks/clerk", "/api/webhooks/resend", "/api/webhooks/clerk/", "/api/health", "/api/health/"])(
     "never limits %s",
     (path) => expect(isRateLimitExempt(path)).toBe(true),
   );
 
-  it.each(["/api/user/me", "/api/healthcheck", "/api/webhooksX", "/api/sports/list"])("limits %s", (path) =>
+  it.each(["/api/user/me", "/api/healthcheck", "/api/webhooksX", "/api/sports/list", "/api/webhooks", "/api/webhooks/anything", "/api/webhooks/clerkX"])("limits %s", (path) =>
     expect(isRateLimitExempt(path)).toBe(false),
   );
 

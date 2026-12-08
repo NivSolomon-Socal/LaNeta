@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const scope = { setTag: vi.fn(), setUser: vi.fn() };
+const scope = { setTag: vi.fn(), setUser: vi.fn(), setContext: vi.fn() };
 vi.mock("@sentry/nextjs", () => ({
   withScope: (callback: (s: typeof scope) => void) => callback(scope),
 }));
@@ -28,17 +28,19 @@ describe("reportError", () => {
     expect(scope.setUser).toHaveBeenCalledWith({ id: "u1" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith("[user/me]", error, { clerkId: "user_1" });
+    expect(scope.setContext).toHaveBeenCalledWith("details", { clerkId: "user_1" });
   });
 
   it("sets no user when there is no user id", () => {
     reportError(new Error("x"), { where: "health" });
     expect(scope.setUser).not.toHaveBeenCalled();
+    expect(scope.setContext).not.toHaveBeenCalled();
   });
 });
 
 describe("withErrors", () => {
   it("passes a normal response through untouched", async () => {
-    const handler = withErrors(async () => Response.json({ ok: true }, { status: 201 }));
+    const handler = withErrors(async () => Response.json({ ok: true }, { status: 201 }), "x");
 
     const res = await handler(new Request("http://localhost/api/x"), ctx);
 
@@ -63,15 +65,30 @@ describe("withErrors", () => {
     expect(scope.setTag).toHaveBeenCalledWith("method", "GET");
   });
 
-  it("uses the request path when no name is given, and handles non-Error throws", async () => {
+  it("handles non-Error throws", async () => {
     const handler = withErrors(async () => {
       throw "plain string";
-    });
+    }, "thing");
 
-    const res = await handler(new Request("http://localhost/api/thing?x=1", { method: "POST" }), ctx);
+    const res = await handler(new Request("http://localhost/api/thing/u1?x=1", { method: "POST" }), ctx);
 
     expect(res.status).toBe(500);
-    expect(log).toHaveBeenCalledWith("[/api/thing]", "plain string");
+    expect(log).toHaveBeenCalledWith("[thing]", "plain string");
+    expect(scope.setTag).toHaveBeenCalledWith("where", "thing");
     expect(scope.setTag).toHaveBeenCalledWith("method", "POST");
+  });
+
+  it("rethrows Next.js redirect() and notFound() untouched instead of answering 500", async () => {
+    const { redirect, notFound } = await import("next/navigation");
+    const redirecting = withErrors(async () => redirect("/elsewhere"), "x");
+    const missing = withErrors(async () => notFound(), "x");
+
+    await expect(redirecting(new Request("http://localhost/api/x"), ctx)).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_REDIRECT"),
+    });
+    await expect(missing(new Request("http://localhost/api/x"), ctx)).rejects.toMatchObject({
+      digest: expect.stringContaining("NEXT_HTTP_ERROR_FALLBACK;404"),
+    });
+    expect(log).not.toHaveBeenCalled();
   });
 });

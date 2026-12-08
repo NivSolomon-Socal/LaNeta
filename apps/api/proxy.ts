@@ -3,8 +3,9 @@ import { hasValidApiKey } from "@/lib/api-key";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
 // Not rate limited (as in laneta-server): webhooks are signed and come from
-// providers in bursts; health checks come from the platform.
-const EXEMPT = [/^\/api\/webhooks(\/|$)/, /^\/api\/health\/?$/];
+// providers in bursts; health checks come from the platform. Only the real
+// webhook paths: any other /api/webhooks/* path is limited like the rest.
+const EXEMPT = [/^\/api\/webhooks\/(clerk|resend)\/?$/, /^\/api\/health\/?$/];
 
 export function isRateLimitExempt(pathname: string): boolean {
   return EXEMPT.some((pattern) => pattern.test(pathname));

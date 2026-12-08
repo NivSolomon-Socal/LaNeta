@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DELETE, GET, PATCH, POST, PUT } from "./route";
+import { DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT } from "./route";
 
 describe("unknown /api routes", () => {
   it.each([
@@ -8,6 +8,8 @@ describe("unknown /api routes", () => {
     ["PUT", PUT],
     ["PATCH", PATCH],
     ["DELETE", DELETE],
+    ["HEAD", HEAD],
+    ["OPTIONS", OPTIONS],
   ])("%s answers a JSON 404 without echoing the URL", async (_method, handler) => {
     const res = handler();
 
