@@ -7,7 +7,7 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `51b9680` rewards-points-core: architecture and MIGRATION.md - signup referral in the Clerk webhook, Genius postbacks |
+| **Last logged commit** | `a607cd4` Merge origin/main into rewards-points-core (#61) |
 | **Tests** | db 2, redis 38, core 398, api 296 (2026-12-09) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
@@ -130,6 +130,12 @@ Old code (legacy map plus reading the files):
 - Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+### 2026-12-09: main merged in again (#61)
+- **Why:** #61 (onboarding Postman collection) merged into `main`, so #32 showed a conflict. **Asked by:** the user ("yes" to merging `main` in and fixing the conflict).
+- **Changed:** nothing in this step's code. One conflict in `docs/build-log/README.md`: both branches added row 33; kept both, rewards social tasks 33 (2026-12-08), onboarding Postman 34 (2026-12-09).
+- **Commits:** `a607cd4` Merge origin/main into rewards-points-core (#61)
+- **Checked:** type-check (5 workspaces), all tests (db 2, redis 38, core 398, api 296), build: all pass.
+
 ### 2026-12-09: signup referral in the Clerk webhook, Genius postbacks
 - **Why:** finish the ways players earn points that don't depend on another feature, in this PR. **Asked by:** the user (items 1 and 2 of the remaining rewards parts; changes A and B approved).
 - **Changed:** the Clerk webhook applies the signup referral code (`applySignupReferral`); new `GET /api/webhooks/genius/signup` and `/fd` with a required `GENIUS_POSTBACK_SECRET`. Referrals and Design sections extended, new Genius section; Changes, Ops and Calls updated; the Clerk-webhook follow-up removed from Open issues.
@@ -247,6 +253,8 @@ Old code (legacy map plus reading the files):
   - `f240f8c` 2026-12-09 rewards-points-core: Clerk webhook applies the signup referral code
   - `0d03d49` 2026-12-09 rewards-points-core: Genius postbacks award caliente_signup and caliente_fd
   - `51b9680` 2026-12-09 rewards-points-core: architecture and MIGRATION.md - signup referral in the Clerk webhook, Genius postbacks
+  - `d9e760e` 2026-12-09 rewards-points-core: build log - signup referral in the Clerk webhook, Genius postbacks, main merged in (#59)
+  - `a607cd4` 2026-12-09 merge: origin/main into rewards-points-core (#61)
 
 ## Verification
 - 2026-12-09, with the signup referral and Genius postbacks: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 398, api 296) and `pnpm build` pass.
