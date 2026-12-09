@@ -3,6 +3,7 @@ import { createPrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUserFromClerk } from "../users";
+import { createOddsEmailGate, memoryGateStore, type OddsEmailGate } from "./email-gate";
 import { OddsEventNotFoundError } from "./errors";
 import { runOddsWatchlist, type OddsUser } from "./run";
 import type { OddsMovement } from "./movement";
@@ -49,7 +50,12 @@ async function watch(userId: string, eventId: string, selectionName: string, ove
 }
 
 /** A fake sports API (prices per event, or an error), a fake presence, and recorders for what the run sends. */
-function harness(options: { now?: Date; maxItems?: number } = {}) {
+function harness(options: { now?: Date; maxItems?: number; emailsEnabled?: boolean; gate?: (inner: OddsEmailGate) => OddsEmailGate } = {}) {
+  // A fresh limit per test, with a clock the test can move (3 hours between emails, the default).
+  const store = memoryGateStore();
+  const realGate = createOddsEmailGate(store);
+  const gate = options.gate ? options.gate(realGate) : realGate;
+  const failEmails = { count: 0 };
   const prices = new Map<string, Record<string, string> | Error>();
   const online = new Set<string>();
   const notified: { clerkId: string; notification: Record<string, unknown> & { message: string } }[] = [];
@@ -69,10 +75,19 @@ function harness(options: { now?: Date; maxItems?: number } = {}) {
       fetchOdds,
       isOnline: async (clerkId) => online.has(clerkId),
       notify: (clerkId, notification) => void notified.push({ clerkId, notification }),
-      sendEmail: async (user, movements) => void emailed.push({ user, movements }),
+      sendEmail: async (user, movements) => {
+        if (failEmails.count > 0) {
+          failEmails.count--;
+          throw new Error("Redis is unreachable; the email was not queued");
+        }
+        emailed.push({ user, movements });
+      },
+      emailsEnabled: options.emailsEnabled,
+      emailGate: gate,
     });
   };
-  return { prices, online, notified, emailed, fetchOdds, run };
+  const hours = (n: number) => store.advance(n * 60 * 60 * 1000);
+  return { prices, online, notified, emailed, fetchOdds, run, hours, failEmails };
 }
 
 beforeEach(() => {
@@ -362,6 +377,148 @@ describe("runOddsWatchlist", () => {
     home = "2.50";
     expect(await run()).toMatchObject({ notificationsSent: 1 });
     expect(notified).toEqual([user.clerkId]);
+  });
+
+  describe("the limit on odds emails (at most one per user every 3 hours)", () => {
+    const sel = (h: ReturnType<typeof harness>, event: string, home: string) => h.prices.set(event, { Home: home });
+
+    it("a user whose price keeps moving gets one email, then none until the interval passes, and then one with the moves they missed combined", async () => {
+      const event = newEvent();
+      await watch((await newUser()).id, event, "Home");
+      const h = harness();
+
+      sel(h, event, "2.00");
+      await h.run();
+      sel(h, event, "2.40");
+      expect(await h.run()).toMatchObject({ notificationsSent: 1, usersEmailed: 1, emailsThrottled: 0 });
+      expect(h.emailed).toHaveLength(1);
+      expect(h.emailed[0]!.movements[0]).toMatchObject({ previousOdds: 2, currentOdds: 2.4 });
+
+      sel(h, event, "2.80");
+      expect(await h.run()).toMatchObject({ notificationsSent: 1, usersEmailed: 0, emailsThrottled: 1 });
+      sel(h, event, "3.10");
+      expect(await h.run()).toMatchObject({ notificationsSent: 1, usersEmailed: 0, emailsThrottled: 1 });
+      expect(h.emailed).toHaveLength(1); // still just the first email
+      expect(h.notified).toHaveLength(3); // the live event isn't limited: online users still get every move
+
+      h.hours(3);
+      sel(h, event, "3.50");
+      expect(await h.run()).toMatchObject({ usersEmailed: 1, emailsThrottled: 0 });
+      expect(h.emailed).toHaveLength(2);
+      // From the price in their last email (2.40) to the newest (3.50), as one move.
+      expect(h.emailed[1]!.movements).toEqual([expect.objectContaining({ selectionName: "Home", previousOdds: 2.4, currentOdds: 3.5, change: 1.1, changePercent: 45.8 })]);
+    });
+
+    it("moves that cancel out while the user waited aren't emailed", async () => {
+      const event = newEvent();
+      await watch((await newUser()).id, event, "Home");
+      const h = harness();
+      sel(h, event, "2.00");
+      await h.run();
+      sel(h, event, "2.40");
+      await h.run(); // emailed
+      sel(h, event, "2.80");
+      await h.run(); // held
+      sel(h, event, "2.42");
+      await h.run(); // held: net 2.40 -> 2.42
+
+      h.hours(3);
+      sel(h, event, "2.20"); // net 2.40 -> 2.20 is a real move again
+      expect(await h.run()).toMatchObject({ usersEmailed: 1 });
+      expect(h.emailed[1]!.movements[0]).toMatchObject({ previousOdds: 2.4, currentOdds: 2.2 });
+    });
+
+    it("an email whose moves cancelled out entirely is skipped and doesn't use up the interval", async () => {
+      const event = newEvent();
+      await watch((await newUser()).id, event, "Home");
+      const h = harness();
+      sel(h, event, "2.00");
+      await h.run();
+      sel(h, event, "2.40");
+      await h.run(); // emailed (2.00 -> 2.40)
+      sel(h, event, "2.80");
+      await h.run(); // held (2.40 -> 2.80)
+      sel(h, event, "2.40");
+      await h.run(); // held (2.80 -> 2.40): net 2.40 -> 2.40
+
+      h.hours(3);
+      sel(h, event, "2.41"); // 0.01: no alert at all
+      expect(await h.run()).toMatchObject({ notificationsSent: 0, usersEmailed: 0 });
+      sel(h, event, "2.40");
+      await h.run();
+      // The held move cancelled out, so nothing is kept and the next real move is emailed at once.
+      sel(h, event, "3.00");
+      expect(await h.run()).toMatchObject({ usersEmailed: 1 });
+      expect(h.emailed[1]!.movements[0]).toMatchObject({ previousOdds: 2.4, currentOdds: 3 });
+    });
+
+    it("the limit is per user", async () => {
+      const event = newEvent();
+      const [a, b] = [await newUser(), await newUser()];
+      await watch(a.id, event, "Home");
+      const h = harness();
+      sel(h, event, "2.00");
+      await h.run();
+      sel(h, event, "2.40");
+      await h.run(); // a is emailed
+      await watch(b.id, event, "Home");
+      sel(h, event, "2.80");
+      expect(await h.run()).toMatchObject({ usersEmailed: 1, emailsThrottled: 1 }); // b isn't held back by a's email
+      expect(h.emailed.map((e) => e.user.id)).toEqual([a.id, b.id]);
+    });
+
+    it("an email that can't be queued doesn't use up the interval; its moves go in the next one", async () => {
+      const event = newEvent();
+      await watch((await newUser()).id, event, "Home");
+      const h = harness();
+      sel(h, event, "2.00");
+      await h.run();
+      h.failEmails.count = 1;
+      sel(h, event, "2.40");
+      expect(await h.run()).toMatchObject({ usersEmailed: 0, emailsFailed: 1, emailsThrottled: 0 });
+
+      sel(h, event, "2.80"); // no waiting: the failed email didn't count
+      expect(await h.run()).toMatchObject({ usersEmailed: 1, emailsFailed: 0, emailsThrottled: 0 });
+      expect(h.emailed[0]!.movements[0]).toMatchObject({ previousOdds: 2, currentOdds: 2.8 });
+    });
+
+    it("a limit that can't be checked is a failed email for that user only", async () => {
+      const event = newEvent();
+      const [a, b] = [await newUser(), await newUser()];
+      await watch(a.id, event, "Home");
+      await watch(b.id, event, "Home");
+      const h = harness({
+        gate: (inner) => ({
+          admit: async (userId, movements) => {
+            if (userId === a.id) throw new Error("Connection is closed.");
+            return inner.admit(userId, movements);
+          },
+          release: inner.release,
+        }),
+      });
+      sel(h, event, "2.00");
+      await h.run();
+      sel(h, event, "2.50");
+
+      expect(await h.run()).toMatchObject({ usersEmailed: 1, emailsFailed: 1, notificationsSent: 2 });
+      expect(h.emailed.map((e) => e.user.id)).toEqual([b.id]);
+    });
+
+    it("with emails off, online users still get the live event, offline users get no email, and nothing is kept for later", async () => {
+      const event = newEvent();
+      const [offline, online] = [await newUser(), await newUser()];
+      await watch(offline.id, event, "Home");
+      await watch(online.id, event, "Home");
+      const h = harness({ emailsEnabled: false });
+      h.online.add(online.clerkId);
+      sel(h, event, "2.00");
+      await h.run();
+      sel(h, event, "2.50");
+
+      expect(await h.run()).toMatchObject({ notificationsSent: 2, usersEmailed: 0, emailsSkipped: 1, emailsThrottled: 0 });
+      expect(h.emailed).toHaveLength(0);
+      expect(h.notified.map((n) => n.clerkId).sort()).toEqual([offline.clerkId, online.clerkId].sort());
+    });
   });
 
   it("a run with nothing watched is quiet", async () => {

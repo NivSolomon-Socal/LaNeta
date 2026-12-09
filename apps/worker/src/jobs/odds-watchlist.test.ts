@@ -1,7 +1,7 @@
 import { OddsEventNotFoundError, type OddsWatchlistStats } from "@laneta/core/odds-watchlist";
 import cron from "node-cron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchEventOdds, ODDS_WATCHLIST_SCHEDULE, oddsWatchlistJob } from "./odds-watchlist";
+import { fetchEventOdds, ODDS_WATCHLIST_SCHEDULE, oddsEmailSettings, oddsWatchlistJob } from "./odds-watchlist";
 
 const env = { API_URL: "http://api.internal:8080", INTERNAL_API_KEY: "internal-key" };
 
@@ -24,6 +24,8 @@ const stats = (over: Partial<OddsWatchlistStats> = {}): OddsWatchlistStats => ({
   notificationsSent: 1,
   usersEmailed: 1,
   emailsFailed: 0,
+  emailsThrottled: 0,
+  emailsSkipped: 0,
   snapshotsDeleted: 0,
   itemsExpired: 0,
   ...over,
@@ -73,6 +75,37 @@ describe("fetchEventOdds", () => {
   });
 });
 
+describe("oddsEmailSettings", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  it("by default the emails are on, at most one per user every 3 hours", () => {
+    expect(oddsEmailSettings({})).toEqual({ emailsEnabled: true, emailMinIntervalMs: 3 * HOUR });
+    expect(oddsEmailSettings({ ODDS_MOVEMENT_EMAILS: "  ", ODDS_EMAIL_MIN_HOURS: "" })).toEqual({ emailsEnabled: true, emailMinIntervalMs: 3 * HOUR });
+  });
+
+  it.each([["off"], ["OFF"], ["false"], ["0"], ["no"], [" off "]])("ODDS_MOVEMENT_EMAILS=%j turns the emails off", (value) => {
+    expect(oddsEmailSettings({ ODDS_MOVEMENT_EMAILS: value }).emailsEnabled).toBe(false);
+  });
+
+  it.each([["on"], ["ON"], ["true"], ["1"], ["yes"]])("ODDS_MOVEMENT_EMAILS=%j keeps them on", (value) => {
+    expect(oddsEmailSettings({ ODDS_MOVEMENT_EMAILS: value }).emailsEnabled).toBe(true);
+  });
+
+  it("ODDS_EMAIL_MIN_HOURS sets the interval, decimals allowed", () => {
+    expect(oddsEmailSettings({ ODDS_EMAIL_MIN_HOURS: "6" }).emailMinIntervalMs).toBe(6 * HOUR);
+    expect(oddsEmailSettings({ ODDS_EMAIL_MIN_HOURS: "0.5" }).emailMinIntervalMs).toBe(0.5 * HOUR);
+    expect(oddsEmailSettings({ ODDS_EMAIL_MIN_HOURS: " 24 " }).emailMinIntervalMs).toBe(24 * HOUR);
+  });
+
+  it.each([["of"], ["disabled"], ["2"], ["maybe"]])("a typo like ODDS_MOVEMENT_EMAILS=%j is an error, not a silent default", (value) => {
+    expect(() => oddsEmailSettings({ ODDS_MOVEMENT_EMAILS: value })).toThrow("ODDS_MOVEMENT_EMAILS must be on or off");
+  });
+
+  it.each([["0"], ["-3"], ["abc"], ["3h"], ["Infinity"]])("ODDS_EMAIL_MIN_HOURS=%j is an error", (value) => {
+    expect(() => oddsEmailSettings({ ODDS_EMAIL_MIN_HOURS: value })).toThrow("ODDS_EMAIL_MIN_HOURS must be a number of hours above 0");
+  });
+});
+
 describe("oddsWatchlistJob", () => {
   it("runs every 30 minutes (laneta-server's schedule), not on start, under the name odds-watchlist", () => {
     const job = oddsWatchlistJob({ env });
@@ -100,6 +133,23 @@ describe("oddsWatchlistJob", () => {
       notificationsSent: 1,
       duration: expect.stringMatching(/^\d+\.\d{2}s$/),
     });
+  });
+
+  it("gives the run the email settings from the env", async () => {
+    const run = vi.fn(async (_options: unknown) => stats());
+    await oddsWatchlistJob({ env: { ...env, ODDS_MOVEMENT_EMAILS: "off", ODDS_EMAIL_MIN_HOURS: "6" }, run: run as never, emit: vi.fn() as never }).run({ trigger: "schedule" });
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ emailsEnabled: false, emailMinIntervalMs: 6 * 60 * 60 * 1000 }));
+
+    run.mockClear();
+    await oddsWatchlistJob({ env, run: run as never, emit: vi.fn() as never }).run({ trigger: "schedule" });
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ emailsEnabled: true, emailMinIntervalMs: 3 * 60 * 60 * 1000 }));
+  });
+
+  it("a wrong email setting fails the run loudly, before anything is fetched", async () => {
+    const run = vi.fn(async () => stats());
+    await expect(oddsWatchlistJob({ env: { ...env, ODDS_MOVEMENT_EMAILS: "of" }, run: run as never }).run({ trigger: "schedule" })).rejects.toThrow("ODDS_MOVEMENT_EMAILS");
+    await expect(oddsWatchlistJob({ env: { ...env, ODDS_EMAIL_MIN_HOURS: "x" }, run: run as never }).run({ trigger: "schedule" })).rejects.toThrow("ODDS_EMAIL_MIN_HOURS");
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("tells the admins nothing when nothing is watched", async () => {

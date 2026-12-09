@@ -1,6 +1,7 @@
 import { prisma, type Prisma, type PrismaClient } from "@laneta/db";
 import { sendOddsMovementEmail } from "../email/odds-movement-alert";
 import { emitToUser, isUserOnline } from "../realtime";
+import { defaultOddsEmailGate, type OddsEmailGate } from "./email-gate";
 import { OddsEventNotFoundError } from "./errors";
 import { extractSelections, marketTypeFor, type OddsSelection } from "./extract";
 import { detectMovement, type OddsMovement } from "./movement";
@@ -15,7 +16,9 @@ import { detectMovement, type OddsMovement } from "./movement";
 // - The cleanup runs even when nothing is watched (laneta-server skipped it then).
 // - An event the API doesn't know any more (404) is counted apart, not as a failure, and a run
 //   where every other event failed is reported (`allFailed`) instead of looking fine.
-// - The offline email is actually sent (laneta-server's never was, see odds-movement-alert.ts).
+// - The offline email is actually sent (laneta-server's never was, see odds-movement-alert.ts),
+//   at most once per user per `emailMinIntervalMs` (default 3 h), the moves of the runs in
+//   between combined into the next email (email-gate.ts), and it can be turned off (`emailsEnabled`).
 
 /** Watchlist items read per run (laneta-server's MAX_WATCHLIST_BATCH). */
 export const MAX_WATCHLIST_ITEMS = 5000;
@@ -44,6 +47,12 @@ export interface RunOddsWatchlistOptions {
   notify?: (clerkId: string, notification: Record<string, unknown> & { message: string }) => void;
   /** Email for an offline user. Default: sendOddsMovementEmail. */
   sendEmail?: (user: OddsUser, movements: OddsMovement[]) => Promise<unknown>;
+  /** False: offline users get no email (online users still get the live event). Default true. */
+  emailsEnabled?: boolean;
+  /** One email per user at most this often. Default 3 hours. */
+  emailMinIntervalMs?: number;
+  /** Where the per-user limit is remembered. Default: Redis when REDIS_URL is set, else this process. */
+  emailGate?: OddsEmailGate;
   concurrency?: number;
   maxItems?: number;
 }
@@ -65,6 +74,10 @@ export interface OddsWatchlistStats {
   /** Offline users an email was queued for, and those it couldn't be queued for. */
   usersEmailed: number;
   emailsFailed: number;
+  /** Offline users not emailed because they were emailed less than the interval ago (their moves are kept for the next email). */
+  emailsThrottled: number;
+  /** Offline users not emailed because emails are off, or their kept moves cancelled out. */
+  emailsSkipped: number;
   snapshotsDeleted: number;
   itemsExpired: number;
 }
@@ -116,6 +129,8 @@ export async function runOddsWatchlist(options: RunOddsWatchlistOptions): Promis
     notificationsSent: 0,
     usersEmailed: 0,
     emailsFailed: 0,
+    emailsThrottled: 0,
+    emailsSkipped: 0,
     snapshotsDeleted: 0,
     itemsExpired: 0,
   };
@@ -176,16 +191,43 @@ export async function runOddsWatchlist(options: RunOddsWatchlistOptions): Promis
     }
   });
 
-  // One email per offline user, listing all of their moves. A failed one doesn't stop the others.
-  const sent = await Promise.allSettled([...toEmail.values()].map(({ user, movements }) => sendEmail(user, movements)));
-  for (const [i, result] of sent.entries()) {
-    if (result.status === "fulfilled") {
-      stats.usersEmailed++;
-    } else {
-      stats.emailsFailed++;
-      console.error(`[odds-watchlist] could not queue the email for ${[...toEmail.values()][i]!.user.email}: ${errorText(result.reason)}`);
-    }
-  }
+  // One email per offline user, listing all of their moves (and those kept since their last email),
+  // at most once per interval. A failed one doesn't stop the others.
+  const emailsEnabled = options.emailsEnabled ?? true;
+  const gate = emailsEnabled ? (options.emailGate ?? defaultOddsEmailGate(options.emailMinIntervalMs)) : null;
+  await Promise.all(
+    [...toEmail.values()].map(async ({ user, movements }) => {
+      if (!gate) {
+        stats.emailsSkipped++;
+        return;
+      }
+      let toSend: OddsMovement[] | null;
+      try {
+        toSend = await gate.admit(user.id, movements);
+      } catch (error) {
+        stats.emailsFailed++;
+        console.error(`[odds-watchlist] could not check the email limit for ${user.email}: ${errorText(error)}`);
+        return;
+      }
+      if (toSend === null) {
+        stats.emailsThrottled++;
+        return;
+      }
+      if (toSend.length === 0) {
+        stats.emailsSkipped++;
+        return;
+      }
+      try {
+        await sendEmail(user, toSend);
+        stats.usersEmailed++;
+      } catch (error) {
+        stats.emailsFailed++;
+        console.error(`[odds-watchlist] could not queue the email for ${user.email}: ${errorText(error)}`);
+        // Not emailed: don't count this as their email for the interval, and keep the moves.
+        await gate.release(user.id, toSend).catch(() => {});
+      }
+    }),
+  );
 
   stats.snapshotsDeleted = (await db.oddsSnapshot.deleteMany({ where: { capturedAt: { lt: new Date(now.getTime() - SNAPSHOT_KEEP_MS) } } })).count;
   stats.itemsExpired = (await db.watchlistItem.deleteMany({ where: { startTime: { lt: new Date(now.getTime() - EXPIRED_ITEM_AFTER_START_MS) } } })).count;
@@ -194,6 +236,7 @@ export async function runOddsWatchlist(options: RunOddsWatchlistOptions): Promis
   stats.allFailed = stats.eventsFailed > 0 && stats.eventsFailed + stats.eventsGone === stats.eventsChecked;
   console.info(
     `[odds-watchlist] done: ${stats.eventsChecked} events, ${stats.notificationsSent} notifications, ${stats.usersEmailed} emails` +
+      (stats.emailsThrottled > 0 ? ` (${stats.emailsThrottled} held back by the limit)` : "") +
       (stats.eventsFailed > 0 ? `, ${stats.eventsFailed} events failed` : ""),
   );
   return stats;

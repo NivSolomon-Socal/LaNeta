@@ -1,4 +1,4 @@
-import { OddsEventNotFoundError, runOddsWatchlist, type OddsWatchlistStats } from "@laneta/core/odds-watchlist";
+import { DEFAULT_EMAIL_MIN_INTERVAL_MS, OddsEventNotFoundError, runOddsWatchlist, type OddsWatchlistStats } from "@laneta/core/odds-watchlist";
 import { emitToAdmins } from "@laneta/core/realtime";
 import type { CronJob } from "./cron";
 
@@ -56,6 +56,33 @@ export interface OddsWatchlistJobDeps {
   emit?: typeof emitToAdmins;
 }
 
+const ON = new Set(["on", "true", "1", "yes"]);
+const OFF = new Set(["off", "false", "0", "no"]);
+
+export interface OddsEmailSettings {
+  emailsEnabled: boolean;
+  emailMinIntervalMs: number;
+}
+
+/**
+ * The offline email's settings. `ODDS_MOVEMENT_EMAILS`: on (default) or off, so the emails can be paused
+ * without a deploy of code; online users still get the live event. `ODDS_EMAIL_MIN_HOURS`: at most one
+ * email per user this often (default 3, decimals allowed). Anything else is an error, so a typo shows up
+ * in /health instead of silently turning the emails on or the limit off.
+ */
+export function oddsEmailSettings(env: Record<string, string | undefined>): OddsEmailSettings {
+  const switchValue = env.ODDS_MOVEMENT_EMAILS?.trim().toLowerCase();
+  if (switchValue && !ON.has(switchValue) && !OFF.has(switchValue)) throw new Error(`ODDS_MOVEMENT_EMAILS must be on or off, not "${env.ODDS_MOVEMENT_EMAILS}"`);
+  const hoursValue = env.ODDS_EMAIL_MIN_HOURS?.trim();
+  let emailMinIntervalMs = DEFAULT_EMAIL_MIN_INTERVAL_MS;
+  if (hoursValue) {
+    const hours = Number(hoursValue);
+    if (!Number.isFinite(hours) || hours <= 0) throw new Error(`ODDS_EMAIL_MIN_HOURS must be a number of hours above 0, not "${env.ODDS_EMAIL_MIN_HOURS}"`);
+    emailMinIntervalMs = Math.round(hours * 60 * 60 * 1000);
+  }
+  return { emailsEnabled: !switchValue || ON.has(switchValue), emailMinIntervalMs };
+}
+
 function required(env: Record<string, string | undefined>, name: string): string {
   const value = env[name]?.trim();
   if (!value) throw new Error(`${name} is not set`);
@@ -77,8 +104,10 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
     run: async () => {
       const apiUrl = required(env, "API_URL");
       const apiKey = required(env, "INTERNAL_API_KEY");
+      const emails = oddsEmailSettings(env);
       const started = Date.now();
       const stats: OddsWatchlistStats = await run({
+        ...emails,
         fetchOdds: (eventId, marketType) => fetchEventOdds({ apiUrl, apiKey, eventId, marketType, fetch: deps.fetch }),
       });
       // laneta-server told the admin dashboard after each run that had something to check.
