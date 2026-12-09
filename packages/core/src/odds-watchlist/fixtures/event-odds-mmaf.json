@@ -1,0 +1,569 @@
+{
+  "_fixture": "GET /api/sports/event/34367345/odds?vendor=caliente&mktSort=MRES on 2026-12-09 (MMA), whole answer: 7 markets, none with mkt_sort MRES (MMAF isn't in the sport table, so MRES is the default).",
+  "success": true,
+  "data": {
+    "xmlns": "http://www.geneity.co.uk/genbet/ContentAPI",
+    "status": "OK",
+    "timezone": "UTC",
+    "msg_stamp": "NzM0NjQ4NzY5MToxMDE3OmVu",
+    "version": "1.0",
+    "request": "get_all_markets_for_event",
+    "Sport": {
+      "sport_code": "MMAF",
+      "name": "MMA",
+      "disporder": "10",
+      "SBClass": {
+        "sb_class_id": "401995",
+        "disporder": "-100",
+        "name": "UFC",
+        "SBType": {
+          "sb_type_id": "2758823",
+          "name": "UFC 335 - Oliveira vs Lopes",
+          "disporder": "1700",
+          "Ev": {
+            "inplay_allowed": "Y",
+            "status": "A",
+            "name": "Roque Conceicao vs Nilson Rojas",
+            "start_time": "2026-12-12T22:00:00",
+            "virtual": "N",
+            "ev_timezone": "Europe/London",
+            "inplay_now": "N",
+            "mkt_count": "7",
+            "ev_id": "34367345",
+            "disporder": "1700",
+            "EvDetail": {
+              "br_match_id": "77157954"
+            },
+            "Streams": "",
+            "Mkt": [
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Winner",
+                "mkt_id": "970804311",
+                "inplay_avail": "Y",
+                "disporder": "-20",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "HTOH",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Head to head",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Roque Conceicao",
+                    "seln_id": "3128331686",
+                    "disporder": "0",
+                    "player_id": "7505554",
+                    "seln_sort": "P1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.42",
+                      "bet_ref": "MzEyODMzMTY4NjoyMS81MDo6MA",
+                      "frac_prc": "21/50",
+                      "us_prc": "-239",
+                      "last_change": "2026-12-07T18:33:44"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Nilson Rojas",
+                    "seln_id": "3128331687",
+                    "disporder": "1",
+                    "player_id": "7252570",
+                    "seln_sort": "P2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.75",
+                      "bet_ref": "MzEyODMzMTY4Nzo3LzQ6OjA",
+                      "frac_prc": "7/4",
+                      "us_prc": "+175",
+                      "last_change": "2026-12-07T21:20:29"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Totales Rounds",
+                "handicap": "+1.5",
+                "mkt_id": "972655056",
+                "inplay_avail": "N",
+                "disporder": "-5",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "FOUT",
+                "lp_avail": "Y",
+                "mkt_sort_name": "MKT_SORT-FOUT",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Over",
+                    "handicap": "+1.5",
+                    "seln_id": "3134009043",
+                    "disporder": "1",
+                    "seln_sort": "O",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.533",
+                      "bet_ref": "MzEzNDAwOTA0Mzo4LzE1OjY6MA",
+                      "frac_prc": "8/15",
+                      "us_prc": "-188",
+                      "last_change": "2026-12-08T02:25:21"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Under",
+                    "handicap": "+1.5",
+                    "seln_id": "3134009044",
+                    "disporder": "2",
+                    "seln_sort": "U",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.30",
+                      "bet_ref": "MzEzNDAwOTA0NDoxMy8xMDo2OjA",
+                      "frac_prc": "13/10",
+                      "us_prc": "+130",
+                      "last_change": "2026-12-08T02:25:21"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Totales Rounds",
+                "handicap": "+2.5",
+                "mkt_id": "971893942",
+                "inplay_avail": "N",
+                "disporder": "-5",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "FOUT",
+                "lp_avail": "Y",
+                "mkt_sort_name": "MKT_SORT-FOUT",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Over",
+                    "handicap": "+2.5",
+                    "seln_id": "3131611092",
+                    "disporder": "1",
+                    "seln_sort": "O",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.05",
+                      "bet_ref": "MzEzMTYxMTA5MjoyMS8yMDoxMDow",
+                      "frac_prc": "21/20",
+                      "us_prc": "+105",
+                      "last_change": "2026-12-07T19:55:26"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Under",
+                    "handicap": "+2.5",
+                    "seln_id": "3131611093",
+                    "disporder": "2",
+                    "seln_sort": "U",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.666",
+                      "bet_ref": "MzEzMTYxMTA5Mzo0LzY6MTA6MA",
+                      "frac_prc": "4/6",
+                      "us_prc": "-150",
+                      "last_change": "2026-12-07T19:55:26"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Round Betting",
+                "mkt_id": "970804312",
+                "inplay_avail": "N",
+                "disporder": "4",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "ROB3",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Round Betting (3 Rounds)",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3128331688",
+                    "seln_sort": "101",
+                    "name": "Roque Conceicao to win in Round 1",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "4.00",
+                      "bet_ref": "MzEyODMzMTY4ODozMDAwLzEwMDA6OjA",
+                      "frac_prc": "3/1",
+                      "us_prc": "+300",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331689",
+                    "seln_sort": "102",
+                    "name": "Roque Conceicao to win in Round 2",
+                    "disporder": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "5.50",
+                      "bet_ref": "MzEyODMzMTY4OTo0NTAwLzEwMDA6OjA",
+                      "frac_prc": "9/2",
+                      "us_prc": "+450",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331690",
+                    "seln_sort": "103",
+                    "name": "Roque Conceicao to win in Round 3",
+                    "disporder": "3",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "8.00",
+                      "bet_ref": "MzEyODMzMTY5MDo3MDAwLzEwMDA6OjA",
+                      "frac_prc": "7/1",
+                      "us_prc": "+700",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331691",
+                    "seln_sort": "1PT",
+                    "name": "Roque Conceicao to win by Points",
+                    "disporder": "4",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.70",
+                      "bet_ref": "MzEyODMzMTY5MToyNzAwLzEwMDA6OjA",
+                      "frac_prc": "27/10",
+                      "us_prc": "+270",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331692",
+                    "seln_sort": "201",
+                    "name": "Nilson Rojas to win in Round 1",
+                    "disporder": "5",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "8.00",
+                      "bet_ref": "MzEyODMzMTY5Mjo3MDAwLzEwMDA6OjA",
+                      "frac_prc": "7/1",
+                      "us_prc": "+700",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331693",
+                    "seln_sort": "202",
+                    "name": "Nilson Rojas to win in Round 2",
+                    "disporder": "6",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "11.00",
+                      "bet_ref": "MzEyODMzMTY5MzoxMDAwMC8xMDAwOjow",
+                      "frac_prc": "10/1",
+                      "us_prc": "+1000",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331694",
+                    "seln_sort": "203",
+                    "name": "Nilson Rojas to win in Round 3",
+                    "disporder": "7",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "17.00",
+                      "bet_ref": "MzEyODMzMTY5NDoxNjAwMC8xMDAwOjow",
+                      "frac_prc": "16/1",
+                      "us_prc": "+1600",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331695",
+                    "seln_sort": "2PT",
+                    "name": "Nilson Rojas to win by Points",
+                    "disporder": "8",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "6.50",
+                      "bet_ref": "MzEyODMzMTY5NTo1NTAwLzEwMDA6OjA",
+                      "frac_prc": "11/2",
+                      "us_prc": "+550",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331696",
+                    "seln_sort": "D",
+                    "name": "Draw",
+                    "disporder": "9",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "51.00",
+                      "bet_ref": "MzEyODMzMTY5Njo1MDAwMC8xMDAwOjow",
+                      "frac_prc": "50/1",
+                      "us_prc": "+5000",
+                      "last_change": "2026-12-08T19:10:37"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Method of Victory",
+                "mkt_id": "970804313",
+                "inplay_avail": "N",
+                "disporder": "6",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "MMOV",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Method of Victory",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3128331699",
+                    "seln_sort": "HDT",
+                    "name": "Roque Conceicao to win by Decision or Technical Decision",
+                    "disporder": "-1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.70",
+                      "bet_ref": "MzEyODMzMTY5OToyNzAwLzEwMDA6OjA",
+                      "frac_prc": "27/10",
+                      "us_prc": "+270",
+                      "last_change": "2026-12-08T19:11:17"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331698",
+                    "seln_sort": "HDQ",
+                    "name": "Roque Conceicao to win by KO or TKO or DQ",
+                    "disporder": "0",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.55",
+                      "bet_ref": "MzEyODMzMTY5ODoyNTUwLzEwMDA6OjA",
+                      "frac_prc": "51/20",
+                      "us_prc": "+255",
+                      "last_change": "2026-12-08T19:11:17"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331697",
+                    "seln_sort": "HSM",
+                    "name": "Roque Conceicao to win by submission",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "4.00",
+                      "bet_ref": "MzEyODMzMTY5NzozMDAwLzEwMDA6OjA",
+                      "frac_prc": "3/1",
+                      "us_prc": "+300",
+                      "last_change": "2026-12-08T19:11:17"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331702",
+                    "seln_sort": "ADT",
+                    "name": "Nilson Rojas to win by Decision or Technical Decision",
+                    "disporder": "3",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "6.50",
+                      "bet_ref": "MzEyODMzMTcwMjo1NTAwLzEwMDA6OjA",
+                      "frac_prc": "11/2",
+                      "us_prc": "+550",
+                      "last_change": "2026-12-08T19:11:17"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331701",
+                    "seln_sort": "ADQ",
+                    "name": "Nilson Rojas to win by KO or TKO or DQ",
+                    "disporder": "4",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "4.90",
+                      "bet_ref": "MzEyODMzMTcwMTozOTAwLzEwMDA6OjA",
+                      "frac_prc": "390/100",
+                      "us_prc": "+390",
+                      "last_change": "2026-12-08T19:11:17"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331700",
+                    "seln_sort": "ASM",
+                    "name": "Nilson Rojas to win by submission",
+                    "disporder": "6",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "21.00",
+                      "bet_ref": "MzEyODMzMTcwMDoyMDAwMC8xMDAwOjow",
+                      "frac_prc": "20/1",
+                      "us_prc": "+2000",
+                      "last_change": "2026-12-08T19:11:17"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Método Alternativo de Ganar",
+                "mkt_id": "970804314",
+                "inplay_avail": "N",
+                "disporder": "8",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "AMOV",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Alternative Method of Victory",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3128331703",
+                    "seln_sort": "HDQ",
+                    "name": "Roque Conceicao to win by KO, TKO, DQ or Submission",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.10",
+                      "bet_ref": "MzEyODMzMTcwMzoxMTAwLzEwMDA6OjA",
+                      "frac_prc": "11/10",
+                      "us_prc": "+110",
+                      "last_change": "2026-12-08T19:11:41"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331704",
+                    "seln_sort": "HDT",
+                    "name": "Roque Conceicao to win by Decision or Technical Decision",
+                    "disporder": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.70",
+                      "bet_ref": "MzEyODMzMTcwNDoyNzAwLzEwMDA6OjA",
+                      "frac_prc": "27/10",
+                      "us_prc": "+270",
+                      "last_change": "2026-12-08T19:11:41"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331705",
+                    "seln_sort": "ADQ",
+                    "name": "Nilson Rojas to win by KO, TKO, DQ or Submission",
+                    "disporder": "3",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "4.25",
+                      "bet_ref": "MzEyODMzMTcwNTozMjUwLzEwMDA6OjA",
+                      "frac_prc": "3.25/1",
+                      "us_prc": "+320",
+                      "last_change": "2026-12-08T19:11:41"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3128331706",
+                    "seln_sort": "ADT",
+                    "name": "Nilson Rojas to win by Decision or Technical Decision",
+                    "disporder": "4",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "6.50",
+                      "bet_ref": "MzEyODMzMTcwNjo1NTAwLzEwMDA6OjA",
+                      "frac_prc": "11/2",
+                      "us_prc": "+550",
+                      "last_change": "2026-12-08T19:11:41"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "To Go The Distance",
+                "mkt_id": "973203741",
+                "inplay_avail": "N",
+                "disporder": "9",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "BGTD",
+                "lp_avail": "Y",
+                "mkt_sort_name": "To Go The Distance",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3135793937",
+                    "seln_sort": "Y",
+                    "name": "Yes",
+                    "disporder": "0",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.45",
+                      "bet_ref": "MzEzNTc5MzkzNzoyOS8yMDo6MA",
+                      "frac_prc": "29/20",
+                      "us_prc": "+145",
+                      "last_change": "2026-12-08T18:06:01"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3135793936",
+                    "seln_sort": "N",
+                    "name": "No",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.48",
+                      "bet_ref": "MzEzNTc5MzkzNjoxMi8yNTo6MA",
+                      "frac_prc": "12/25",
+                      "us_prc": "-209",
+                      "last_change": "2026-12-08T18:06:01"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "cache": {
+    "cached": false,
+    "ttl": 180,
+    "ttlMinutes": 3,
+    "ttlSeconds": 0
+  }
+}

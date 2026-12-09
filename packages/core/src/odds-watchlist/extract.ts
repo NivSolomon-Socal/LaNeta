@@ -11,6 +11,14 @@ export const DEFAULT_MARKET_TYPE = "MRES";
 /**
  * The market type whose prices are tracked, by the sport code stored on the watchlist
  * item (what the player app sends: the vendor's sport codes). Same table as laneta-server.
+ *
+ * Checked against the sports service on 2026-12-09 (market types per sport, and a real odds
+ * answer for FOOT, BASK, AMFO, TENN, ESPS and BOXI): each of those types exists and is the
+ * sport's match-winner market (BASK and AMFO's H2HT is the Money Line). Not verifiable: BASE
+ * (HHTT: baseball is off-season, only outrights are listed) and POLI (only outrights exist, so
+ * MRES finds nothing and the first market is used). Any other sport (the feed has 103) gets
+ * MRES, or the first market when it has none, e.g. ICEH has MRES, MMAF's first market is its
+ * HTOH "Winner".
  */
 export const MARKET_TYPE_BY_SPORT: Readonly<Record<string, string>> = {
   FOOT: "MRES",

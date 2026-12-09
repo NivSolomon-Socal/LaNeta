@@ -1,0 +1,537 @@
+{
+  "_fixture": "GET /api/sports/event/34428698/odds?vendor=caliente&mktSort=MRES on 2026-12-09 (esports basketball, in play), whole answer: 6 markets. The first is H2HT (two-way); the MRES market the table asks for is the second.",
+  "success": true,
+  "data": {
+    "xmlns": "http://www.geneity.co.uk/genbet/ContentAPI",
+    "status": "OK",
+    "timezone": "UTC",
+    "msg_stamp": "NzM0NjQ4NzQ3ODoxMDE3OmVu",
+    "version": "1.0",
+    "request": "get_all_markets_for_event",
+    "Sport": {
+      "sport_code": "ESPS",
+      "name": "eSports",
+      "disporder": "8",
+      "SBClass": {
+        "sb_class_id": "42991",
+        "disporder": "-1001",
+        "name": "eBasketball",
+        "SBType": {
+          "sb_type_id": "1189784",
+          "name": "H2H GG League - (4x5 min.)",
+          "disporder": "2",
+          "Ev": {
+            "inplay_allowed": "Y",
+            "status": "A",
+            "name": "Boston Celtics (RAY) v New York Knicks (RIDER)",
+            "start_time": "2026-12-09T14:31:00",
+            "virtual": "N",
+            "ev_timezone": "Europe/London",
+            "inplay_now": "Y",
+            "mkt_count": "6",
+            "ev_id": "34428698",
+            "disporder": "-76",
+            "Streams": {
+              "Stream": [
+                {
+                  "status": "A",
+                  "platform": "DESKTOP",
+                  "display_from": "2026-12-08 23:57:00",
+                  "stream_data": "c1796169610426082",
+                  "provider": "SIS"
+                },
+                {
+                  "status": "A",
+                  "platform": "MOBILE",
+                  "display_from": "2026-12-08 23:57:00",
+                  "stream_data": "c1796169610426082",
+                  "provider": "SIS"
+                }
+              ]
+            },
+            "Inplay": {
+              "inplay_period_num": "1",
+              "inplay_period_name_short": "PERIOD_live_SHORT",
+              "clock_status": "TICKING",
+              "correct_at": "2026-12-09T14:45:00",
+              "inplay_period_name": "Live",
+              "inplay_period": "live",
+              "score_string": "32-26",
+              "last_change": "2026-12-09T14:44:20",
+              "inplay_secs": "825"
+            },
+            "Teams": {
+              "Team": [
+                {
+                  "team_id": "5890340",
+                  "team_order": "0",
+                  "name": "RAY",
+                  "short_name": "RAY"
+                },
+                {
+                  "team_id": "3871284",
+                  "team_order": "1",
+                  "name": "RIDER",
+                  "short_name": "RIDER"
+                }
+              ]
+            },
+            "Mkt": [
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Head to Head",
+                "mkt_id": "973611241",
+                "inplay_avail": "Y",
+                "disporder": "10",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "H2HT",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Head to head",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Boston Celtics (RAY)",
+                    "seln_id": "3137059937",
+                    "team_id": "5890340",
+                    "disporder": "0",
+                    "seln_sort": "P1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.222",
+                      "bet_ref": "MzEzNzA1OTkzNzoyLzk6OjA",
+                      "frac_prc": "2/9",
+                      "us_prc": "-450",
+                      "last_change": "2026-12-09T14:44:54"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "New York Knicks (RIDER)",
+                    "seln_id": "3137059938",
+                    "team_id": "3871284",
+                    "disporder": "1",
+                    "seln_sort": "P2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.55",
+                      "bet_ref": "MzEzNzA1OTkzODo1MS8yMDo6MA",
+                      "frac_prc": "51/20",
+                      "us_prc": "+255",
+                      "last_change": "2026-12-09T14:44:54"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Full Time Result",
+                "mkt_id": "973175200",
+                "inplay_avail": "Y",
+                "disporder": "15",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "MRES",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Matches",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Boston Celtics (RAY)",
+                    "seln_id": "3135693811",
+                    "team_id": "5890340",
+                    "disporder": "0",
+                    "seln_sort": "H",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.285",
+                      "bet_ref": "MzEzNTY5MzgxMToyLzc6OjA",
+                      "frac_prc": "2/7",
+                      "us_prc": "-350",
+                      "last_change": "2026-12-09T14:44:54"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3135693810",
+                    "seln_sort": "D",
+                    "name": "Draw",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "13.00",
+                      "bet_ref": "MzEzNTY5MzgxMDoxMi8xOjow",
+                      "frac_prc": "12/1",
+                      "us_prc": "+1200",
+                      "last_change": "2026-12-09T14:44:54"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "New York Knicks (RIDER)",
+                    "seln_id": "3135693809",
+                    "team_id": "3871284",
+                    "disporder": "2",
+                    "seln_sort": "A",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.50",
+                      "bet_ref": "MzEzNTY5MzgwOTo1LzI6OjA",
+                      "frac_prc": "5/2",
+                      "us_prc": "+250",
+                      "last_change": "2026-12-09T14:44:54"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Handicap Resultado del Partido (including Overtime)",
+                "handicap": "-5.5",
+                "mkt_id": "973637112",
+                "inplay_avail": "Y",
+                "disporder": "20",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "FAHC",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Asian Handicap / Goal Line",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Boston Celtics (RAY)",
+                    "handicap": "-5.5",
+                    "seln_id": "3137145730",
+                    "team_id": "5890340",
+                    "disporder": "0",
+                    "seln_sort": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.75",
+                      "bet_ref": "MzEzNzE0NTczMDozLzQ6LTIyOjA",
+                      "frac_prc": "3/4",
+                      "us_prc": "-134",
+                      "last_change": "2026-12-09T14:44:20"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "New York Knicks (RIDER)",
+                    "handicap": "+5.5",
+                    "seln_id": "3137145731",
+                    "team_id": "3871284",
+                    "disporder": "1",
+                    "seln_sort": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.90",
+                      "bet_ref": "MzEzNzE0NTczMTo5LzEwOi0yMjow",
+                      "frac_prc": "9/10",
+                      "us_prc": "-112",
+                      "last_change": "2026-12-09T14:44:20"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Total Points (including OT)",
+                "handicap": "+99.5",
+                "mkt_id": "973611249",
+                "inplay_avail": "Y",
+                "disporder": "32",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "FTPO",
+                "lp_avail": "Y",
+                "mkt_sort_name": "MKT_SORT-FTPO",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Under",
+                    "handicap": "+99.5",
+                    "seln_id": "3137059966",
+                    "disporder": "0",
+                    "seln_sort": "U",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.85",
+                      "bet_ref": "MzEzNzA1OTk2NjoxNy8yMDozOTg6MA",
+                      "frac_prc": "17/20",
+                      "us_prc": "-118",
+                      "last_change": "2026-12-09T14:42:34"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Over",
+                    "handicap": "+99.5",
+                    "seln_id": "3137059965",
+                    "disporder": "1",
+                    "seln_sort": "O",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.80",
+                      "bet_ref": "MzEzNzA1OTk2NTo0LzU6Mzk4OjA",
+                      "frac_prc": "4/5",
+                      "us_prc": "-125",
+                      "last_change": "2026-12-09T14:42:34"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Boston Celtics (RAY) Total Points Range (including Overtime)",
+                "mkt_id": "973611244",
+                "inplay_avail": "Y",
+                "disporder": "40",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "TPRH",
+                "lp_avail": "Y",
+                "mkt_sort_name": "MKT_SORT-TPRH",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3137059949",
+                    "seln_sort": "0-49",
+                    "name": "Total points are less than 50",
+                    "disporder": "0",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.95",
+                      "bet_ref": "MzEzNzA1OTk0OTozOS8yMDo6MA",
+                      "frac_prc": "39/20",
+                      "us_prc": "+195",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059950",
+                    "seln_sort": "50-59",
+                    "name": "Total points are between 50 and 59",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.55",
+                      "bet_ref": "MzEzNzA1OTk1MDoxMS8yMDo6MA",
+                      "frac_prc": "11/20",
+                      "us_prc": "-182",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059951",
+                    "seln_sort": "60-69",
+                    "name": "Total points are between 60 and 69",
+                    "disporder": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "6.00",
+                      "bet_ref": "MzEzNzA1OTk1MTo1LzE6OjA",
+                      "frac_prc": "5/1",
+                      "us_prc": "+500",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059952",
+                    "seln_sort": "70-79",
+                    "name": "Total points are between 70 and 79",
+                    "disporder": "3",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "41.00",
+                      "bet_ref": "MzEzNzA1OTk1Mjo0MC8xOjow",
+                      "frac_prc": "40/1",
+                      "us_prc": "+4000",
+                      "last_change": "2026-12-09T14:44:51"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059953",
+                    "seln_sort": "80-89",
+                    "name": "Total points are between 80 and 89",
+                    "disporder": "4",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "51.00",
+                      "bet_ref": "MzEzNzA1OTk1Mzo1MC8xOjow",
+                      "frac_prc": "50/1",
+                      "us_prc": "+5000",
+                      "last_change": "2026-12-09T14:44:54"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059954",
+                    "seln_sort": "90-99",
+                    "name": "Total points are between 90 and 99",
+                    "disporder": "6",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "6.50",
+                      "bet_ref": "MzEzNzA1OTk1NDoxMS8yOjow",
+                      "frac_prc": "11/2",
+                      "us_prc": "+550",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059955",
+                    "seln_sort": "100-109",
+                    "name": "Total points are between 100 and 109",
+                    "disporder": "7"
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059956",
+                    "seln_sort": "110-119",
+                    "name": "Total points are between 110 and 119",
+                    "disporder": "8"
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "New York Knicks (RIDER) Total Points Range (including Overtime)",
+                "mkt_id": "973611243",
+                "inplay_avail": "Y",
+                "disporder": "50",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "TPRA",
+                "lp_avail": "Y",
+                "mkt_sort_name": "MKT_SORT-TPRA",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3137059941",
+                    "seln_sort": "0-49",
+                    "name": "Total points are less than 50",
+                    "disporder": "0",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.38",
+                      "bet_ref": "MzEzNzA1OTk0MToxOS81MDo6MA",
+                      "frac_prc": "19/50",
+                      "us_prc": "-264",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059942",
+                    "seln_sort": "50-59",
+                    "name": "Total points are between 50 and 59",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.90",
+                      "bet_ref": "MzEzNzA1OTk0MjoxOS8xMDo6MA",
+                      "frac_prc": "19/10",
+                      "us_prc": "+190",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059943",
+                    "seln_sort": "60-69",
+                    "name": "Total points are between 60 and 69",
+                    "disporder": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "15.00",
+                      "bet_ref": "MzEzNzA1OTk0MzoxNC8xOjow",
+                      "frac_prc": "14/1",
+                      "us_prc": "+1400",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059944",
+                    "seln_sort": "70-79",
+                    "name": "Total points are between 70 and 79",
+                    "disporder": "4",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "41.00",
+                      "bet_ref": "MzEzNzA1OTk0NDo0MC8xOjow",
+                      "frac_prc": "40/1",
+                      "us_prc": "+4000",
+                      "last_change": "2026-12-09T14:44:51"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059945",
+                    "seln_sort": "80-89",
+                    "name": "Total points are between 80 and 89",
+                    "disporder": "5",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "51.00",
+                      "bet_ref": "MzEzNzA1OTk0NTo1MC8xOjow",
+                      "frac_prc": "50/1",
+                      "us_prc": "+5000",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059946",
+                    "seln_sort": "90-99",
+                    "name": "Total points are between 90 and 99",
+                    "disporder": "6",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "6.00",
+                      "bet_ref": "MzEzNzA1OTk0Njo1LzE6OjA",
+                      "frac_prc": "5/1",
+                      "us_prc": "+500",
+                      "last_change": "2026-12-09T14:44:59"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059947",
+                    "seln_sort": "100-109",
+                    "name": "Total points are between 100 and 109",
+                    "disporder": "7"
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3137059948",
+                    "seln_sort": "110-119",
+                    "name": "Total points are between 110 and 119",
+                    "disporder": "8"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "cache": {
+    "cached": false,
+    "ttl": 180,
+    "ttlMinutes": 3,
+    "ttlSeconds": 0
+  }
+}

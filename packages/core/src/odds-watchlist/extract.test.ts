@@ -72,7 +72,8 @@ describe("extractSelections", () => {
 
 // A real answer (2026-12-09, a Liga MX match), trimmed to its first 6 of 293 markets: the sports service
 // returns every market of the event whatever market type is asked. See fixtures/event-odds-mres.json.
-const realAnswer = () => JSON.parse(readFileSync(new URL("./fixtures/event-odds-mres.json", import.meta.url), "utf8"));
+const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+const realAnswer = () => fixture("event-odds-mres.json");
 const MRES = [
   { name: "Cruz Azul", dec_prc: "2.22" },
   { name: "Draw", dec_prc: "3.30" },
@@ -126,6 +127,52 @@ describe("extractSelections on a real answer", () => {
     expect(extractSelections(body, "MRES")).toEqual([{ name: "Home", dec_prc: "2" }]);
     expect(extractSelections(body, "ZZZZ")).toEqual([{ name: "Other", dec_prc: "9" }]);
     expect(extractSelections(body)).toEqual([{ name: "Other", dec_prc: "9" }]);
+  });
+});
+
+// Real answers for other sports (2026-12-09): see the `_fixture` note in each file.
+describe("extractSelections on real answers of other sports", () => {
+  it("basketball: the H2HT Money Line, with a two-way market and the teams as names", () => {
+    expect(extractSelections(fixture("event-odds-basketball-h2ht.json"), "H2HT")).toEqual([
+      { name: "New York Knicks", dec_prc: "1.47" },
+      { name: "Charlotte Hornets", dec_prc: "2.74" },
+    ]);
+  });
+
+  it("esports: the asked MRES (three-way, with a Draw) is the second market; the first is a different one, H2HT", () => {
+    const answer = fixture("event-odds-esports-mres.json");
+    expect(extractSelections(answer, "MRES")).toEqual([
+      { name: "Boston Celtics (RAY)", dec_prc: "1.285" },
+      { name: "Draw", dec_prc: "13.00" },
+      { name: "New York Knicks (RIDER)", dec_prc: "3.50" },
+    ]);
+    // What taking the first market would have tracked: other selections at other prices.
+    expect(extractSelections(answer)).toEqual([
+      { name: "Boston Celtics (RAY)", dec_prc: "1.222" },
+      { name: "New York Knicks (RIDER)", dec_prc: "3.55" },
+    ]);
+    expect(extractSelections(answer, "H2HT")).toEqual(extractSelections(answer));
+  });
+
+  it("a selection the feed lists without a Price object gets '0' (the job ignores unreadable prices)", () => {
+    const range = extractSelections(fixture("event-odds-esports-mres.json"), "TPRH");
+    expect(range.find((s) => s.name === "Total points are less than 50")?.dec_prc).toBe("2.95");
+    expect(range.find((s) => s.name === "Total points are between 100 and 109")?.dec_prc).toBe("0");
+  });
+
+  it("a sport that isn't in the table: MRES isn't there, so the first market is used (MMA's Winner)", () => {
+    expect(extractSelections(fixture("event-odds-mmaf.json"), "MRES")).toEqual([
+      { name: "Roque Conceicao", dec_prc: "1.42" },
+      { name: "Nilson Rojas", dec_prc: "2.75" },
+    ]);
+  });
+
+  it("baseball in the off-season: Mkt is a single object, with no HHTT market; the outright is used", () => {
+    const answer = fixture("event-odds-baseball-outright.json");
+    expect(Array.isArray(answer.data.Sport.SBClass.SBType.Ev.Mkt)).toBe(false);
+    const outright = extractSelections(answer, "HHTT");
+    expect(outright).toHaveLength(15);
+    expect(outright[0]).toEqual({ name: "NY Yankees", dec_prc: "3.50" });
   });
 });
 
