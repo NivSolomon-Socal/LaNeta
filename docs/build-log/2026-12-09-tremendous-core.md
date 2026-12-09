@@ -7,7 +7,7 @@
 | **PR** | none: stacked on #32, no PR until it merges |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `8d1af52` tremendous-core: @laneta/core/tremendous - client, order service, webhook handling |
+| **Last logged commit** | `bcdf186` tremendous-core: MIGRATION.md - Tremendous core on the branch |
 | **Tests** | db 2, redis 38, core 523, api 296 (2026-12-09) |
 | **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
 | **Stacked on** | `rewards-points-core` (#32) |
@@ -103,8 +103,11 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 ### 2026-12-09: first version
 - **Why:** the Tremendous payout logic is the next piece of rewards; the user asked for it and approved the plan, the fixes to every bug found, and keeping the old points logic. **Asked by:** the user.
 - **Changed:** new `@laneta/core/tremendous` subpath (config, client, mappers, status, orders, webhook).
-- **Commits:** `8d1af52` tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
-- **Files:** `packages/core/src/tremendous/*` (new), `packages/core/package.json` (export `./tremendous`).
+- **Commits:**
+  - `8d1af52` tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
+  - `fe1290d` tremendous-core: architecture - @laneta/core/tremendous
+  - `bcdf186` tremendous-core: MIGRATION.md - Tremendous core on the branch
+- **Files:** `packages/core/src/tremendous/*` (new), `packages/core/package.json` (export `./tremendous`), `docs/architecture/current-architecture.md` (core row, env vars, diagram), `MIGRATION.md` (Tremendous webhook, admin rewards and scheduler rows).
 - **Tests:** core 398 → 523 (125 new in `src/tremendous`: mappers 30, client 15, orders 53, webhook 27); api 296 unchanged.
 - **Checked:** `pnpm lint` and `pnpm test` in every workspace, green (2026-12-09).
 
@@ -120,6 +123,9 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 | `packages/core/src/tremendous/*.test.ts`, `test-utils.ts` | Tests |
 - Commits, oldest first:
   - `8d1af52` 2026-12-09 tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
+  - `cd1f241` 2026-12-09 tremendous-core: build log - first version
+  - `fe1290d` 2026-12-09 tremendous-core: architecture - @laneta/core/tremendous
+  - `bcdf186` 2026-12-09 tremendous-core: MIGRATION.md - Tremendous core on the branch
 
 ## Verification
 `pnpm lint` and `pnpm test` (turbo, all workspaces): db 2, redis 38, core 523, api 296, all passing (2026-12-09). Not run against the real Tremendous sandbox: that needs keys and the routes (`/manual-test` in `tremendous-webhook-admin`).
