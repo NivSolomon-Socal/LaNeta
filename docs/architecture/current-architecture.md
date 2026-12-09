@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `odds-jobs`, stacked on `worker` (#34), which is based on `main` at `fcaec38`.
+**Last updated:** 2026-12-09, branch `worker` (based on `main` at `fcaec38`), with `email-queue`, `hot-game-alerts` and `odds-jobs` merged in.
 
 ## Summary
 
