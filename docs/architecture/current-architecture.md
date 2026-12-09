@@ -7,13 +7,13 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `ddd457f`; social tasks merged in from `rewards-social`).
+**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `36ec700`; social tasks merged in from `rewards-social`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, 11 player routes under `/api/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, 11 player routes under `/api/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `rewards` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
@@ -103,8 +103,9 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/user/subscription` | Signed in | Subscription status | — |
 | `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
 | `POST /api/unsubscribe` | Public, signed link token (`UNSUBSCRIBE_SECRET`) | The link in every email's footer (via the client's `/unsubscribe` page). Body `{ uid, token }`; token = laneta-server's hex HMAC-SHA256 of the user id. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` (`oddsAlerts` stays, as before); creates the preferences row if missing. 400 missing / non-string fields or non-JSON body, 403 invalid token, 404 unknown or `DELETED` user, 200 `{ success: true }`, 500 on errors (incl. no secret). General rate limit applies | `email` |
-| `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync, from the user Clerk has now (not the payload); a `user.updated` that finds no row creates it. Whichever event creates the row sends the signup emails (welcome + team notification), waiting at most 3s (`SIGNUP_EMAIL_WAIT_MS`) before answering; what is still sending finishes in the background. An email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users`, `email` |
+| `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync, from the user Clerk has now (not the payload); a `user.updated` that finds no row creates it. Whichever event creates the row sends the signup emails (welcome + team notification), waiting at most 3s (`SIGNUP_EMAIL_WAIT_MS`) before answering; what is still sending finishes in the background. An email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. The referral code saved at signup (`referredBy`) is applied once (`applySignupReferral`) on `user.created`, and on a `user.updated` that creates the row; an unknown or own code is logged. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users`, `email`, `rewards` |
 | `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent. Deliveries are deduplicated by `svix-id` in Redis (`lib/webhook-dedup.ts`: claimed as `processing` for 5 min, `done` for 24h once handled, released on a 500). A repeat of a handled delivery answers 200 `skipped: "duplicate"`; a repeat while the first attempt is still running answers 409 so Resend retries later; without Redis every delivery is handled | `email-events` |
+| `GET /api/webhooks/genius/signup`, `GET /api/webhooks/genius/fd` | `?secret=` = `GENIUS_POSTBACK_SECRET` (required; unset → 500), constant-time | Genius postback: the `ACTIVE` user with that `clickId` (`clickid`, `clickId`, `click_id`, `cid` or `subid`) gets `caliente_signup` (3) or `caliente_fd` (5) once via `awardPoints`. Always 200 (`unauthorized`, `clickid is required`, `matched: false`, `matched: true, awarded`), except 500 for a missing secret or a database error | `rewards` |
 
 | `GET /api/rewards/tasks` | Signed in | Every reward task (inactive too) with `completedCount` and `isMaxed` | `rewards` |
 | `GET /api/rewards/my-points` | Signed in | Total points and history, newest first (`id`, `type`, `points`, `description`, `createdAt`, `task`; no metadata or dedup key); `page` ≥ 1, `limit` 1–50 (bad values → defaults 1 / 20) | `rewards` |
@@ -120,7 +121,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 
 Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
-Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`, `reward_points_earned`), the organic affiliate click fallback, applying the Clerk-metadata referral code in the webhook, the `user:created` admin socket event and `rewards:points_earned` user socket event, admin review of social follow claims and post submissions (and the points awarded on approval).
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`, `reward_points_earned`), the organic affiliate click fallback, the `user:created` admin socket event and `rewards:points_earned` user socket event, admin review of social follow claims and post submissions (and the points awarded on approval).
 
 ## Packages
 
@@ -135,7 +136,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/profile` | `validateProfileUpdate`, `updateProfile` (one transaction, database writes only), `clerkNameUpdate`, `validateTracking`, `saveTracking`, `toggleAlerts` |
 | `@laneta/core/email` | `sendSignupEmails` (never throws; optional `waitMs` cutoff, later emails reported `"pending"`), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed, only while the row is still `queued`, so a status the Resend webhook recorded first is kept; retries network, timeout, 5xx and rate-limit failures: 3 attempts of 5s max, ~1s/~3s backoff, same row and idempotency key), `SIGNUP_EMAIL_WAIT_MS`, `DEFAULT_RETRY`, `sendNewUserAdminNotification` (one attempt, 5s max), `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`, `unsubscribeUser` (token check, `ACTIVE` users only, upserts preferences; `invalid_token` / `not_found` / `unsubscribed`), `UNSUBSCRIBE_PREFERENCES`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
-| `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped (a `dedupKey` unique violation is a skip; any other error throws). Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic, under the points lock, unlocks a reached station first), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`; refuses a code that differs from another user's real code in `referredBy`), `claimSocialFollow`, `submitPost` (per-user advisory lock `post-submission:<userId>`), `getLatestPostSubmission`, validation, and `format*` / `toPoints` (Decimal → number) |
+| `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped (a `dedupKey` unique violation is a skip; any other error throws). Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic, under the points lock, unlocks a reached station first), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`; refuses a code that differs from another user's real code in `referredBy`), `applySignupReferral` (the signup `referredBy` code, once), `creditGeniusConversion` and `extractClickId` (Genius postbacks), `claimSocialFollow`, `submitPost` (per-user advisory lock `post-submission:<userId>`), `getLatestPostSubmission`, validation, and `format*` / `toPoints` (Decimal → number) |
 
 ### @laneta/redis
 
@@ -195,7 +196,8 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
-| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Genius (affiliate network) | In use (`/api/webhooks/genius/*`) | Postbacks for Caliente signups and first deposits award points |
+| Sportsbooks / sports service, Tremendous, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -215,6 +217,7 @@ Every query by email must filter on `status`.
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
+| `GENIUS_POSTBACK_SECRET` | api | Required by `/api/webhooks/genius/*` (the `secret` query parameter); same value as laneta-server |
 | `REDIS_URL` | api, redis | Redis for rate limits, the cache and webhook dedup; optional |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `TEST_REDIS_URL` | redis (tests) | Test Redis; must use DB 15 |
@@ -232,7 +235,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #28 | `watchlist` | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName` |
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
-| #32 | `rewards-points-core` | Single points writer, stations, referrals, social tasks, 11 `/api/rewards` routes |
+| #32 | `rewards-points-core` | Single points writer, stations, referrals (also applied from the Clerk webhook), social tasks, 11 `/api/rewards` routes, Genius postbacks |
 | #33 | `admin-core` | Admin users, role, ban, preferences, soft delete, stats, trends, audit log, search |
 | #34 | `worker` | `apps/worker`: Socket.io server, realtime publisher, socket event types |
 
