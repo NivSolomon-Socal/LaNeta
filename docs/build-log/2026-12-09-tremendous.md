@@ -7,8 +7,8 @@
 | **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `rewards-points-core`, draft for review only; never merged into the base. Moves to `main` after #32 merges (merge commit), then `main` is merged in |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `35d78fb` tremendous: build log and architecture - real sandbox run, real payload shape |
-| **Tests** | db 2, redis 38, core 547, api 355 (2026-12-09) |
+| **Last logged commit** | `d811860` Merge origin/rewards-points-core into tremendous |
+| **Tests** | db 2, redis 38, core 582, api 364 (2026-12-09) |
 | **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
 | **Stacked on** | `rewards-points-core` (#32) |
 
@@ -141,6 +141,13 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-09: rewards-points-core merged in (admin rewards)
+- **Why:** #32 moved on while this branch was in review (the 14 other admin rewards routes, `email_reply` turned off, a feedback description fix), so the review PR showed a conflict. **Asked by:** the user ("go ahead", merging #32 into this branch).
+- **Changed:** nothing in this step's code. Conflicts only in `MIGRATION.md` (the Admin rewards row: 14 routes on #32 plus the 11 payout routes here; the Schedulers row: daily stats removal plus the sweep note) and the architecture doc (both sides kept; 32 models, 25 enums, 34 migrations). The merged branch has all 25 admin rewards routes; the file paths didn't overlap, so no code conflicts. Not done: using #32's `noopRewardsAudit` hook in the payout routes (the user hasn't decided).
+- **Commits:** `d811860` Merge origin/rewards-points-core into tremendous
+- **Tests:** core 547 → 582 and api 355 → 364 (the tests that came from #32).
+- **Checked:** `pnpm -r lint`, `pnpm -r test` (db 2, redis 38, core 582, api 364) and `next build` (all 25 admin rewards routes listed) pass.
+
 ### 2026-12-09: draft PR opened for review
 - **Why:** the user asked for the branch to be reviewed against #32. **Asked by:** the user.
 - **Changed:** nothing in the code. A draft PR with base `rewards-points-core` (the same arrangement as the rewards-social review PR); it is never merged into the base. GitHub shows it as conflicting because #32 moved on (admin rewards, `email_reply` off): the conflicts are in `MIGRATION.md`, the architecture doc and the build-log index only, resolved when `main` is merged in after #32 merges.
@@ -213,6 +220,7 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
   - `bf8ad3a` 2026-12-09 tremendous: balance check skipped for a non-MXN funding source
   - `2c19ba8` 2026-12-09 tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
   - `35d78fb` 2026-12-09 tremendous: build log and architecture - real sandbox run, real payload shape
+  - `d811860` 2026-12-09 merge: Merge origin/rewards-points-core into tremendous
 
 ## Verification
 `pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 547, api 355, all passing (2026-12-09); `next build` succeeds.
