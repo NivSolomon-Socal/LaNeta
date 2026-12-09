@@ -101,7 +101,7 @@ function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
-async function processEvent(event: TremendousWebhookEvent, db: PrismaClient): Promise<RecordedWebhook> {
+async function processEvent(event: TremendousWebhookEvent, db: PrismaClient): Promise<Exclude<RecordedWebhook, { status: "duplicate" }>> {
   try {
     const handled = await handleWebhookEvent(event.payload, db);
     const done = await db.tremendousWebhookEvent.update({
@@ -152,4 +152,17 @@ export async function replayWebhookEvent(id: string, db: PrismaClient = prisma) 
   const result = await processEvent(event, db);
   if (result.status === "failed") throw new TremendousError(`Replay failed: ${result.error}`, 500);
   return result;
+}
+
+/** Recent stored events for the admin screen (newest first, at most 100), optionally only failed, processed or pending ones. */
+export async function listWebhookEvents(status?: string | null, db: PrismaClient = prisma): Promise<TremendousWebhookEvent[]> {
+  const where: Prisma.TremendousWebhookEventWhereInput =
+    status === "failed"
+      ? { failedAt: { not: null } }
+      : status === "processed"
+        ? { processedAt: { not: null } }
+        : status === "pending"
+          ? { processedAt: null, failedAt: null }
+          : {};
+  return db.tremendousWebhookEvent.findMany({ where, orderBy: { receivedAt: "desc" }, take: 100 });
 }

@@ -1,0 +1,28 @@
+import { rejectClaim } from "@laneta/core/tremendous";
+import { formatClaim } from "@laneta/core/rewards";
+import { jsonError } from "@/lib/http";
+import { adminRoute, claimId, readOptionalJson } from "@/lib/tremendous-admin";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * POST /api/admin/rewards/claims/:id/reject — rejects a claim `{ reason? }`
+ * (default "Admin rejection"): rejects the pending approval at Tremendous
+ * (best effort), cancels the order and hands the station back to the player as
+ * `available` with the reason, so they can claim again. Same access, limit and
+ * switch as approve-claim. 404 unknown claim, 400 unless the claim is
+ * `claimed` and its order is `pending_approval` or `delivery_failed`.
+ * Responds `{ success, data: { userStation, tremendousOrderId } }`.
+ *
+ * Changed from laneta-server: a station that isn't `claimed` is refused (a
+ * fulfilled one used to be flipped back to available), and a failed delivery
+ * can be rejected. Points are not touched, as before.
+ * Not ported yet: the audit log entry and the player and admin socket events.
+ */
+export const POST = adminRoute("admin/rewards/reject", { sensitive: true, requiresEnabled: true }, async ({ req, adminId, params }) => {
+  const body = await readOptionalJson(req);
+  if (!body) return jsonError(400, "Invalid JSON");
+  const reason = typeof body.reason === "string" ? body.reason : "";
+  const result = await rejectClaim(claimId(params), adminId, reason);
+  return Response.json({ success: true, data: { userStation: formatClaim(result.userStation), tremendousOrderId: result.tremendousOrderId } });
+});
