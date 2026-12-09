@@ -224,7 +224,7 @@ describe("top events: the whole answer for 900 s, returned as stored", () => {
     const { store, inner, provider } = setup();
     const first = await provider.topEvents({ days: "3", odds: "true" });
     await flush();
-    expect(store.writes).toEqual([{ key: "top-events-response:vendor-a:days:3:odds:true:tz:default", ttl: TOP_EVENTS_CACHE_TTL_SECONDS }]);
+    expect(store.writes).toEqual([{ key: "top-events-response:vendor-a:days:3:odds:true:ai:true:tz:default", ttl: TOP_EVENTS_CACHE_TTL_SECONDS }]);
     store.tick(899);
     expect(await provider.topEvents({ days: "3", odds: "true" })).toEqual(first);
     expect(first.cache).toEqual({ cached: false, ttl: 3600 });
@@ -240,22 +240,42 @@ describe("top events: the whole answer for 900 s, returned as stored", () => {
     expect(inner.topEvents).toHaveBeenCalledWith({ days: "2", timezone: "America/Mexico_City", odds: "false", ai: "false" });
   });
 
-  it("no options shares the key of laneta-server's defaults (7 days, odds on)", async () => {
+  it("no options shares the key of laneta-server's defaults (7 days, odds and ai on)", async () => {
     const { inner, provider } = setup();
     await provider.topEvents();
     await flush();
-    await provider.topEvents({ days: "7", odds: "true" });
+    await provider.topEvents({ days: "7", odds: "true", ai: "true" });
     expect(inner.topEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it("an answer without hot games (ai=false) is never served to a request that wants them", async () => {
+    const { store, inner, provider } = setup();
+    inner.topEvents
+      .mockResolvedValueOnce({ success: true, hotGames: [], hotGamesCount: 0 })
+      .mockResolvedValueOnce({ success: true, hotGames: [{ id: "1", name: "A v B" }], hotGamesCount: 1 });
+    // What the worker's hot-game alerts ask for, after someone asked for the same without ai.
+    await provider.topEvents({ days: "7", odds: "false", ai: "false" });
+    await flush();
+    const withAi = await provider.topEvents({ days: "7", odds: "false" });
+    await flush();
+    expect(inner.topEvents).toHaveBeenCalledTimes(2);
+    expect(withAi).toMatchObject({ hotGamesCount: 1 });
+    expect(store.writes.map((w) => w.key)).toEqual([
+      "top-events-response:vendor-a:days:7:odds:false:ai:false:tz:default",
+      "top-events-response:vendor-a:days:7:odds:false:ai:true:tz:default",
+    ]);
   });
 });
 
 describe("topEventsCacheKey", () => {
   it.each<[Parameters<typeof topEventsCacheKey>[1], string]>([
-    [{}, "top-events-response:v:days:7:odds:true:tz:default"],
-    [{ days: "1", odds: "false" }, "top-events-response:v:days:1:odds:false:tz:default"],
-    [{ odds: "anything" }, "top-events-response:v:days:7:odds:true:tz:default"],
-    [{ timezone: "Europe/Madrid" }, "top-events-response:v:days:7:odds:true:tz:Europe/Madrid"],
-    [{ ai: "false" }, "top-events-response:v:days:7:odds:true:tz:default"], // ai not in the key, as in laneta-server
+    [{}, "top-events-response:v:days:7:odds:true:ai:true:tz:default"],
+    [{ days: "1", odds: "false" }, "top-events-response:v:days:1:odds:false:ai:true:tz:default"],
+    [{ odds: "anything" }, "top-events-response:v:days:7:odds:true:ai:true:tz:default"],
+    [{ timezone: "Europe/Madrid" }, "top-events-response:v:days:7:odds:true:ai:true:tz:Europe/Madrid"],
+    [{ ai: "false" }, "top-events-response:v:days:7:odds:true:ai:false:tz:default"],
+    [{ ai: "true" }, "top-events-response:v:days:7:odds:true:ai:true:tz:default"],
+    [{ ai: "anything" }, "top-events-response:v:days:7:odds:true:ai:true:tz:default"],
   ])("%j", (options, key) => {
     expect(topEventsCacheKey("v", options)).toBe(key);
   });

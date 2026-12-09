@@ -72,13 +72,17 @@ export function feedCacheKey(vendor: string, operation: string, params: Record<s
 }
 
 /**
- * laneta-server's `top-events-response:days:<d>:odds:<bool>`, plus the vendor
- * and the time zone. Missing options take laneta-server's defaults (7 days,
- * odds on), so a request without them shares the key of one that names them.
- * `ai` isn't part of the key, as in laneta-server.
+ * laneta-server's `top-events-response:days:<d>:odds:<bool>`, plus the vendor,
+ * `ai` and the time zone. Missing options take laneta-server's defaults (7 days,
+ * odds and ai on), so a request without them shares the key of one that names them.
+ *
+ * `ai` is part of the key, unlike in laneta-server: without it the answer to
+ * `?ai=false` (no hot games, `hotGames: []`) was stored under the key of a request
+ * that wants them, and served to it for 900 s. The worker's hot-game alerts read
+ * `hotGames` from this answer, so one such call before their run meant no alerts.
  */
-export function topEventsCacheKey(vendor: string, { days, odds, timezone }: TopEventsOptions = {}): string {
-  return `top-events-response:${vendor}:days:${days ?? "7"}:odds:${odds !== "false"}:tz:${timezone ?? "default"}`;
+export function topEventsCacheKey(vendor: string, { days, odds, ai, timezone }: TopEventsOptions = {}): string {
+  return `top-events-response:${vendor}:days:${days ?? "7"}:odds:${odds !== "false"}:ai:${ai !== "false"}:tz:${timezone ?? "default"}`;
 }
 
 type Market = { name?: unknown };
