@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 draft PR open (review only, on `worker`) |
+| **Status** | ✅ merged into `worker` (ships with #34) |
 | **Branch** | `email-queue` |
-| **PR** | [#56](https://github.com/NivSolomon-Socal/LaNeta/pull/56) → `worker`, draft for review only; moves to `main` after #34 merges |
-| **Dates** | started 2026-12-08 |
-| **Last updated** | 2026-12-08 |
+| **PR** | [#56](https://github.com/NivSolomon-Socal/LaNeta/pull/56) → `worker`, merged 2026-12-09; reaches `main` with [#34](https://github.com/NivSolomon-Socal/LaNeta/pull/34) |
+| **Dates** | started 2026-12-08 · merged into `worker` 2026-12-09 |
+| **Last updated** | 2026-12-09 |
 | **Last logged commit** | `40df2af` email-queue: architecture - @laneta/core/email-queue, email consumer, rateLimitDelay |
 | **Tests** | core 303, worker 43 (31 against a real Redis and the test database), api 254, redis 40, db 2 (2026-12-08) |
 | **Depends on** | `email` (merged), `worker` (#34, open) |
-| **Stacked on** | `worker` (#34) |
+| **Stacked on** | was stacked on `worker` (#34); merged into it 2026-12-09 |
 
 ## Why
 laneta-server sends every non-signup email through a BullMQ queue (`services/email/emailQueue.js` + `emailWorker.js`): hot-game alerts, odds-movement alerts, reward-delivered and campaign emails. None of those features can move until the queue and its consumer exist. A first port (PR #52) was built on the `dev` branch and closed when `dev` was deleted; since then `main` changed the email sender (a `retryable` rule) and the `EmailLog` write rules (status only moves forward), and the worker gained shared job runners. This step rebuilds #52 on top of those.
@@ -78,6 +78,10 @@ Deliberate changes from laneta-server: 4xx refusals other than the rate limit ar
 - The worker's test files run one at a time and the Redis suites set up the test database (2026-12-08).
 
 ## Changelog
+### 2026-12-09: merged into `worker`
+- **Why:** the user chose to ship the email queue with the worker PR and close the `email-queue` branch. **Asked by:** the user.
+- **Changed:** `email-queue` merged into `worker` (`3f8d30f`); #56 merged; the branch is deleted. The email queue now reaches `main` with #34. Its history continues in the worker entry.
+
 ### 2026-12-08: draft review PR #56 on `worker`
 - **Why:** let the team lead review it while #34 waits. **Asked by:** the user, with the workflow change on `workflow-draft-stacked-prs`.
 - **Changed:** no PR → draft #56, base `worker`, marked "do not merge into `worker`".
@@ -110,7 +114,7 @@ Deliberate changes from laneta-server: 4xx refusals other than the rate limit ar
 - Worker (real Redis + test database): enqueue → consumer → `sent`; batch in one call; 5xx retried with the row `queued` in between; last failure → `failed`; non-retryable fails after one send; a 429 pauses and sends without using an attempt (`attempts: 1`).
 
 ## Open issues & follow-ups
-- After #34 merges (with a merge commit): merge `main` in, `/verify`, `/pr-check`, move #56 to base `main` and mark it ready (asking first). Never merge #56 into `worker`.
+- Ships with #34: nothing left to do on this branch.
 - Wire `onCampaignResult` when campaigns move.
 - The first producers: hot-game and odds-movement alerts, reward delivered, campaigns.
 - Not observed against the real Resend: the batch API's answer shape and a real 429.
