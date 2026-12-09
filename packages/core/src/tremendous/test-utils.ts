@@ -1,12 +1,50 @@
 import { randomUUID } from "node:crypto";
 import { vi, type Mock } from "vitest";
-import type { TremendousOrderStatus } from "@laneta/db";
-import { cleanupUsers, db, newUser, stationAt } from "../rewards/test-utils";
+import { createPrismaClient, Prisma, type TremendousOrderStatus } from "@laneta/db";
+import { testDatabaseUrl } from "@laneta/db/testing";
+import { createUserFromClerk } from "../users/service";
 import type { RemoteOrder } from "./mappers";
 import type { TremendousClient } from "./client";
 
-// Test-only helpers. Tests use the seeded stations and never change them.
-export { db, newUser, cleanupUsers };
+// Test-only helpers, independent of the rewards branch (#32). The test
+// database is shared with other workspaces' tests: never change a station
+// that exists.
+
+export const db = createPrismaClient(testDatabaseUrl());
+const clerkIds: string[] = [];
+
+export async function newUser() {
+  const clerkId = `user_test_${randomUUID()}`;
+  clerkIds.push(clerkId);
+  const { user } = await createUserFromClerk(
+    { clerkId, email: `${clerkId}@example.com`, firstName: "", lastName: "", imageUrl: "", signupMethod: "email" },
+    db,
+  );
+  return user;
+}
+
+export async function cleanupUsers(): Promise<void> {
+  await db.user.deleteMany({ where: { clerkId: { in: clerkIds.splice(0) } } });
+}
+
+/**
+ * The 100-point station. Reused when it exists (the rewards seed, #32, creates
+ * it); otherwise created with exactly the seed's values, so whichever runs
+ * first, the row is the same. A parallel create that loses the unique index
+ * reads the winner's row.
+ */
+export async function station100() {
+  const existing = await db.rewardStation.findUnique({ where: { pointsRequired: 100 } });
+  if (existing) return existing;
+  try {
+    return await db.rewardStation.create({
+      data: { name: "Estacion 1 · 100 MXN", description: "Tarjeta de regalo de 100 MXN", pointsRequired: 100, prizeName: "100 MXN prepaid card", sortOrder: 0 },
+    });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    return db.rewardStation.findUniqueOrThrow({ where: { pointsRequired: 100 } });
+  }
+}
 
 const eventIds: string[] = [];
 const userIds: string[] = [];
@@ -47,8 +85,8 @@ export function trackEvent(): string {
 }
 
 /** A user with the 100-peso station claimed. */
-export async function claimedStation(userId: string, pointsRequired = 100) {
-  const station = await stationAt(pointsRequired);
+export async function claimedStation(userId: string) {
+  const station = await station100();
   return db.userStation.create({
     data: { userId, stationId: station.id, status: "claimed", unlockedAt: new Date(), claimedAt: new Date() },
   });

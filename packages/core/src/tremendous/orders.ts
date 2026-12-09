@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, prisma, type PrismaClient, type TremendousOrder, type TremendousOrderStatus } from "@laneta/db";
-import type { Tx } from "../rewards/points";
+import type { Tx } from "./tx";
 import { getTremendousClient, TremendousApiError, type TremendousClient } from "./client";
 import { getTremendousConfig } from "./config";
 import { TremendousError } from "./errors";

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanupUsers, db, newUser } from "../rewards/test-utils";
+import { cleanupUsers, db, newUser } from "../tremendous/test-utils";
 import type { RetryOptions } from "./retry";
 import type { EmailSender, OutgoingEmail, SendResult } from "./sender";
 import { REWARD_DELIVERED_SUBJECT, sendRewardDeliveredEmail } from "./reward-delivered";
