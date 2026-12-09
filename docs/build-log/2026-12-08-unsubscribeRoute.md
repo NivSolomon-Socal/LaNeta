@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `ResendWebhook&unsubscribeRoute` (was `unsubscribeRoute`, merged in and deleted 2026-12-08) |
 | **PR** | [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) → `main`, with the Resend webhook (was #54, closed) |
-| **Dates** | started 2026-12-08 |
+| **Dates** | started 2026-12-08 · merged 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `10e30e3` unsubscribeRoute: build log - PR #54 opened |
 | **Tests** | db 2, redis 38, core 179, api 152 (2026-12-08) |
@@ -67,6 +67,11 @@ In the old code (`routes/unsubscribe.js`, `services/email/emailTemplates.js`):
 - Branch named `unsubscribeRoute` by the user (camel case, unlike the other branches) (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: merged in #55
+- **Why:** PR [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) was merged into `main` (merge commit `f739990`, 2026-12-08 12:50 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-08: checked live against Resend
 - **Why:** check the link in a real sent email. **Asked by:** the user.

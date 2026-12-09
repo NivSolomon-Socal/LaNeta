@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `build-log-trigger` |
 | **PR** | [#23](https://github.com/NivSolomon-Socal/LaNeta/pull/23) → `main` |
-| **Dates** | started 2026-12-06 |
+| **Dates** | started 2026-12-06 · merged 2026-12-06 |
 | **Last updated** | 2026-12-06 |
 | **Last logged commit** | `35f769f` build-log-trigger: create the build log automatically when a feature has commits |
 | **Depends on** | Build log changelog (#22) |
@@ -34,6 +34,11 @@
 - Trigger at the end of each turn (Stop hook) rather than after every `git commit`, so a feature gets one entry per piece of work instead of one per small commit (2026-12-06).
 
 ## Changelog
+
+### 2026-12-06: merged in #23
+- **Why:** PR [#23](https://github.com/NivSolomon-Socal/LaNeta/pull/23) was merged into `main` (merge commit `940de70`, 2026-12-06 14:22 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-06: PR #23 opened
 - **Why:** the user approved opening the PR. **Asked by:** the user.

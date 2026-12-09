@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `remove-load-tests` |
 | **PR** | [#31](https://github.com/NivSolomon-Socal/LaNeta/pull/31) → `main` |
-| **Dates** | started 2026-12-07 |
+| **Dates** | started 2026-12-07 · merged 2026-12-07 |
 | **Last updated** | 2026-12-07 |
 | **Last logged commit** | `cb59896` remove-load-tests: remove k6 from the skills and CLAUDE.md |
 | **Tests** | not re-run: no code changed, only k6 files, a package script, skills and docs; `pnpm lint` passes in 4 workspaces (2026-12-07) |
@@ -25,6 +25,11 @@ The onboarding k6 test (added in the `onboarding` step) was broken on `main`: it
 - Drop the k6 load tests now, including the k6 part of the `/api-checks` skill; the user will take care of load tests in the future, and a flexible, service-wide one is planned before deployment (2026-12-07). The fix branch `load-tests-fix` (reset script, runner, pool library) was closed and deleted, and the k6 test of the `watchlist` step was removed from that branch.
 
 ## Changelog
+
+### 2026-12-07: merged in #31
+- **Why:** PR [#31](https://github.com/NivSolomon-Socal/LaNeta/pull/31) was merged into `main` (merge commit `876573e`, 2026-12-07 13:06 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-07: k6 removed from the skills and CLAUDE.md
 - **Why:** the user asked to remove every k6 implementation from the project; the skills would otherwise still tell Claude to build k6 tests in a directory that no longer exists. **Asked by:** the user.
