@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `clerk-webhook-order` |
 | **PR** | [#24](https://github.com/NivSolomon-Socal/LaNeta/pull/24) → `main` |
-| **Dates** | started 2026-12-06 |
+| **Dates** | started 2026-12-06 · merged 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `6c9ad48` Merge origin/main into clerk-webhook-order |
 | **Tests** | db 2, core 169, redis 38, api 172 (2026-12-08) |
@@ -69,6 +69,11 @@ None new: uses `CLERK_SECRET_KEY`, which the API already needs.
 - `user.updated` re-runs `updateUserFromClerk` after `linkOrCreateUserFromClerk` even when it created the row: one extra query, but it sets the last sign-in and covers a row written by another delivery in between, without a separate branch (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: merged in #24
+- **Why:** PR [#24](https://github.com/NivSolomon-Socal/LaNeta/pull/24) was merged into `main` (merge commit `9aac99d`, 2026-12-08 12:23 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-08: main merged in (email)
 - **Why:** PR #24 had conflicts with `main` after the email PR (#26) merged. **Asked by:** the user.

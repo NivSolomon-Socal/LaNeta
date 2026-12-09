@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `workflow-stacking` |
 | **PR** | [#53](https://github.com/NivSolomon-Socal/LaNeta/pull/53) → `main` |
-| **Dates** | started 2026-12-08 |
+| **Dates** | started 2026-12-08 · merged 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `e654d7d` workflow-stacking: allow a stacked branch when it's needed |
 | **Tests** | none (docs and skills only) |
@@ -58,6 +58,12 @@ Working on a stacked branch:
 - Hooks left unchanged after checking how they compare with `origin/main` (2026-12-08).
 
 ## Changelog
+
+### 2026-12-08: merged in #53
+- **Why:** PR [#53](https://github.com/NivSolomon-Socal/LaNeta/pull/53) was merged into `main` (merge commit `63eb037`, 2026-12-08 09:51 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
+
 ### 2026-12-08: PR #53 opened
 - **Why:** the rule change is ready. **Asked by:** the user ("yes, open the PR").
 - **Changed:** status 🔵 branch only → 🟡 PR open (#53 → `main`).
