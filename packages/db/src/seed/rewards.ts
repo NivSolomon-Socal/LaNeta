@@ -22,7 +22,7 @@ export const DEFAULT_REWARD_TASKS: ReadonlyArray<{
   isActive: boolean;
 }> = [
   { type: "referral", name: "Referir un amigo", description: "Invita a un amigo a unirse a Laneta", points: 1, maxPerUser: null, cooldownHours: null, sortOrder: 0, isActive: false },
-  { type: "email_reply", name: "Responder un email", description: "Responde a un email de Laneta", points: 0.5, maxPerUser: 5, cooldownHours: 24, sortOrder: 1, isActive: true },
+  { type: "email_reply", name: "Responder un email", description: "Responde a un email de Laneta", points: 0.5, maxPerUser: 5, cooldownHours: 24, sortOrder: 1, isActive: false }, // nothing awards it (inbound email dropped)
   { type: "feedback", name: "Enviar feedback", description: "Comparte tu opinion sobre Laneta", points: 0.1, maxPerUser: 1, cooldownHours: null, sortOrder: 2, isActive: true },
   { type: "social_follow", name: "Seguir en redes sociales", description: "Sigue a Laneta en redes sociales", points: 0.1, maxPerUser: 5, cooldownHours: null, sortOrder: 3, isActive: true },
   { type: "comment", name: "Comentar en un evento", description: "Publica un comentario en un evento deportivo", points: 0.01, maxPerUser: null, cooldownHours: 1, sortOrder: 4, isActive: true },

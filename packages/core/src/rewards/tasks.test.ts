@@ -14,7 +14,7 @@ describe("getTasksForUser", () => {
     const seeded = tasks.filter((t) => ["referral", "email_reply", "feedback", "upload_post"].includes(t.type));
     expect(seeded.map((t) => [t.type, t.points, t.isActive])).toEqual([
       ["referral", 1, false],
-      ["email_reply", 0.5, true],
+      ["email_reply", 0.5, false], // turned off: nothing awards it (inbound email dropped)
       ["feedback", 0.1, true],
       ["upload_post", 50, true],
     ]);
