@@ -12,31 +12,30 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 2 | 2026-12-01 | [Postgres + Prisma](2026-12-01-db.md) | ✅ merged | #2 | 2026-12-02 | `@laneta/db`: Prisma 7, old schema + migrations unchanged, DB health check |
 | 3 | 2026-12-01 | [Auth (Clerk)](2026-12-01-auth.md) | ✅ merged | #3 | 2026-12-03 | `withAuth`/`withRole`/`withApiKey`, Clerk webhook, `GET /api/user/me`, `@laneta/core/users` |
 | 4 | 2026-12-01 | [Auth load test](2026-12-01-auth-load-test.md) | ⛔ closed | #4 | 2026-12-01 | k6 baseline for `/me` and the webhook; the approach continued in onboarding |
-| 5 | 2026-12-01 | [Onboarding](2026-12-01-onboarding.md) | 🟡 PR open | #20 (#5 merged 2026-12-03, then removed from `main` by a force-push) | 2026-12-06 | `POST /api/user/onboarding`, required E.164 phone number, atomic completion |
+| 5 | 2026-12-01 | [Onboarding](2026-12-01-onboarding.md) | ✅ merged | #20 (#5 merged 2026-12-03, then removed from `main` by a force-push) | 2026-12-06 | `POST /api/user/onboarding`, required E.164 phone number, atomic completion |
 | 6 | 2026-12-01 | [Claude workflow](2026-12-01-claude-workflow.md) | ✅ merged | #6 | 2026-12-02 | `/migrate`, `/next`, `/verify`, `/pr-check` skills, legacy-mapper agent, `MIGRATION.md` |
-| 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | 🟡 PR open | #7 | 2026-12-08 | Profile/tracking/alerts/subscription routes; preferences created without promotional consent; `PATCH /me` limited to 10 a minute per user; Clerk name update retried within 5s, before the database transaction opens |
-| 8 | 2026-12-02 | [Redis](2026-12-02-redis.md) | 🟡 PR open | #8 | 2026-12-06 | `@laneta/redis`, rate limits on `/api/*`, Redis in health, fail-open |
-| 9 | 2026-12-02 | [Sports](2026-12-02-sports.md) | 🟡 PR open | #10 (replaces closed #9) | 2026-12-06 | `/api/sports/*` + `/api/top-events` via a vendor-agnostic provider layer |
+| 7 | 2026-12-01 | [User profile](2026-12-01-user-profile.md) | ✅ merged | #7 | 2026-12-08 | Profile/tracking/alerts/subscription routes; preferences created without promotional consent; `PATCH /me` limited to 10 a minute per user; Clerk name update retried within 5s, before the database transaction opens |
+| 8 | 2026-12-02 | [Redis](2026-12-02-redis.md) | ✅ merged | #8 | 2026-12-07 | `@laneta/redis`, rate limits on `/api/*`, Redis in health, fail-open |
+| 9 | 2026-12-02 | [Sports](2026-12-02-sports.md) | 🟡 PR open | #10 (replaces closed #9) | 2026-12-08 | `/api/sports/*` + `/api/top-events` via a vendor-agnostic provider layer |
 | 10 | 2026-12-02 | [Merge flow](2026-12-02-merge-flow.md) | 🗑️ removed | #11, #12; removed in #13 | 2026-12-02 | `pnpm merge-flow` → live `MERGE-FLOW.md` with the PR merge order and history; removed the same day as not relevant |
 | 11 | 2026-12-02 | [Build log](2026-12-02-build-log.md) | ✅ merged | #14, #15 | 2026-12-02 | This log and the `build-log` skill |
 | 12 | 2026-12-02 | [Approval rules](2026-12-02-approval-rules.md) | ✅ merged | #16 | 2026-12-02 | Open PRs and merge (incl. `git merge` between branches) only after explicit approval; enforced with `ask` rules |
 | 13 | 2026-12-02 | [Build log format](2026-12-02-build-log-format.md) | ✅ merged | #17 | 2026-12-02 | Design-doc layout for new step files: why, goals / non-goals / anti-goals, approaches, design, ops, calls made by Claude |
 | 14 | 2026-12-03 | [DB changes](2026-12-03-db-changes.md) | ✅ merged | #18 | 2026-12-03 | Removes admin reports, support tickets (campaigns stay); user status (`DELETED`); exact decimals for points and price; real user foreign keys; case-insensitive unique email |
 | 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | ✅ merged | #21 | 2026-12-06 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding |
-| 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | 🟡 PR open | #22 | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
-| 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | 🟡 PR open | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
-| 18 | 2026-12-06 | [Architecture docs](2026-12-06-architecture-docs.md) | 🔵 branch only | none | 2026-12-06 | Target and current architecture in `docs/architecture/`; `/architecture` skill and a Stop hook keep the current doc updated after each feature |
-| 19 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | 🟡 PR open | #24 | 2026-12-08 | `user.created` and `user.updated` use Clerk's current user, so late or retried events can't overwrite newer data, and a `user.updated` before a failed `user.created` creates the row (and sends the signup emails); brief Clerk errors (429 with Retry-After, 5xx, network) retried in every Clerk call |
-| 20 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | 🟡 PR open | #31 | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
-| 21 | 2026-12-07 | [Email](2026-12-07-email.md) | 🟡 PR open | #26 | 2026-12-08 | Welcome email and new-signup notification through Resend (`@laneta/core/email`), 3s response limit and welcome retries; QStash dropped, testimonial deferred |
-| 22 | 2026-12-07 | [Resend webhook](2026-12-07-ResendWebhook&unsubscribeRoute.md) | 🟡 PR open | #55 (was #27, closed by the branch rename) | 2026-12-08 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email; Redis dedup by `svix-id` |
-| 23 | 2026-12-08 | [Workflow: stacked branches](2026-12-08-workflow-stacking.md) | 🟡 PR open | #53 | 2026-12-08 | A branch may be stacked on another open PR's branch when it needs its code and the user approves; PR into `main` after the base merges (merge commit) |
-| 24 | 2026-12-08 | [Unsubscribe route](2026-12-08-unsubscribeRoute.md) | 🟡 PR open | #55, with the Resend webhook (was #54, closed) | 2026-12-08 | Email step 3: `POST /api/unsubscribe` with laneta-server's signed links; deleted users 404, missing preferences row created; merged into `ResendWebhook&unsubscribeRoute` |
-| 25 | 2026-12-07 | [Watchlist](2026-12-07-watchlist.md) | 🟡 PR open | #28 | 2026-12-08 | `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`; the 10-item limit holds under concurrency and only stops new selections |
+**Last updated:** 2026-12-09, branch `watchlist` (based on `main`).
+
+## Summary
+
+| Piece | In the code | Not started (target) |
+|---|---|---|
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, comments, support, all admin routes, other webhooks; `withErrors` |
+| `packages/db` | Prisma schema (33 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
+| `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `watchlist` | everything else |
 
 ## Timeline
 
-Every merge, close, revert and direct change on `main`, oldest first (times in UTC). Rebuilt by `/build-log sync`; last synced 2026-12-06.
+Every merge, close, revert and direct change on `main`, oldest first (times in UTC). Rebuilt by `/build-log sync`; last synced 2026-12-08. PRs into the deleted `dev` branch (#35–#52) and #56 (into `worker`) are not events on `main` and are not listed.
 
 | Date | Event | PR | Step | What changed |
 |---|---|---|---|---|
@@ -59,3 +58,17 @@ Every merge, close, revert and direct change on `main`, oldest first (times in U
 | 2026-12-03 16:08 | ⛔ closed | #19 | [Onboarding](2026-12-01-onboarding.md) | PR to revert #5 closed unmerged |
 | 2026-12-03 16:12 | ↩️ force-push | none | [Onboarding](2026-12-01-onboarding.md) | `main` reset from `2cf1b46` to `33d2985` (#3's merge), removing #5 from `main`'s history; onboarding reopened as #20 |
 | 2026-12-06 13:17 | ✅ merged | #21 | [User soft delete](2026-12-06-user-soft-delete.md) | `user.deleted` keeps the row as `DELETED`, deletes what the user owns, resets onboarding |
+| 2026-12-06 14:00 | ✅ merged | #22 | [Build log changelog](2026-12-06-build-log-changelog.md) | Step files track every change; `/build-log sync`; this timeline |
+| 2026-12-06 14:22 | ✅ merged | #23 | [Build log trigger](2026-12-06-build-log-trigger.md) | Stop hook creates or updates a feature's build log |
+| 2026-12-06 15:21 | ✅ merged | #20 | [Onboarding](2026-12-01-onboarding.md) | `POST /api/user/onboarding` with a required phone number (replaces #5) |
+| 2026-12-06 17:39 | ✅ merged | #25 | [Architecture docs](2026-12-06-architecture-docs.md) | Target and current architecture in `docs/architecture/`, `/architecture` skill |
+| 2026-12-07 12:40 | ⛔ closed | #29 | [Remove load tests](2026-12-07-remove-load-tests.md) | k6 load-test fix closed unmerged; the load tests were removed instead |
+| 2026-12-07 13:06 | ✅ merged | #31 | [Remove load tests](2026-12-07-remove-load-tests.md) | k6 load tests removed |
+| 2026-12-07 16:59 | ✅ merged | #8 | [Redis](2026-12-02-redis.md) | `@laneta/redis`, rate limits on `/api/*`, Redis in health |
+| 2026-12-08 09:51 | ✅ merged | #53 | [Workflow: stacked branches](2026-12-08-workflow-stacking.md) | A branch may be stacked on an open PR's branch when needed and approved |
+| 2026-12-08 09:54 | ✅ merged | #26 | [Email](2026-12-07-email.md) | Welcome and new-signup emails through Resend |
+| 2026-12-08 10:20 | ⛔ closed | #54 | [Unsubscribe route](2026-12-08-unsubscribeRoute.md) | Closed unmerged; the route ships with the Resend webhook in #55 |
+| 2026-12-08 10:21 | ⛔ closed | #27 | [Resend webhook](2026-12-07-ResendWebhook&unsubscribeRoute.md) | Closed by the branch rename; continued as #55 |
+| 2026-12-08 12:23 | ✅ merged | #24 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | Clerk webhooks use Clerk's current user; Clerk calls retried |
+| 2026-12-08 12:50 | ✅ merged | #55 | [Resend webhook](2026-12-07-ResendWebhook&unsubscribeRoute.md), [Unsubscribe route](2026-12-08-unsubscribeRoute.md) | `POST /api/webhooks/resend` and `POST /api/unsubscribe` |
+| 2026-12-08 14:08 | ✅ merged | #7 | [User profile](2026-12-01-user-profile.md) | Profile, tracking, alerts and subscription routes |

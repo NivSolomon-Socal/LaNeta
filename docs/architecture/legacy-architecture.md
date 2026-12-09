@@ -193,12 +193,12 @@ Auth legend: **APIKEY** = `allowInternalApiKey`, **AUTH** = `requireAuthenticati
 | Users | `User` (Clerk-synced; role, ban, onboarding, time zone, affiliate clickId/network, referredBy), `UserPreferences`, `Subscription` |
 | Email | `EmailLog`, `EmailTemplate` |
 | Campaigns | `Campaign`, `CampaignStep`, `CampaignRecipient`, `Segment` |
-| Admin / stats | `AuditLog`, `DailyStats`, `Report` |
+| Admin / stats | `AuditLog`, `DailyStats` (not migrated: removed from the new system, 2026-12-09), `Report` |
 | Support | `SupportTicket`, `SupportMessage` (from inbound email) |
 | Comments | `Comment`, `CommentLike`, `CommentReport`, `BannedWord`, `CommentBan` |
 | Watchlist / odds | `WatchlistItem`, `OddsSnapshot` |
 | Rewards | `RewardTask`, `PointTransaction`, `UserPoints`, `RewardStation`, `UserStation`, `ReferralCode`, `SocialFollowClaim`, `UserPostSubmission`, `TremendousOrder` (MXN), `TremendousWebhookEvent` |
-| Telegram | `TelegramUser`, `TelegramWatchlistItem`, `BotClick`, `TelegramChannel`, `ChannelPost`, `TelegramDailyStats` (the last three exist in the schema but are unused in code) |
+| Telegram | `TelegramUser`, `TelegramWatchlistItem`, `BotClick`, `TelegramChannel`, `ChannelPost`, `TelegramDailyStats` (the last three exist in the schema but are unused in code; `TelegramDailyStats` (not migrated: removed from the new system, 2026-12-09)) |
 
 ### Redis
 
@@ -260,7 +260,7 @@ All cron jobs use node-cron with `America/Mexico_City` and start after `listen`.
 | Tremendous stuck orders | `scheduler/tremendousStuckOrderScheduler.js` | `*/30 * * * *` | Re-sync orders stuck in creating > 5 min, approved > 15 min, pending_approval > 24 h |
 | Top events | `scheduler/topEventsScheduler.js` | `0 9 * * 1,4` (Mon, Thu) | Caliente events 3–7 days out, 10 new Perplexity picks per run, add odds, store in Redis, hot-game alerts; also runs at boot if empty |
 | Suppression ("digest") | `scheduler/digestScheduler.js` | `0 9 * * 1` (Mon) | Turn off alerts for dead users and users with 5 unopened emails in a row. **No weekly digest is actually sent** |
-| Daily stats | `scheduler/dailyStatsSnapshot.js` | `55 23 * * *` | Upsert `DailyStats` |
+| Daily stats | `scheduler/dailyStatsSnapshot.js` | `55 23 * * *` | Upsert `DailyStats` (not migrated: removed from the new system, 2026-12-09) |
 
 | Queue | Job | Settings | Does |
 |---|---|---|---|
