@@ -29,6 +29,7 @@ export const POST = withAuth(async (req, auth) => {
       taskType: "feedback",
       dedupKey: `feedback:${auth.user.id}`,
       metadata: { text, rating },
+      description: "Submitted feedback",
     });
     if (!result) {
       console.info(`[rewards/feedback] user ${auth.user.id}: feedback received, no points (already awarded or task inactive)`);

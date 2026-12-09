@@ -39,12 +39,15 @@ describe("creditGeniusConversion", () => {
     expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toEqual({ matched: true, userId: user.id, awarded: false });
     expect(await creditGeniusConversion(clickId, "caliente_fd", db)).toEqual({ matched: true, userId: user.id, awarded: true });
 
-    const txs = await db.pointTransaction.findMany({ where: { userId: user.id }, include: { task: true }, orderBy: { createdAt: "asc" } });
+    // Sorted by task type, not createdAt: two awards in the same millisecond would tie.
+    const txs = (await db.pointTransaction.findMany({ where: { userId: user.id }, include: { task: true } })).sort((a, b) =>
+      String(a.task?.type).localeCompare(String(b.task?.type)),
+    );
     expect(txs.map((t) => [t.task?.type, t.points.toString(), t.description, t.dedupKey])).toEqual([
-      ["caliente_signup", "3", "Caliente signup", `caliente_signup:${user.id}`],
       ["caliente_fd", "5", "Caliente first deposit", `caliente_fd:${user.id}`],
+      ["caliente_signup", "3", "Caliente signup", `caliente_signup:${user.id}`],
     ]);
-    expect(txs[0]!.metadata).toEqual({ clickId, source: "genius_postback" });
+    expect(txs[1]!.metadata).toEqual({ clickId, source: "genius_postback" });
     expect((await db.userPoints.findUniqueOrThrow({ where: { userId: user.id } })).totalPoints.toString()).toBe("8");
   });
 

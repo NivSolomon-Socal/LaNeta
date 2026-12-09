@@ -17,8 +17,9 @@ const REFERRAL_MISMATCH = "Referral code does not match the one used at signup";
  *
  * Changed: the referral is recorded (and the referrer's signupCount counted)
  * even while the referral task is inactive; codes match case-insensitively.
- * Not ported yet: applying the code from Clerk metadata in the webhook
- * (the player app sends it here), socket and PostHog events.
+ * The Clerk webhook also applies the code saved at signup (applySignupReferral);
+ * whichever comes second answers alreadyProcessed.
+ * Not ported yet: socket and PostHog events.
  */
 export const POST = withAuth(async (req, auth) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");

@@ -118,7 +118,7 @@ describe("GET /api/rewards/my-points", () => {
     const { data } = await res.json();
     expect(data).toMatchObject({ totalPoints: 0.1, total: 1, page: 1, limit: 20, totalPages: 1 });
     expect(Object.keys(data.transactions[0]).sort()).toEqual(["createdAt", "description", "id", "points", "task", "type"]);
-    expect(data.transactions[0]).toMatchObject({ type: "earned", points: 0.1, description: "Enviar feedback", task: { type: "feedback", name: "Enviar feedback" } });
+    expect(data.transactions[0]).toMatchObject({ type: "earned", points: 0.1, description: "Submitted feedback", task: { type: "feedback", name: "Enviar feedback" } });
     // metadata (here the feedback text), dedupKey and ids aren't sent.
     expect(JSON.stringify(data)).not.toContain("Me encanta");
     expect(JSON.stringify(data)).not.toContain(user.id);
