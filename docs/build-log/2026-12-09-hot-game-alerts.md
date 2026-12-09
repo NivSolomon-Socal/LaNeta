@@ -7,7 +7,7 @@
 | **PR** | none of its own; merged into `worker` 2026-12-09, reaches `main` with [#34](https://github.com/NivSolomon-Socal/LaNeta/pull/34) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `5b06a19` hot-game-alerts: schedule the job only when API_URL is set |
+| **Last logged commit** | `cd37736` hot-game-alerts: a failed startup run no longer loses the first alert; errors name the URL and reason |
 | **Tests** | core 328, worker 60 (real Redis and the test database), api 254, redis 40, db 2 (2026-12-09) |
 | **Depends on** | `worker` (#34, open, now including the email queue); at runtime `GET /api/top-events` from `sports` (#10, open) |
 | **Stacked on** | was stacked on `worker` (#34); merged into it 2026-12-09 |
@@ -80,6 +80,7 @@ Deliberate changes from laneta-server: the run at worker start records instead o
 ### 2026-12-09: a failed startup run no longer costs the first alert; clearer API errors
 - **Why:** review of the merged branch found two problems. If the startup run failed (API down at deploy), nothing was recorded, so the next scheduled run (Monday or Thursday 09:00) became the "first run" and only recorded, losing that day's alert. And a failed fetch logged just "fetch failed", with no URL or cause. **Asked by:** the user ("fix your recommended issues").
 - **Changed:** with nothing recorded yet, only the run at worker start records the listed games without emailing; a scheduled or manual run alerts like any run (at most 10 games, 3-7 days out) and marks the store seeded. `fetchHotGames` errors now name the URL and the reason: `GET http://api…/api/top-events failed: fetch failed (ECONNREFUSED)`, `… failed: no answer within 90 s`, `… answered 503: …`; the API key is never in a message.
+- **Commits:** `cd37736` hot-game-alerts: a failed startup run no longer loses the first alert; errors name the URL and reason
 - **Tests:** core 327 → 328 (run: the two first-run tests became three, split by startup and scheduled), worker 57 → 60 (unreachable API, timeout, scheduled run with nothing recorded).
 - **Checked:** the worker as a real process with an unreachable `API_URL`: `/health` shows `GET http://localhost:4999/api/top-events failed: fetch failed (ECONNREFUSED)`; SIGTERM exits 0.
 
@@ -113,6 +114,7 @@ Deliberate changes from laneta-server: the run at worker start records instead o
   - `955abcf` 2026-12-09 hot-game-alerts: email new hot games from the worker (Mon/Thu 09:00), read from /api/top-events
   - `2ce260f` 2026-12-09 hot-game-alerts: build log, architecture, MIGRATION row
   - `5b06a19` 2026-12-09 hot-game-alerts: schedule the job only when API_URL is set
+  - `cd37736` 2026-12-09 hot-game-alerts: a failed startup run no longer loses the first alert; errors name the URL and reason
 
 ## Verification
 - Core: calendar-day window and its ends, already-alerted and duplicate games, top 10 by score; first run seeds, startup skips, new games only, nothing new, recorded before a failed send, pruning; the Redis store (marker, scores, pruning, vendors apart); the email against the test database: only subscribed `ACTIVE` users, tags, unsubscribe headers with a valid token, preheader, `EmailLog` rows, subject override, batches, rows marked `failed` when queuing fails, escaping, featured order, Mexico City time.
