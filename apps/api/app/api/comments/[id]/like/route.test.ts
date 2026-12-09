@@ -8,6 +8,9 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+const effects = vi.hoisted(() => ({ queueModeration: vi.fn(), awardPoints: vi.fn(), emit: vi.fn(), track: vi.fn() }));
+vi.mock("@/lib/comment-effects", () => ({ commentEffects: effects }));
+
 const { POST } = await import("./route");
 
 const like = (id: string, auth = true) =>
@@ -53,5 +56,21 @@ describe("POST /api/comments/:id/like", () => {
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ success: false, error: "Comment not found" });
     }
+  });
+});
+
+describe("POST /api/comments/:id/like side effects", () => {
+  beforeEach(() => Object.values(effects).forEach((fn) => fn.mockClear()));
+
+  it("sends comment:liked after a like, nothing for a missing comment", async () => {
+    const fan = await createTestUser();
+    signInAs(fan.clerkId);
+    expect((await like(randomUUID())).status).toBe(404);
+    expect(effects.track).not.toHaveBeenCalled();
+
+    const c = await testDb.comment.create({ data: { eventId: "ev_like", userId: fan.id, content: "hola" } });
+    await like(c.id);
+    expect(effects.emit).toHaveBeenCalledWith("comments:ev_like", "comment:liked", { commentId: c.id });
+    expect(effects.track).toHaveBeenCalledWith(fan.id, "comment_liked", { comment_id: c.id, liked: true });
   });
 });

@@ -8,6 +8,9 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+const effects = vi.hoisted(() => ({ queueModeration: vi.fn(), awardPoints: vi.fn(), emit: vi.fn(), track: vi.fn() }));
+vi.mock("@/lib/comment-effects", () => ({ commentEffects: effects }));
+
 const { GET, DELETE } = await import("./route");
 
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
@@ -86,5 +89,22 @@ describe("DELETE /api/comments/:id", () => {
     signInAs(user.clerkId);
     expect((await del(randomUUID())).status).toBe(404);
     expect((await del("nope")).status).toBe(404);
+  });
+});
+
+describe("DELETE /api/comments/:id side effects", () => {
+  beforeEach(() => Object.values(effects).forEach((fn) => fn.mockClear()));
+
+  it("sends comment:deleted after a delete, nothing when refused", async () => {
+    const author = await createTestUser();
+    const c = await comment(author.id);
+    signInAs((await createTestUser()).clerkId);
+    expect((await del(c.id)).status).toBe(403);
+    expect(effects.emit).not.toHaveBeenCalled();
+
+    signInAs(author.clerkId);
+    expect((await del(c.id)).status).toBe(200);
+    expect(effects.emit).toHaveBeenCalledWith("comments:ev_route_test", "comment:deleted", { commentId: c.id, parentId: null });
+    expect(effects.track).toHaveBeenCalledWith(author.id, "comment_deleted", expect.objectContaining({ comment_id: c.id }));
   });
 });

@@ -1,5 +1,6 @@
 import { isCommentId, reportComment, validateReport } from "@laneta/core/comments";
 import { withAuth } from "@/lib/auth";
+import { commentEffects } from "@/lib/comment-effects";
 import { jsonError, readJson } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,8 @@ export const dynamic = "force-dynamic";
  * Changed: 404 "Comment not found" for a missing or removed comment
  * (laneta-server answered 500, or flagged a removed comment).
  *
- * Not ported yet: PostHog "comment_reported".
+ * After a new report: PostHog "comment_reported", through commentEffects
+ * (wired later; no-op until then).
  */
 export const POST = withAuth(async (req, auth, ctx) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
@@ -25,7 +27,7 @@ export const POST = withAuth(async (req, auth, ctx) => {
   if (!isCommentId(id)) return jsonError(404, "Comment not found");
 
   try {
-    const result = await reportComment(id, auth.user.id, validation.data);
+    const result = await reportComment(id, auth.user.id, validation.data, undefined, commentEffects);
     if (result.ok) return Response.json({ success: true });
     return result.reason === "not_found"
       ? jsonError(404, "Comment not found")

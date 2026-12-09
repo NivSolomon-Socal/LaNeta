@@ -1,5 +1,6 @@
 import { createComment, validateCreateComment } from "@laneta/core/comments";
 import { withAuth } from "@/lib/auth";
+import { commentEffects } from "@/lib/comment-effects";
 import { jsonError, readJson } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 
@@ -31,9 +32,8 @@ const CREATE_ERRORS = {
  * 500); a reply takes its parent's event fields; moderationNote is no longer
  * in the response.
  *
- * Not ported yet: AI moderation after posting (worker), +points for
- * commenting (rewards points writer), the comment:new socket event (worker),
- * PostHog "comment_posted".
+ * After posting: AI moderation job, +points, comment:new, PostHog
+ * "comment_posted", through commentEffects (wired later; no-op until then).
  */
 export const POST = withAuth(async (req, auth) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
@@ -49,7 +49,7 @@ export const POST = withAuth(async (req, auth) => {
   if (!validation.ok) return withHeaders(jsonError(400, validation.error), headers);
 
   try {
-    const result = await createComment(auth.user.id, validation.data);
+    const result = await createComment(auth.user.id, validation.data, undefined, commentEffects);
     if (!result.ok) {
       const [status, error] = CREATE_ERRORS[result.reason];
       return withHeaders(jsonError(status, error), headers);

@@ -11,6 +11,9 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+const effects = vi.hoisted(() => ({ queueModeration: vi.fn(), awardPoints: vi.fn(), emit: vi.fn(), track: vi.fn() }));
+vi.mock("@/lib/comment-effects", () => ({ commentEffects: effects }));
+
 const { POST } = await import("./route");
 
 let eventId: string;
@@ -145,5 +148,22 @@ describe("POST /api/comments", () => {
     // Counted per user, not per IP.
     signInAs(other.clerkId);
     expect((await postComment({ eventId, content: "mine" })).status).toBe(201);
+  });
+});
+
+describe("POST /api/comments side effects", () => {
+  beforeEach(() => Object.values(effects).forEach((fn) => fn.mockClear()));
+
+  it("runs the side effects after posting, none when refused", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    expect((await postComment({ eventId, content: "qué pendejada" })).status).toBe(400);
+    expect(effects.queueModeration).not.toHaveBeenCalled();
+
+    const { data } = (await (await postComment({ eventId, content: "hola" })).json()) as { data: { id: string } };
+    expect(effects.queueModeration).toHaveBeenCalledWith(data.id);
+    expect(effects.awardPoints).toHaveBeenCalledWith(expect.objectContaining({ userId: user.id, dedupKey: `comment:${data.id}` }));
+    expect(effects.emit).toHaveBeenCalledWith(`comments:${eventId}`, "comment:new", expect.anything());
+    expect(effects.track).toHaveBeenCalledWith(user.id, "comment_posted", expect.anything());
   });
 });

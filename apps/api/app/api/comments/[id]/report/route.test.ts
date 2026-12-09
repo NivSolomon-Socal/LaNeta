@@ -8,6 +8,9 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+const effects = vi.hoisted(() => ({ queueModeration: vi.fn(), awardPoints: vi.fn(), emit: vi.fn(), track: vi.fn() }));
+vi.mock("@/lib/comment-effects", () => ({ commentEffects: effects }));
+
 const { POST } = await import("./route");
 
 const report = (id: string, body: unknown, auth = true) =>
@@ -80,5 +83,19 @@ describe("POST /api/comments/:id/report", () => {
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ success: false, error: "Comment not found" });
     }
+  });
+});
+
+describe("POST /api/comments/:id/report side effects", () => {
+  beforeEach(() => Object.values(effects).forEach((fn) => fn.mockClear()));
+
+  it("sends comment_reported after a new report, nothing for a repeat", async () => {
+    const c = await newComment();
+    const reporter = await createTestUser();
+    signInAs(reporter.clerkId);
+    await report(c.id, { reason: "spam" });
+    expect((await report(c.id, { reason: "spam" })).status).toBe(409);
+    expect(effects.track).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenCalledWith(reporter.id, "comment_reported", { comment_id: c.id, reason: "spam" });
   });
 });

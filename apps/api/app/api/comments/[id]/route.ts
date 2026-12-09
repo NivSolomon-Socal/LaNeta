@@ -1,5 +1,6 @@
 import { deleteComment, getComment, isCommentId } from "@laneta/core/comments";
 import { withAuth } from "@/lib/auth";
+import { commentEffects } from "@/lib/comment-effects";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -33,8 +34,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
  * Changed: deleting an already removed reply no longer lowers its parent's
  * reply count again.
  *
- * Not ported yet: the comment:deleted socket event (worker), PostHog
- * "comment_deleted".
+ * After removing it: comment:deleted and PostHog "comment_deleted", through
+ * commentEffects (wired later; no-op until then).
  */
 export const DELETE = withAuth(async (_req, auth, ctx) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
@@ -42,7 +43,7 @@ export const DELETE = withAuth(async (_req, auth, ctx) => {
   if (!isCommentId(id)) return jsonError(404, NOT_FOUND);
 
   try {
-    const result = await deleteComment(id, auth.user);
+    const result = await deleteComment(id, auth.user, undefined, commentEffects);
     if (!result.ok) return result.reason === "not_found" ? jsonError(404, NOT_FOUND) : jsonError(403, "Not authorized");
     return Response.json({ success: true });
   } catch (error) {
