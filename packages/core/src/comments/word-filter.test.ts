@@ -88,6 +88,28 @@ describe("blocking", () => {
     expect(blocked(text)).toBe(true);
   });
 
+  // Joined-up forms: whole-word matching doesn't find a listed phrase inside one word.
+  it.each([
+    "laputamadre",
+    "LA PUTAMADRE ya",
+    "lareputamadre del árbitro",
+    "tuputamadre",
+    "putaqueteparió",
+    "hijadeputa",
+    "hijodelagranputa",
+    "chingadamadre",
+    "un verguero de goles",
+    "holyshit what a goal",
+    "this match is a shitshow",
+    "mothafucka",
+    "muthafuckin ref",
+    "filhodaputa",
+    "putaquepariu",
+    "vaisefoder",
+  ])("blocks the joined-up form %j", (text) => {
+    expect(blocked(text)).toBe(true);
+  });
+
   it("returns the entry that matched", () => {
     expect(findBannedWord("eres un pendejo", matcher)).toBe("pendej*");
     expect(findBannedWord("qué partido", matcher)).toBeNull();
@@ -136,6 +158,9 @@ describe("ordinary comments pass", () => {
     "There's a chink in their armour",
     "Imbecilidad total del VAR",
     "Golazo de Kike García",
+    "Qué vergüenza de defensa",
+    "Holy cow, what a save",
+    "Show de goles en el Azteca",
     "Le metió un puñal al Atlas en el 90",
     "Te mato con este pronóstico: 2-0",
     "Muérete de envidia, ganamos",

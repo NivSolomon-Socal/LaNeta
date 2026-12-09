@@ -46,6 +46,9 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
       "hijo de puta", "hija de puta", "hijos de puta", "hijas de puta", "hijo de perra", "hija de perra",
       "hijos de perra", "hijo de su puta madre", "hijueput*", "hijoput*", "hijodeput*", "jueputa",
       "hdp", "hdpm", "hpta", "ptm", "ptmr", "puta madre", "putamadre",
+      // Joined-up forms: whole-word matching doesn't find "puta madre" inside them.
+      "laputamadre", "lareputamadre", "reputamadre", "tuputamadre", "putaquetepario", "laputaquetepario",
+      "hijadeput*", "hijodelagranputa", "hijadelagranputa", "chingadamadre",
       "chinga tu madre", "chingatumadre", "chingue a su madre", "chinguen a su madre",
       "concha de tu madre", "concha tu madre", "concha de su madre", "concha de tu hermana",
       "conchetumare", "conchatumare", "conchesumadre", "ctm", "csm",
@@ -55,7 +58,7 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
       "puta", "putas", "put@", "puto", "putos", "putita", "putitas", "putito", "putazo", "putazos", "putiza",
       "putear", "puteada", "puteado", "putero", "putisima", "putisimo", "putona", "putonas",
       "chingad*", "chinga", "chingas", "chingar", "chingarte", "chingarse", "chingate", "chingues", "chinguen",
-      "verga", "vergas", "vergudo", "vergota", "vergotas", "vergazo", "vergazos", "a la verga", "alv",
+      "verga", "vergas", "verguero", "vergueros", "vergudo", "vergota", "vergotas", "vergazo", "vergazos", "a la verga", "alv",
       "coño", "coños", "panocha", "panochas",
       "chupame", "chupala", "chupamela", "chupenla", "chupaverga*", "chupapija*", "chupapito*",
       "mamala", "mamamela", "me la pelas", "me la mamas", "me la chupas", "pelame la verga",
@@ -86,7 +89,8 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
   en: {
     profanity: [
       "fuck*", "motherfuck*", "stfu", "gtfo", "shit", "shits", "shitty", "shithead*", "bullshit", "dipshit",
-      "horseshit", "piece of shit", "asshole*", "arsehole*", "bitch*", "son of a bitch", "sonofabitch",
+      "horseshit", "holyshit", "shitshow", "shithole", "shitholes", "batshit", "apeshit", "chickenshit",
+      "mothafuck*", "muthafuck*", "piece of shit", "asshole*", "arsehole*", "bitch*", "son of a bitch", "sonofabitch",
       "cunt*", "dickhead*", "cocksucker*", "pussy", "pussies", "whore*", "slut*",
       "bastard", "bastards", "twat*", "wanker*", "jackass", "dumbass*", "retard", "retards", "retarded", "cuck", "cucks",
     ],
@@ -102,8 +106,8 @@ const LIST: Record<Language, Record<string, readonly string[]>> = {
   },
   pt: {
     profanity: [
-      "caralho", "filho da puta", "filha da puta", "fdp", "vai se foder", "vai tomar no cu", "tomar no cu",
-      "foda-se", "fodase", "buceta", "bucetas", "arrombado", "arrombada", "cuzao", "merda", "puta que pariu",
+      "caralho", "filho da puta", "filha da puta", "filhodaputa", "filhadaputa", "fdp", "vai se foder", "vai tomar no cu", "tomar no cu",
+      "vaisefoder", "vaitomarnocu", "foda-se", "fodase", "buceta", "bucetas", "arrombado", "arrombada", "cuzao", "merda", "puta que pariu", "putaquepariu",
     ],
     slurs: ["viado", "viados"],
   },
