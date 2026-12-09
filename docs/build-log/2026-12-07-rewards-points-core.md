@@ -7,7 +7,7 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `a607cd4` Merge origin/main into rewards-points-core (#61) |
+| **Last logged commit** | `9d15efe` Merge origin/main into rewards-points-core |
 | **Tests** | db 2, redis 38, core 398, api 296 (2026-12-09) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
@@ -130,6 +130,12 @@ Old code (legacy map plus reading the files):
 - Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+### 2026-12-09: main merged in again (remove-daily-stats)
+- **Why:** `remove-daily-stats` merged into `main`, so this branch showed a conflict on GitHub. **Asked by:** the user ("resolve conflicts in #32", while preparing the Tremendous test branch).
+- **Changed:** nothing in this step's code. One conflict, in `docs/architecture/current-architecture.md` (five places): kept both sides. The branch's rewards additions stay; `main`'s removal of `DailyStats` and `TelegramDailyStats` comes in, so the counts are 32 models, 25 enums, 33 migrations (new migration `20261209120000_remove_daily_stats`), and the in-flight row for the admin-core PR uses `main`'s wording (no trends).
+- **Commits:** `9d15efe` Merge origin/main into rewards-points-core
+- **Checked:** type-check (all workspaces) and all tests (db 2, redis 38, core 398, api 296) pass; no code references to the dropped models remain.
+
 ### 2026-12-09: main merged in again (#61)
 - **Why:** #61 (onboarding Postman collection) merged into `main`, so #32 showed a conflict. **Asked by:** the user ("yes" to merging `main` in and fixing the conflict).
 - **Changed:** nothing in this step's code. One conflict in `docs/build-log/README.md`: both branches added row 33; kept both, rewards social tasks 33 (2026-12-08), onboarding Postman 34 (2026-12-09).
