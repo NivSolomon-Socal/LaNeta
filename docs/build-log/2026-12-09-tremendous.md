@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 draft PR open for review (stacked on #32) |
+| **Status** | 🟡 draft PR open |
 | **Branch** | `tremendous` (created from `tremendous-core`, which holds the core's first commits and stays until the user decides to delete it) |
-| **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `rewards-points-core`, draft for review only; never merged into the base. Moves to `main` after #32 merges (merge commit), then `main` is merged in |
+| **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `main` (draft; was → `rewards-points-core` until 2026-12-09) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `d811860` Merge origin/rewards-points-core into tremendous |
-| **Tests** | db 2, redis 38, core 582, api 364 (2026-12-09) |
-| **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
-| **Stacked on** | `rewards-points-core` (#32) |
+| **Last logged commit** | `f04cafb` tremendous: architecture, MIGRATION.md and build-log index - on main, not stacked |
+| **Tests** | db 2, redis 38, core 425, api 313 (2026-12-09, on `main`) |
+| **Depends on** | db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete), email (Resend sender): all on `main`. In production, claims come from rewards-points-core's claim route (#32); the code doesn't need it |
+| **Stacked on** | was stacked on `rewards-points-core` (#32); rebuilt on `main` 2026-12-09 |
 
 ## Why
 When a player claims a reward station, an admin approves it and a gift card is paid out through Tremendous. In laneta-server this is `services/tremendous/*` (about 1,100 lines), and it had gaps: a missed webhook recovered by the sync job left the station unfulfilled and sent no email; late webhook events could move an order backwards; a dead order blocked a new claim; the webhook route answered 200 before storing the event. This step ports the whole feature to one branch: the logic in `@laneta/core/tremendous` with those fixed, `POST /api/webhooks/tremendous`, the 11 Tremendous admin routes, the "reward delivered" email, and the stuck-order sweep as a function. The cron job and the socket events wait for `apps/worker` (PR #34, not merged).
@@ -136,11 +136,37 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The delivered email is sent directly through Resend, not queued, because the email queue isn't on `main` (2026-12-09).
 - Webhook events that finish with a handler error also answer 500, so Tremendous retries them (2026-12-09).
 - The audit log is left out until admin-core lands (2026-12-09).
-- A single `tremendous` branch instead of three (core, webhook and admin, cron), stacked on #32 only; the worker pieces follow after #34 (the user chose this, 2026-12-09).
+- A single `tremendous` branch instead of three (core, webhook and admin, cron); the worker pieces follow after #34 (the user chose this, 2026-12-09). It was stacked on #32 at first; the user had it rebuilt on `main` the same day.
+- On `main`: a local `Tx` alias and an inline points format in the `reject` route instead of rewards' `Tx` and `formatClaim` (about 10 duplicated lines, to fold back into #32's once both are on `main`); test helpers that reuse the 100-point station or create it with the rewards seed's exact values (2026-12-09).
 - `fetch` instead of axios, to add no dependency (2026-12-09).
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-09: rebuilt on `main` (no longer stacked on #32)
+- **Why:** the code needs nothing from #32 except a type, one format helper and test helpers, so it can be reviewed and merged on its own. **Asked by:** the user ("move tremendous to main", then option A: decouple).
+- **Changed:** the 17 own commits cherry-picked onto `main` (`fcaec38`); the merge of `rewards-points-core` dropped. Code: `tremendous/tx.ts` (local `Tx`), own test helpers in `tremendous/test-utils.ts` (users; the 100-point station reused or created with the seed's values), the `reject` route formats the claim's points itself. Shared docs rebuilt from `main`'s versions plus the Tremendous parts (the cherry-picks had carried #32's rewards docs along). Status table, Calls and Open issues updated. PR #62 retargeted to `main`.
+- **Commits:** old → new hashes after the cherry-pick:
+  - `8d1af52` → `c483cba`
+  - `cd1f241` → `6c33e64`
+  - `fe1290d` → `e2eecd2`
+  - `bcdf186` → `39ff0e9`
+  - `1772979` → `30dc112`
+  - `fb3179b` → `7b14666`
+  - `6093926` → `a55e87c`
+  - `871d701` → `57351df`
+  - `e3f6ce7` → `a4266d0`
+  - `bf8ad3a` → `a44812f`
+  - `c0fc7f7` → `f250589`
+  - `6c1501e` → `5731c4d`
+  - `2c19ba8` → `480020e`
+  - `35d78fb` → `27eafb6`
+  - `af042ed` → `507c0d3`
+  - `0dbf357` → `97f3f6a`
+  - `bdb7257` → `c7658fd`
+  - new: `e2ba71d` tremendous: build on main without the rewards branch; `f04cafb` tremendous: architecture, MIGRATION.md and build-log index - on main, not stacked
+- **Tests:** on `main`: db 2, redis 38, core 425, api 313 (before, on #32: core 582, api 364, which included #32's own tests). The Tremendous core (149) and route (59) tests also pass on a fresh empty database (`laneta_test_tremendous_fresh`, dropped after).
+- **Checked:** type-check (5 workspaces), all tests, build: all pass. The code files are identical to the stacked branch's apart from the four decoupling edits.
+
 ### 2026-12-09: rewards-points-core merged in (admin rewards)
 - **Why:** #32 moved on while this branch was in review (the 14 other admin rewards routes, `email_reply` turned off, a feedback description fix), so the review PR showed a conflict. **Asked by:** the user ("go ahead", merging #32 into this branch).
 - **Changed:** nothing in this step's code. Conflicts only in `MIGRATION.md` (the Admin rewards row: 14 routes on #32 plus the 11 payout routes here; the Schedulers row: daily stats removal plus the sweep note) and the architecture doc (both sides kept; 32 models, 25 enums, 34 migrations). The merged branch has all 25 admin rewards routes; the file paths didn't overlap, so no code conflicts. Not done: using #32's `noopRewardsAudit` hook in the payout routes (the user hasn't decided).
@@ -208,22 +234,23 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 | `apps/api/app/api/admin/rewards/**/route.ts`, `apps/api/lib/tremendous-admin.ts` | Admin routes and their wrapper |
 | `packages/core/src/tremendous/*.test.ts`, `test-utils.ts`, `apps/api/test/tremendous.ts`, route tests | Tests |
 - Commits, oldest first:
-  - `8d1af52` 2026-12-09 tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
-  - `cd1f241` 2026-12-09 tremendous-core: build log - first version
-  - `fe1290d` 2026-12-09 tremendous-core: architecture - @laneta/core/tremendous
-  - `bcdf186` 2026-12-09 tremendous-core: MIGRATION.md - Tremendous core on the branch
-  - `1772979` 2026-12-09 tremendous-core: build log - architecture and tracker commits recorded
-  - `fb3179b` 2026-12-09 tremendous: webhook route, 11 admin routes, delivered email, stuck-order sweep
-  - `6093926` 2026-12-09 tremendous: architecture - webhook route, admin routes, delivered email
-  - `871d701` 2026-12-09 tremendous: MIGRATION.md - webhook and 11 admin routes on the branch
-  - `e3f6ce7` 2026-12-09 tremendous: build log - webhook route, admin routes, delivered email
-  - `bf8ad3a` 2026-12-09 tremendous: balance check skipped for a non-MXN funding source
-  - `2c19ba8` 2026-12-09 tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
-  - `35d78fb` 2026-12-09 tremendous: build log and architecture - real sandbox run, real payload shape
-  - `d811860` 2026-12-09 merge: Merge origin/rewards-points-core into tremendous
+  - `c483cba` 2026-12-09 tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
+  - `6c33e64` 2026-12-09 tremendous-core: build log - first version
+  - `e2eecd2` 2026-12-09 tremendous-core: architecture - @laneta/core/tremendous
+  - `39ff0e9` 2026-12-09 tremendous-core: MIGRATION.md - Tremendous core on the branch
+  - `30dc112` 2026-12-09 tremendous-core: build log - architecture and tracker commits recorded
+  - `7b14666` 2026-12-09 tremendous: webhook route, 11 admin routes, delivered email, stuck-order sweep
+  - `a55e87c` 2026-12-09 tremendous: architecture - webhook route, admin routes, delivered email
+  - `57351df` 2026-12-09 tremendous: MIGRATION.md - webhook and 11 admin routes on the branch
+  - `a4266d0` 2026-12-09 tremendous: build log - webhook route, admin routes, delivered email
+  - `a44812f` 2026-12-09 tremendous: balance check skipped for a non-MXN funding source
+  - `480020e` 2026-12-09 tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
+  - `27eafb6` 2026-12-09 tremendous: build log and architecture - real sandbox run, real payload shape
+  - `e2ba71d` 2026-12-09 tremendous: build on main without the rewards branch
+  - `f04cafb` 2026-12-09 tremendous: architecture, MIGRATION.md and build-log index - on main, not stacked
 
 ## Verification
-`pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 547, api 355, all passing (2026-12-09); `next build` succeeds.
+On `main` (2026-12-09, after the rebuild): `pnpm lint`, `pnpm test` (db 2, redis 38, core 425, api 313) and `pnpm build` pass; the Tremendous core and route tests also pass on a fresh empty database.
 
 **Real sandbox run (2026-12-09)**, local API on port 4010, ngrok, a scratch database `laneta_tremendous`, Tremendous's testflight sandbox (funding source in USD, balance 100,000; campaign with MXN products), an admin through Clerk's dev instance:
 - `GET /tremendous/balance`: 100,000 USD, as Tremendous reports.
@@ -236,7 +263,8 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 Not exercised live: approve-send and reject of a pending approval (this sandbox account has no approval step), the sweep function (no order was old enough; it uses the same `syncOrderStatus` that resync proved), 403 for a non-admin and the rate limit (covered by the route tests), and a failed delivery.
 
 ## Open issues & follow-ups
-- Stacked on `rewards-points-core` (#32): no PR until #32 is merged with a **merge commit**, then `main` is merged in.
+- When #32 and this branch are both on `main`: use rewards' `Tx` and `formatClaim` instead of the local copies.
+- The admin app finds claims to approve through `GET /api/admin/rewards/claims`, which is in #32: payouts work end to end once both are merged.
 - The 30-minute cron job and the socket events: a follow-up branch after `apps/worker` (#34) merges. `runStuckOrderSweep` is ready for the cron to call.
 - The audit log entry for each admin action: with admin-core (#33).
 - Debit and refund of points on claim and reject: waiting for the user.
