@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `user-profile` |
 | **PR** | [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) → `main` (retargeted from `onboarding` on 2026-12-06, after #20 merged) |
-| **Dates** | started 2026-12-01 |
+| **Dates** | started 2026-12-01 · merged 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `de9251a` user-profile: architecture - PATCH /me calls Clerk before the transaction |
 | **Tests** | db 2, redis 38, core 276, api 254 (2026-12-08) |
@@ -65,6 +65,11 @@ Port the rest of `laneta-server/routes/user.js`, and make user sync survive a br
 - **Verification (2026-12-03):** `pnpm lint`, `pnpm test`, `pnpm build` green. 233 tests: db 2, core 128, api 103. Leftover scan clean.
 
 ## Changelog
+
+### 2026-12-08: merged in #7
+- **Why:** PR [#7](https://github.com/NivSolomon-Socal/LaNeta/pull/7) was merged into `main` (merge commit `ddd457f`, 2026-12-08 14:08 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-08: `PATCH /me` calls Clerk before opening the transaction
 - **Why:** the Clerk call ran inside the database transaction, so each name change held the user's row lock and a pooled connection for the whole Clerk round trip (up to 5s with retries). Calling Clerk first keeps the transaction to a few milliseconds, which is faster and lets the database take more writes. **Asked by:** the user ("open db transactions after u make the clerk call").
