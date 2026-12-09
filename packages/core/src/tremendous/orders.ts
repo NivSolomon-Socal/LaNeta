@@ -107,7 +107,9 @@ export async function getBalance(deps: Deps = {}): Promise<Balance> {
 /**
  * Fails with 402 when the balance can't cover the amount plus 5%. A lookup
  * that fails is skipped (Tremendous refuses an unfunded order itself, with
- * the same 402). A balance in another currency than the order's is an error:
+ * the same 402). A balance in another currency than the order's (a USD
+ * funding source paying MXN rewards, which Tremendous converts) can't be
+ * compared with the amount, so the check is skipped and Tremendous decides.
  * laneta-server compared MXN amounts to a balance it assumed was USD.
  * Never call this inside a database transaction: it can wait on the network.
  */
@@ -121,7 +123,8 @@ export async function ensureSufficientBalance(amount: number, deps: Deps = {}): 
   }
   if (balance.currency === null) return;
   if (balance.currency !== ORDER_CURRENCY) {
-    throw new TremendousError(`Tremendous funding source is in ${balance.currency}, rewards are paid in ${ORDER_CURRENCY}`, 500);
+    console.warn(`[tremendous] balance check skipped: the funding source is in ${balance.currency}, rewards are paid in ${ORDER_CURRENCY}`);
+    return;
   }
   const requiredCents = Math.ceil(amount * 100 * BALANCE_MARGIN);
   if (balance.availableCents < requiredCents) {

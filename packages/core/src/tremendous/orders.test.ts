@@ -111,10 +111,11 @@ describe("balance", () => {
     await expect(ensureSufficientBalance(100, { client })).resolves.toBeUndefined();
   });
 
-  it("a balance in another currency is an error; an unknown currency or a failed lookup is skipped", async () => {
+  it("a balance in another currency (USD paying MXN rewards), an unknown currency or a failed lookup is skipped: Tremendous decides", async () => {
     const client = fakeClient();
-    client.get.mockResolvedValue(fundingSource({ available_cents: 9_999_999, currency_code: "USD" }));
-    await expect(ensureSufficientBalance(100, { client })).rejects.toMatchObject({ statusCode: 500, message: expect.stringContaining("USD") });
+    client.get.mockResolvedValue(fundingSource({ available_cents: 1, currency_code: "USD" }));
+    await expect(ensureSufficientBalance(100, { client })).resolves.toBeUndefined();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("funding source is in USD"));
 
     clearBalanceCache();
     client.get.mockResolvedValue(fundingSource({ available_cents: 1 }));
