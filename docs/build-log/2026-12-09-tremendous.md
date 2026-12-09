@@ -7,7 +7,7 @@
 | **PR** | none: stacked on #32, no PR until it merges |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `2c19ba8` tremendous: read the real webhook payload shape (payload.meta, resource, uuid) |
+| **Last logged commit** | `35d78fb` tremendous: build log and architecture - real sandbox run, real payload shape |
 | **Tests** | db 2, redis 38, core 547, api 355 (2026-12-09) |
 | **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
 | **Stacked on** | `rewards-points-core` (#32) |
@@ -145,7 +145,9 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - **Why:** the user supplied a sandbox key, so the feature ran against the real Tremendous sandbox for the first time (local API, ngrok, a webhook registered through the API, a Clerk-authenticated admin). The real events differ from what the first version assumed. **Asked by:** the user.
 - **Found:** Tremendous sends `{ uuid, event, payload: { meta, resource: { id, type } }, created_utc }`: the order is under `payload.meta`, not `payload.order`; the event id is `uuid`; a `REWARDS.*` event has an empty `meta` and only the `resource` id. The first version matched real events only by luck (the resource fallback). Also: this sandbox account has no approval step, so orders are created already `EXECUTED`, and `ORDERS.CREATED` still fired, which the first version would have turned into `pending_approval` if it won a race with our own save.
 - **Changed:** `handleWebhookEvent` reads the order from `payload.meta` for an `orders` resource and the reward from it for a `rewards` resource (matching by order id, reward id or external id; the first reward id of an order event fills in `tremendousRewardId`); `webhookEventId` uses `uuid`; an `ORDERS.CREATED` takes its state from the order in the event; the order statuses `PENDING APPROVAL` and `PENDING INTERNAL PAYMENT APPROVAL` map to `pending_approval`. Design: Webhooks.
-- **Commits:** `2c19ba8` tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
+- **Commits:**
+  - `2c19ba8` tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
+  - `35d78fb` tremendous: build log and architecture - real sandbox run, real payload shape
 - **Tests:** core 541 → 547 (real-payload cases in `webhook.test.ts`: uuid id, external-id match and ids filled in before our save, executed order is approved, approval-needed order, a late `ORDERS.CREATED`, empty-meta delivery by reward id; mappers 2); api 354 → 355 (a webhook in the real shape through the route).
 - **Checked:** lint and all tests (db 2, redis 38, core 547, api 355); the live run below.
 
@@ -205,6 +207,7 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
   - `e3f6ce7` 2026-12-09 tremendous: build log - webhook route, admin routes, delivered email
   - `bf8ad3a` 2026-12-09 tremendous: balance check skipped for a non-MXN funding source
   - `2c19ba8` 2026-12-09 tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
+  - `35d78fb` 2026-12-09 tremendous: build log and architecture - real sandbox run, real payload shape
 
 ## Verification
 `pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 547, api 355, all passing (2026-12-09); `next build` succeeds.
