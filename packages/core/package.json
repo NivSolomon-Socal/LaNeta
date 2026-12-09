@@ -11,7 +11,8 @@
     "./email-events": "./src/email-events/index.ts",
     "./realtime": "./src/realtime/index.ts",
     "./email-queue": "./src/email-queue/index.ts",
-    "./hot-games": "./src/hot-games/index.ts"
+    "./hot-games": "./src/hot-games/index.ts",
+    "./odds-watchlist": "./src/odds-watchlist/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
