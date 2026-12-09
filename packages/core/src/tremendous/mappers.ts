@@ -58,6 +58,8 @@ export function mapOrderPayloadToStatus(order: RemoteOrder | null | undefined): 
       return "order_failed";
     case "PENDING":
     case "PENDING_APPROVAL":
+    case "PENDING APPROVAL":
+    case "PENDING INTERNAL PAYMENT APPROVAL":
       return "pending_approval";
     default:
       return null;

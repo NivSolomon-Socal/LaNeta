@@ -180,6 +180,76 @@ describe("handleWebhookEvent", () => {
   });
 });
 
+// The shapes below are what Tremendous's sandbox really sent on 2026-12-09:
+// { uuid, event, payload: { meta, resource: { id, type } }, created_utc }.
+describe("real Tremendous payloads", () => {
+  const realCreated = (over: { orderId: string; rewardId: string; externalId: string; status?: string; approval?: object }) => ({
+    uuid: "ba729742-21e3-4965-9a32-0e8178cf1125",
+    event: "ORDERS.CREATED",
+    payload: {
+      meta: {
+        id: over.orderId,
+        status: over.status ?? "EXECUTED",
+        channel: "API",
+        ...(over.approval ? { approval: over.approval } : {}),
+        payment: { fees: 0, total: 5.05, discount: 0, subtotal: 5.05, currency_code: "USD" },
+        rewards: [{ id: over.rewardId, value: { denomination: 100, currency_code: "MXN" }, delivery: { method: "EMAIL", status: "PENDING" }, order_id: over.orderId }],
+        campaign_id: "KX3XKZ5DJJVD",
+        external_id: over.externalId,
+      },
+      resource: { id: over.orderId, type: "orders" },
+    },
+    created_utc: "2026-12-09T14:02:59Z",
+  });
+  const realDelivered = (rewardId: string) => ({
+    uuid: "3b1a3d29-3156-47b0-bd70-625f580a8827",
+    event: "REWARDS.DELIVERY.SUCCEEDED",
+    payload: { meta: {}, resource: { id: rewardId, type: "rewards" } },
+    created_utc: "2026-12-09T14:03:13Z",
+  });
+
+  it("the event id is the payload's uuid", () => {
+    expect(webhookEventId(realDelivered("R"), "raw")).toBe("3b1a3d29-3156-47b0-bd70-625f580a8827");
+    expect(webhookEventId({ id: "a", uuid: "b" }, "raw")).toBe("a");
+  });
+
+  it("an ORDERS.CREATED that beats our own save matches by external id, fills in the real ids, and an executed order is approved, not 'pending approval'", async () => {
+    const { order } = await setup("creating", { tremendousOrderId: "pending:ext-real", externalId: "ext-real" });
+    const result = await handleWebhookEvent(realCreated({ orderId: "ORD_REAL_1", rewardId: "REW_REAL_1", externalId: "ext-real" }), db);
+    expect(result).toMatchObject({ status: "applied", outcome: { changed: true, previousStatus: "creating" } });
+    expect(await orderRow(order.id)).toMatchObject({
+      status: "approved",
+      tremendousOrderId: "ORD_REAL_1",
+      tremendousRewardId: "REW_REAL_1",
+      lastWebhookEvent: "ORDERS.CREATED",
+    });
+  });
+
+  it("an ORDERS.CREATED for an order that needs approval is pending_approval", async () => {
+    const { order } = await setup("creating", { tremendousOrderId: "pending:ext-real-2", externalId: "ext-real-2" });
+    await handleWebhookEvent(
+      realCreated({ orderId: "ORD_REAL_2", rewardId: "REW_REAL_2", externalId: "ext-real-2", status: "PENDING APPROVAL", approval: { id: "APR_1", status: "pending" } }),
+      db,
+    );
+    expect((await orderRow(order.id)).status).toBe("pending_approval");
+  });
+
+  it("an ORDERS.CREATED arriving after the order was saved and approved changes nothing", async () => {
+    const { order } = await setup("approved", { tremendousOrderId: "ORD_REAL_3", tremendousRewardId: "REW_REAL_3", externalId: "ext-real-3" });
+    const result = await handleWebhookEvent(realCreated({ orderId: "ORD_REAL_3", rewardId: "REW_REAL_3", externalId: "ext-real-3" }), db);
+    expect(result).toMatchObject({ outcome: { changed: false } });
+    expect(await orderRow(order.id)).toMatchObject({ status: "approved", lastWebhookEvent: "ORDERS.CREATED" });
+  });
+
+  it("a REWARDS.DELIVERY.SUCCEEDED with an empty meta is matched by the reward resource id", async () => {
+    const { station, order } = await setup("approved", { tremendousRewardId: "REW_REAL_4" });
+    const result = await handleWebhookEvent(realDelivered("REW_REAL_4"), db);
+    expect(result).toMatchObject({ status: "applied", outcome: { changed: true, claim: { userStationId: station.id } } });
+    expect((await orderRow(order.id)).status).toBe("delivered");
+    expect((await stationRow(station.id)).status).toBe("fulfilled");
+  });
+});
+
 describe("recordAndProcessWebhook", () => {
   it("stores the event, processes it and marks it processed", async () => {
     const { order } = await setup("approved", { tremendousOrderId: "ORD_R1" });

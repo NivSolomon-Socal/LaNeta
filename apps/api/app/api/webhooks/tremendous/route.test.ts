@@ -103,6 +103,18 @@ describe("POST /api/webhooks/tremendous", () => {
     expect(delivered.sent).toEqual([{ to: player.email, subject: "Tu recompensa está en camino", idempotencyKey: `reward_delivered:${order.id}` }]);
   });
 
+  it("accepts the shape Tremendous really sends: a uuid, and the order or reward only under payload.meta / payload.resource", async () => {
+    const { player, station, order } = await approvedOrder();
+    await testDb.tremendousOrder.update({ where: { id: order.id }, data: { tremendousRewardId: "REW_REAL" } });
+    const uuid = `evt_test_${randomUUID()}`;
+    const res = await POST(request({ uuid, event: "REWARDS.DELIVERY.SUCCEEDED", payload: { meta: {}, resource: { id: "REW_REAL", type: "rewards" } }, created_utc: "2026-12-09T14:03:13Z" }));
+    expect(res.status).toBe(200);
+    expect((await testDb.tremendousWebhookEvent.findUniqueOrThrow({ where: { eventId: uuid } })).processedAt).toBeInstanceOf(Date);
+    expect((await testDb.tremendousOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe("delivered");
+    expect((await testDb.userStation.findUniqueOrThrow({ where: { id: station.id } })).status).toBe("fulfilled");
+    expect(delivered.sent.map((e) => e.to)).toEqual([player.email]);
+  });
+
   it("the same event again is a duplicate: 200, nothing changes, no second email", async () => {
     const { orderId } = await approvedOrder();
     const payload = deliveredEvent(orderId);
