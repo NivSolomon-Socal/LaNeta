@@ -1,4 +1,4 @@
-# Admin core: users, stats, trends, audit log and search
+# Admin core: users, stats, audit log and search
 
 | | |
 |---|---|
@@ -6,10 +6,10 @@
 | **Branch** | `admin-core` |
 | **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-08 |
-| **Last logged commit** | `5a416ad` admin-core: admin actions get their own rate-limit bucket |
-| **Tests** | db 2, redis 38, core 299, api 272 (2026-12-08, with `main` at `ddd457f` merged in) |
-| **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`, `DailyStats`), all on `main`. Independent of every open PR |
+| **Last updated** | 2026-12-09 |
+| **Last logged commit** | `2bd4bcd` admin-core: architecture - trends route removed |
+| **Tests** | db 2, redis 38, core 298, api 272 (2026-12-09) |
+| **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
 ## Why
 The admin back office still talks to laneta-server for everything. User management, the dashboard stats and the audit log are its core and need nothing that isn't on `main`. The old code also hard-deleted users (the new API soft-deletes everywhere) and wrote audit rows after the fact, fire-and-forget.
@@ -36,7 +36,8 @@ Old code (legacy map plus reading `routes/admin.js`, `utils/adminFilters.js`, `s
 ## Non-goals
 - The rest of `routes/admin.js`: email logs/stats/suppress/test (with email), watchlist stats, hot games (with sports), notifications and system health (worker), comment moderation (with comments). Reports and support tickets are gone for good.
 - Admin rewards, campaigns, segments, email templates.
-- The engagement `segment`, the `audit:action` socket event, `onlineUsers`, the daily stats snapshot job (worker).
+- The engagement `segment`, the `audit:action` socket event, `onlineUsers`.
+- `GET /stats/trends` and the daily stats snapshot: removed from the new system with `DailyStats` (user's decision, 2026-12-09).
 
 ## Anti-goals
 - A deleted user showing up in a list, search, stats or detail. Tested.
@@ -57,7 +58,6 @@ All routes use `withRole([...], handler, { allowApiKey: true })`; role and delet
 | `PATCH /users/:id/preferences` | `{ alerts, sportsAlerts, weeklyDigest, promotions }` | 400 `No valid preference fields provided`, 404, 500 `Failed to update preferences` |
 | `DELETE /users/:id` | `{ success: true }` | 400 `Cannot delete yourself`, 400 `Cannot delete admin users`, 404, 502 `Failed to delete user from auth provider`, 500 `Failed to delete user` |
 | `GET /stats` | the 9 old keys, `onlineUsers: 0` | 500 `Failed to get stats` |
-| `GET /stats/trends` | `{ days, snapshots }` (7–365, default 30) | 500 `Failed to get stats trends` |
 | `GET /audit-log` | `{ total, page, limit, totalPages, logs }` or CSV | 500 `Failed to get audit log` |
 | `GET /search` | `{ users }` (2+ characters, top 5) | 500 `Failed to search` |
 
@@ -67,7 +67,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - `filters.ts`: `parseList`, `parseBool`, `parseDateRange`, `parseSort`, `parseAdminPaging`, `wantsCsv` (laneta-server's rules). `csv.ts`: `toCsv`, `csvFilename`.
 - `users.ts`: every query filters `status: "ACTIVE"`. Role, ban and preferences run in one transaction with `recordAdminAction`. Role changes take `pg_advisory_xact_lock('admin:roles')` and refuse to demote the last active superadmin (`canDemoteSuperadmin`). Delete: `checkUserDelete`, the route deletes the Clerk account, then `softDeleteUser` (`deleteUserByClerkId`, then the audit row; a webhook that got there first is fine).
 - `audit.ts`: `recordAdminAction(db | tx, actor, { action, targetId, targetType, details })`; `listAuditLog` with filters, an `{ email: "internal", firstName: "Internal" }` stand-in for rows without an admin, and CSV.
-- `stats.ts`: `getAdminStats` (active users; filtered relation counts per subscription), `getStatsTrends`.
+- `stats.ts`: `getAdminStats` (active users; filtered relation counts per subscription).
 - `apps/api/lib/admin.ts`: `adminActor` (user id or null for the API key, IP from `auditIp`: `X-Real-IP`, with the last `X-Forwarded-For` entry only outside production), `withAdminRateLimit` (sensitive limit per admin under `admin:<id>`, API key not counted), `csvResponse`, `readJson`, `routeId`.
 - The Clerk delete runs through `withClerkRetry` (3 tries on 429, 5xx or network errors); a retry that gets 404 means the first try went through.
 - `csv.ts` prefixes text starting with `=`, `+`, `-`, `@`, tab or CR with `'` (spreadsheet formula injection).
@@ -96,6 +96,14 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Admin actions counted in their own `admin:<id>` bucket, not the `user:<id>` one `PATCH /api/user/me` uses (2026-12-08).
 
 ## Changelog
+### 2026-12-09: trends route removed with DailyStats
+- **Why:** the user removed the daily stats snapshot and the `DailyStats` table from the new system (dropped on `remove-daily-stats`). The route only read that table, and would stop compiling once the model is gone. **Asked by:** the user.
+- **Changed:** `GET /api/admin/stats/trends` (`{ days, snapshots }`) → removed, so it falls through to the 404. `getStatsTrends` removed from `@laneta/core/admin`. 10 → 9 admin routes. The admin app's trends chart has no backend.
+- **Commits:** `e8dbf60` admin-core: remove GET /api/admin/stats/trends (DailyStats is being dropped); `2bd4bcd` admin-core: architecture - trends route removed
+- **Files:** `apps/api/app/api/admin/stats/trends/route.ts` (deleted), `packages/core/src/admin/{stats,index}.ts`, `packages/core/src/admin/audit-stats.test.ts`, `apps/api/app/api/admin/routes.test.ts`, `MIGRATION.md`, `docs/architecture/current-architecture.md`.
+- **Tests:** core 299 → 298 (trends clamp test removed); api 272 (the trends assertion removed from the stats/audit/search test).
+- **Checked:** `pnpm lint` core and api ✅; `pnpm test` core 298, api 272 ✅.
+
 ### 2026-12-08: admin rate-limit bucket separated
 - **Why:** checking the rate limit and retries after user-profile merged: `PATCH /api/user/me` counts its sensitive limit under `user:<id>`, the same key admin role changes and deletes used, so an admin's profile edits and admin actions shared one 10-a-minute limit (laneta-server shared one per-IP bucket across every sensitive route; the later admin features, campaigns and segments with ~30 sensitive routes, would make that worse). **Asked by:** the user ("make the admin bucket change and relevant fixes").
 - **Changed:** `withAdminRateLimit` counts under `admin:<id>` (`adminRateLimitKey`). Same limit, same routes, API key still not counted.
@@ -151,7 +159,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 |---|---|
 | `packages/core/src/admin/users.ts` | list, CSV, detail, role, ban, preferences, delete, search |
 | `packages/core/src/admin/audit.ts` | audit writer and reader |
-| `packages/core/src/admin/stats.ts` | stats and trends |
+| `packages/core/src/admin/stats.ts` | stats |
 | `packages/core/src/admin/filters.ts`, `csv.ts` | query parsing, CSV |
 | `apps/api/lib/admin.ts` | actor, CSV response, body and id helpers |
 | `apps/api/app/api/admin/**/route.ts` | the 10 routes |
@@ -172,6 +180,8 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `b6c01d0` 2026-12-08 Merge origin/main into admin-core
   - `ff173f4` 2026-12-08 admin-core: build log - main merged in again, PR description updated
   - `5a416ad` 2026-12-08 admin-core: admin actions get their own rate-limit bucket
+  - `e8dbf60` 2026-12-09 admin-core: remove GET /api/admin/stats/trends (DailyStats is being dropped)
+  - `2bd4bcd` 2026-12-09 admin-core: architecture - trends route removed
 
 ## Verification
 - `pnpm lint`, `pnpm test` (db 2, redis 38, core 299, api 272) and `pnpm build` pass.
@@ -179,7 +189,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Not checked against the real admin app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker), trends data (snapshot job in the worker).
+- The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker).
 - Clerk SDK calls have no request timeout (all callers; fix in `lib/clerk.ts` on its own branch).
 - Found in review, not changed: the delete's staff check runs before the Clerk call, outside a transaction (a target promoted at that moment is still deleted in Clerk); the delete's audit row is written after the soft delete, not with it; audit-log `search` and `adminId` can't select API key ("Internal") rows; a ban only blocks the API, so the worker's sockets and the Telegram bot must check `isBanned` when they move.
 - The rest of `routes/admin.js` (see the tracker).
