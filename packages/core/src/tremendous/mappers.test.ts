@@ -61,12 +61,15 @@ describe("mapOrderPayloadToStatus", () => {
     ["FAILED", "order_failed"],
     ["PENDING", "pending_approval"],
     ["pending_approval", "pending_approval"],
+    ["PENDING APPROVAL", "pending_approval"],
+    ["PENDING INTERNAL PAYMENT APPROVAL", "pending_approval"],
   ])("order status %s → %s", (status, expected) => {
     expect(mapOrderPayloadToStatus({ status })).toBe(expected);
   });
 
   it("null for an unknown order status", () => {
     expect(mapOrderPayloadToStatus({ status: "WEIRD" })).toBeNull();
+    expect(mapOrderPayloadToStatus({ status: "CART" })).toBeNull();
     expect(mapOrderPayloadToStatus({})).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, prisma, type PrismaClient, type TremendousWebhookEvent } from "@laneta/db";
 import { getWebhookSecret } from "./config";
 import { TremendousError } from "./errors";
-import { mapEventToStatus, type RemoteOrder } from "./mappers";
+import { mapEventToStatus, mapOrderPayloadToStatus, type RemoteOrder } from "./mappers";
 import { applyOrderStatus, type StatusOutcome } from "./status";
 
 export const SIGNATURE_HEADER = "tremendous-webhook-signature";
@@ -19,10 +19,14 @@ export function verifyWebhookSignature(rawBody: string | Buffer, header: string 
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** The payload's own id, else a hash of the body, so a resend of the same body is still recognised. */
+/**
+ * The event's own id (`uuid` in real Tremendous events; `id` in older shapes),
+ * else a hash of the body, so a resend of the same body is still recognised.
+ */
 export function webhookEventId(payload: unknown, rawBody: string | Buffer): string {
-  const id = (payload as { id?: unknown } | null)?.id;
-  return typeof id === "string" && id ? id : createHash("sha256").update(rawBody).digest("hex");
+  const p = payload as { id?: unknown; uuid?: unknown } | null;
+  for (const id of [p?.id, p?.uuid]) if (typeof id === "string" && id) return id;
+  return createHash("sha256").update(rawBody).digest("hex");
 }
 
 export function webhookEventType(payload: unknown): string {
@@ -31,6 +35,14 @@ export function webhookEventType(payload: unknown): string {
   return typeof type === "string" && type ? type : "unknown";
 }
 
+/**
+ * What Tremendous actually sends (seen in the sandbox, 2026-12-09):
+ *   { uuid, event, payload: { meta: <the order or the reward>, resource: { id, type } }, created_utc }
+ * `type` is "orders" or "rewards". An ORDERS.* event's meta is the order (with
+ * `external_id` and `rewards`); a REWARDS.* event's meta can be empty, so the
+ * resource id is the only link. The older `payload.order` / `payload.reward`
+ * shapes are still read.
+ */
 interface Payload {
   event?: string;
   type?: string;
@@ -39,6 +51,7 @@ interface Payload {
   data?: PayloadBody;
 }
 interface PayloadBody {
+  meta?: unknown;
   order?: RemoteOrder;
   reward?: { id?: string; order_id?: string; order?: RemoteOrder; delivery?: { meta?: { failure_reason?: string } } };
   resource?: { type?: string; id?: string };
@@ -60,12 +73,14 @@ export async function handleWebhookEvent(payload: unknown, db: PrismaClient = pr
   const p = (payload ?? {}) as Payload;
   const event = p.event || p.type || "unknown";
   const data = p.payload ?? p.data ?? {};
-  const remoteOrder = data.order ?? data.reward?.order;
-  const remoteReward = data.reward;
   const resource = data.resource ?? p.resource;
+  const resourceType = resource?.type?.toLowerCase() ?? "";
+  const meta = data.meta && typeof data.meta === "object" ? data.meta : undefined;
+  const remoteOrder = data.order ?? data.reward?.order ?? (resourceType.startsWith("order") ? (meta as RemoteOrder | undefined) : undefined);
+  const remoteReward = data.reward ?? (resourceType.startsWith("reward") ? (meta as PayloadBody["reward"]) : undefined);
 
-  const orderId = remoteOrder?.id ?? remoteReward?.order_id ?? (resource?.type?.toLowerCase().startsWith("order") ? resource.id : undefined);
-  const rewardId = remoteReward?.id ?? (resource?.type?.toLowerCase().startsWith("reward") ? resource.id : undefined);
+  const orderId = remoteOrder?.id ?? remoteReward?.order_id ?? (resourceType.startsWith("order") ? resource?.id : undefined);
+  const rewardId = remoteReward?.id ?? (resourceType.startsWith("reward") ? resource?.id : undefined) ?? remoteOrder?.rewards?.[0]?.id;
   const externalId = remoteOrder?.external_id;
 
   const or: Prisma.TremendousOrderWhereInput[] = [];
@@ -82,8 +97,13 @@ export async function handleWebhookEvent(payload: unknown, db: PrismaClient = pr
   if (orderId && local.tremendousOrderId.startsWith("pending:")) ids.tremendousOrderId = orderId;
   if (rewardId && !local.tremendousRewardId) ids.tremendousRewardId = rewardId;
 
+  // ORDERS.CREATED fires whatever state the order starts in: an account without an
+  // approval step creates it already executed. Read the state from the order in the
+  // event when there is one; the event name alone would say "pending approval".
+  const next = event === "ORDERS.CREATED" && remoteOrder ? (mapOrderPayloadToStatus(remoteOrder) ?? mapEventToStatus(event)) : mapEventToStatus(event);
+
   const outcome = await db.$transaction((tx) =>
-    applyOrderStatus(tx, local.id, mapEventToStatus(event), {
+    applyOrderStatus(tx, local.id, next, {
       data: ids,
       webhook: { event, at: new Date() },
       failedReason: remoteReward?.delivery?.meta?.failure_reason ?? remoteOrder?.failure_reason ?? event,
