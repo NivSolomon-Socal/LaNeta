@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `onboarding` |
 | **PR** | [#20](https://github.com/NivSolomon-Socal/LaNeta/pull/20) → `main`. [#5](https://github.com/NivSolomon-Socal/LaNeta/pull/5) was merged by mistake on 2026-12-03 and undone by resetting `main`; GitHub can't reopen it |
-| **Dates** | started 2026-12-01 |
+| **Dates** | started 2026-12-01 · merged 2026-12-06 |
 | **Last updated** | 2026-12-06 |
 | **Last logged commit** | `eaa8489` onboarding: default amount to bet of 100 |
 | **Tests** | db 2, core 122, api 84 (2026-12-06) |
@@ -79,6 +79,11 @@ Port onboarding from `laneta-server` and add a new requirement: every player giv
 
 ## Changelog
 Every change to this step, newest first. Earlier changes are in Specs, Implementation and Verification above (written before the changelog format).
+
+### 2026-12-06: merged in #20
+- **Why:** PR [#20](https://github.com/NivSolomon-Socal/LaNeta/pull/20) was merged into `main` (merge commit `04fc56b`, 2026-12-06 15:21 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-06: default amount to bet of 100
 - **Why:** players who skip the amount should start from a sensible budget, not 0. **Asked by:** the user.

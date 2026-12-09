@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 PR open |
+| **Status** | ✅ merged |
 | **Branch** | `ResendWebhook&unsubscribeRoute` (was `resend-webhook`; renamed 2026-12-08) |
 | **PR** | [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) → `main` (was #27, closed by the branch rename; #55 also replaces #54) |
-| **Dates** | started 2026-12-07 |
+| **Dates** | started 2026-12-07 · merged 2026-12-08 |
 | **Last updated** | 2026-12-08 |
 | **Last logged commit** | `1c857a0` Merge origin/main into ResendWebhook&unsubscribeRoute (#24 clerk-webhook-order) |
 | **Tests** | db 2, redis 38, core 200, api 210 (2026-12-08; with `main` at `9aac99d`, including #24) |
@@ -82,6 +82,12 @@ Ported from laneta-server. `claimWebhookDelivery(svixId)`, after the signature c
 - 409 (not 200) for a delivery still being handled; any value other than `processing` counts as handled (2026-12-08; approved after the pre-review check).
 
 ## Changelog
+
+### 2026-12-08: merged in #55
+- **Why:** PR [#55](https://github.com/NivSolomon-Socal/LaNeta/pull/55) was merged into `main` (merge commit `f739990`, 2026-12-08 12:50 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
+
 ### 2026-12-08: `main` merged in (#24 clerk-webhook-order)
 - **Why:** #24 merged into `main` and #55 had conflicts. **Asked by:** the user ("fix conflicts on #55").
 - **Changed:** no behaviour change in this step. Conflicts only in docs, both sides kept: the build-log index (main's Clerk webhook order row plus this branch's Resend webhook and Unsubscribe rows, renumbered 19–24) and the architecture doc (the unsubscribe and Resend webhook routes, plus main's updated Clerk webhook row; #24, #26 and this PR dropped from In flight; base `9aac99d`). `MIGRATION.md` merged without conflicts. No code file changed on both sides.
