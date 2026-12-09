@@ -7,8 +7,8 @@
 | **PR** | none: stacked on #32, no PR until it merges |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `bf8ad3a` tremendous: balance check skipped for a non-MXN funding source |
-| **Tests** | db 2, redis 38, core 540, api 354 (2026-12-09) |
+| **Last logged commit** | `2c19ba8` tremendous: read the real webhook payload shape (payload.meta, resource, uuid) |
+| **Tests** | db 2, redis 38, core 547, api 355 (2026-12-09) |
 | **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
 | **Stacked on** | `rewards-points-core` (#32) |
 
@@ -73,7 +73,7 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 
 ### Webhooks (`webhook.ts`)
 - `verifyWebhookSignature(rawBody, header)`: `sha256=` + HMAC-SHA256, constant-time compare; 500 when no secret is configured.
-- `handleWebhookEvent(payload)`: finds the order by Tremendous order id, reward id or external id (and fills in the real id over a `pending:` one), maps the event, applies it. Unknown orders and untracked events change nothing.
+- `handleWebhookEvent(payload)`: reads the real event shape (`payload.meta` and `payload.resource`; also the older `payload.order` / `payload.reward`), finds the order by Tremendous order id, reward id or external id (and fills in the real ids over a `pending:` one), maps the event (an `ORDERS.CREATED` by the state of the order it carries), applies it. Unknown orders and untracked events change nothing.
 - `recordAndProcessWebhook`: stores the event first (a storage error is thrown, so the route can answer 500 and Tremendous retries), then processes it. A processed event id is a `duplicate`; one stored but not finished is processed again when retried.
 - `replayWebhookEvent(id)`: 404 unknown, 500 when it fails again; an event that already took effect changes nothing.
 
@@ -141,6 +141,14 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-09: real sandbox run; the webhook handler reads Tremendous's real payload shape
+- **Why:** the user supplied a sandbox key, so the feature ran against the real Tremendous sandbox for the first time (local API, ngrok, a webhook registered through the API, a Clerk-authenticated admin). The real events differ from what the first version assumed. **Asked by:** the user.
+- **Found:** Tremendous sends `{ uuid, event, payload: { meta, resource: { id, type } }, created_utc }`: the order is under `payload.meta`, not `payload.order`; the event id is `uuid`; a `REWARDS.*` event has an empty `meta` and only the `resource` id. The first version matched real events only by luck (the resource fallback). Also: this sandbox account has no approval step, so orders are created already `EXECUTED`, and `ORDERS.CREATED` still fired, which the first version would have turned into `pending_approval` if it won a race with our own save.
+- **Changed:** `handleWebhookEvent` reads the order from `payload.meta` for an `orders` resource and the reward from it for a `rewards` resource (matching by order id, reward id or external id; the first reward id of an order event fills in `tremendousRewardId`); `webhookEventId` uses `uuid`; an `ORDERS.CREATED` takes its state from the order in the event; the order statuses `PENDING APPROVAL` and `PENDING INTERNAL PAYMENT APPROVAL` map to `pending_approval`. Design: Webhooks.
+- **Commits:** `2c19ba8` tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
+- **Tests:** core 541 → 547 (real-payload cases in `webhook.test.ts`: uuid id, external-id match and ids filled in before our save, executed order is approved, approval-needed order, a late `ORDERS.CREATED`, empty-meta delivery by reward id; mappers 2); api 354 → 355 (a webhook in the real shape through the route).
+- **Checked:** lint and all tests (db 2, redis 38, core 547, api 355); the live run below.
+
 ### 2026-12-09: balance check skipped for a funding source in another currency
 - **Why:** the first look at the real sandbox showed its funding source is in USD (balance 100,000) and its campaign orders MXN rewards, which Tremendous converts. The earlier check refused any non-MXN balance with a 500, so approve-claim could never have worked there. **Asked by:** found while preparing the sandbox test; the user approved the fix.
 - **Changed:** `ensureSufficientBalance` logs a warning and skips the comparison when the balance currency isn't MXN; Tremendous answers 402 itself if funds are short. The balance route still reports the real currency. Design rewritten: Orders, deliberate changes (row 6), Ops (4).
@@ -196,13 +204,24 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
   - `871d701` 2026-12-09 tremendous: MIGRATION.md - webhook and 11 admin routes on the branch
   - `e3f6ce7` 2026-12-09 tremendous: build log - webhook route, admin routes, delivered email
   - `bf8ad3a` 2026-12-09 tremendous: balance check skipped for a non-MXN funding source
+  - `2c19ba8` 2026-12-09 tremendous: read the real webhook payload shape (payload.meta, resource, uuid)
 
 ## Verification
-`pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 540, api 354, all passing, run twice (2026-12-09); `next build` succeeds and lists the new routes. Not run against the real Tremendous sandbox or a real signed webhook: that is the dev-branch manual test (`/manual-test`, needs the sandbox keys).
+`pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 547, api 355, all passing (2026-12-09); `next build` succeeds.
+
+**Real sandbox run (2026-12-09)**, local API on port 4010, ngrok, a scratch database `laneta_tremendous`, Tremendous's testflight sandbox (funding source in USD, balance 100,000; campaign with MXN products), an admin through Clerk's dev instance:
+- `GET /tremendous/balance`: 100,000 USD, as Tremendous reports.
+- `approve-claim` (100, 300 and 1,000 MXN): orders created, `approved` straight away (no approval step on this account), the external id matches ours; Tremendous converted 100 MXN to 5.05 USD. The USD balance made the first version's MXN-only check refuse the order: fixed earlier today (check skipped when the currency differs).
+- Real signed webhooks: `ORDERS.CREATED` (+1 s) and `REWARDS.DELIVERY.SUCCEEDED` (+15 s) were accepted (signature checked), stored, and the delivery fulfilled the station and sent the "reward delivered" email through Resend (logged as delivered to `delivered@resend.dev`).
+- Duplicate event, a late `ORDERS.CANCELED` on a delivered order, an unknown order: 200 and nothing changed or sent; wrong secret 401; non-JSON 400; replay of a stored event changes nothing.
+- Missed webhook (webhook deleted): the order stayed `approved`; `resync` made it `delivered`, the station `fulfilled`, sent one email; a second resync changed and sent nothing.
+- `mark-delivered` (reason required) closed an order by hand: delivered, who and why recorded, station fulfilled, no email. `reject` refused an approved or delivered order and a fulfilled station, and on a claim with no order freed the station with the reason. `approve-send` refused an order with no approval step. Notes, order read, stuck-orders, webhook-events (with the failed filter) and replay worked.
+
+Not exercised live: approve-send and reject of a pending approval (this sandbox account has no approval step), the sweep function (no order was old enough; it uses the same `syncOrderStatus` that resync proved), 403 for a non-admin and the rate limit (covered by the route tests), and a failed delivery.
 
 ## Open issues & follow-ups
 - Stacked on `rewards-points-core` (#32): no PR until #32 is merged with a **merge commit**, then `main` is merged in.
 - The 30-minute cron job and the socket events: a follow-up branch after `apps/worker` (#34) merges. `runStuckOrderSweep` is ready for the cron to call.
 - The audit log entry for each admin action: with admin-core (#33).
 - Debit and refund of points on claim and reject: waiting for the user.
-- A real run against the Tremendous sandbox (claim, approve, deliver, stuck order) is still to do, on the dev branch.
+- Still untested live: approve-send and reject of a *pending approval*, and a failed delivery, which need a Tremendous account with an approval step or a failing recipient.
