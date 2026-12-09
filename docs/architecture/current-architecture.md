@@ -7,14 +7,14 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `fcaec38`; social tasks merged in from `rewards-social`; `main` merged in).
+**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `fcaec38`; social tasks merged in from `rewards-social`; admin rewards added).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, 11 player routes under `/api/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
-| `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription and rewards seeds, test-DB setup | — |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, 11 player routes under `/api/rewards`, 14 admin routes under `/api/admin/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, admin routes other than `/api/admin/rewards`, Tremendous payouts, other webhooks; `withErrors` |
+| `packages/db` | Prisma schema (32 models, 25 enums), 34 migrations, subscription and rewards seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `rewards` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
@@ -121,6 +121,20 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 
 Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
+Admin rewards (`/api/admin/rewards`, `lib/rewards-admin.ts`): admin or superadmin only (401 / 403; no internal API key, as in laneta-server). Every write records an audit entry through a hook shaped like admin-core's `recordAdminAction`, a no-op until #33 is on `main`.
+
+| Route | What it does | Core |
+|---|---|---|
+| `GET /tasks`, `PATCH /tasks/:id` | Every task with `_count.transactions`; update the fields sent (400 for bad values, 404 unknown id) | `rewards` |
+| `GET`, `POST /stations`; `PATCH`, `DELETE /stations/:id` | Stations with `stats` (unlocked, available, claimed, fulfilled; one grouped query); create 201 (400 `name and pointsRequired are required`, 409 duplicate `pointsRequired`); update; delete refused while claimed or fulfilled (409 `Cannot delete station with N existing claims`), check and delete under a row lock | `rewards` |
+| `GET /claims` | Station claims (default `claimed`), filters `status`, `stationId`, `userId`, `from`/`to` on `claimedAt`, sort, pages up to 200, with station, user and the raw Tremendous order. Not yet: `?format=csv` (#33's CSV helper) and the order's display fields (Tremendous branch) | `rewards` |
+| `GET /social-claims`, `PATCH /social-claims/:id` | Follow claims (default `pending`); `verified` awards `social_follow` once per user and platform (dedup `social_follow:<userId>:<platform>`), in one transaction with the status | `rewards` |
+| `GET /post-submissions`, `PATCH /post-submissions/:id` | Submissions (default `pending`, or `all`); approve or reject a still-pending one (conditional update: two reviews can't both succeed; 409 `Submission already <status>`); `approved` awards `upload_post` (50) once | `rewards` |
+| `POST /bonus` | `bonus` transaction (metadata `awardedBy`), total and station unlocks under the user's points lock; 404 for an unknown or deleted user | `rewards` |
+| `GET /stats`, `GET /users` | Totals, pending counts, top 10, per-type sums; users with points (search, pages, station progress). Points as numbers | `rewards` |
+
+Not ported yet: the Tremendous payout routes (approve, send, reject, order, notes, mark delivered, resync, stuck orders, webhook events, replay, balance; on the `tremendous` branch), the `rewards:post_submission_reviewed` socket event (worker).
+
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`, `reward_points_earned`), the organic affiliate click fallback, the `user:created` admin socket event and `rewards:points_earned` user socket event, admin review of social follow claims and post submissions (and the points awarded on approval).
 
 ## Packages
@@ -136,7 +150,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/profile` | `validateProfileUpdate`, `updateProfile` (one transaction, database writes only), `clerkNameUpdate`, `validateTracking`, `saveTracking`, `toggleAlerts` |
 | `@laneta/core/email` | `sendSignupEmails` (never throws; optional `waitMs` cutoff, later emails reported `"pending"`), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed, only while the row is still `queued`, so a status the Resend webhook recorded first is kept; retries network, timeout, 5xx and rate-limit failures: 3 attempts of 5s max, ~1s/~3s backoff, same row and idempotency key), `SIGNUP_EMAIL_WAIT_MS`, `DEFAULT_RETRY`, `sendNewUserAdminNotification` (one attempt, 5s max), `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`, `unsubscribeUser` (token check, `ACTIVE` users only, upserts preferences; `invalid_token` / `not_found` / `unsubscribed`), `UNSUBSCRIBE_PREFERENCES`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
-| `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped (a `dedupKey` unique violation is a skip; any other error throws). Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic, under the points lock, unlocks a reached station first), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`; refuses a code that differs from another user's real code in `referredBy`), `applySignupReferral` (the signup `referredBy` code, once), `creditGeniusConversion` and `extractClickId` (Genius postbacks), `claimSocialFollow`, `submitPost` (per-user advisory lock `post-submission:<userId>`), `getLatestPostSubmission`, validation, and `format*` / `toPoints` (Decimal → number) |
+| `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped (a `dedupKey` unique violation is a skip; any other error throws). Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic, under the points lock, unlocks a reached station first), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`; refuses a code that differs from another user's real code in `referredBy`), `applySignupReferral` (the signup `referredBy` code, once), `creditGeniusConversion` and `extractClickId` (Genius postbacks), `claimSocialFollow`, `submitPost`, admin rewards (`listTasksForAdmin`, `updateTask`, station CRUD and `listStationsWithStats`, `listStationClaims`, `reviewSocialClaim`, `reviewPostSubmission`, `awardBonusPoints`, `getRewardsStats`, `listRewardsUsers`, with a `RewardsAudit` hook) (per-user advisory lock `post-submission:<userId>`), `getLatestPostSubmission`, validation, and `format*` / `toPoints` (Decimal → number) |
 
 ### @laneta/redis
 
@@ -156,7 +170,7 @@ Tests run against a real local Redis in DB 15 and refuse any other DB.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
 - Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (`prisma/seed.ts`: subscription rows; 9 reward tasks and 5 reward stations, create-only so admin edits survive), `db:studio`. The test setup runs the same seeds.
-- **32 models, 25 enums, 33 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- **32 models, 25 enums, 34 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
@@ -170,6 +184,7 @@ Tests run against a real local Redis in DB 15 and refuse any other DB.
 | `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
 | `20261207120000_add_user_referral_applied_at` | `User.referralAppliedAt`: set once when a referral is applied |
 | `20261209120000_remove_daily_stats` | Drops `DailyStats` and `TelegramDailyStats` (and their rows): the daily stats snapshots are not part of the new system (user's decision) |
+| `20261209130000_deactivate_email_reply_task` | Data only: `email_reply` task `isActive = false` (it was earned through inbound email, which was dropped; nothing can award it) |
 
 Every query by email must filter on `status`.
 
@@ -236,7 +251,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #28 | `watchlist` | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName` |
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
-| #32 | `rewards-points-core` | Single points writer, stations, referrals (also applied from the Clerk webhook), social tasks, 11 `/api/rewards` routes, Genius postbacks |
+| #32 | `rewards-points-core` | Single points writer, stations, referrals (also applied from the Clerk webhook), social tasks, 11 `/api/rewards` routes, Genius postbacks, 14 `/api/admin/rewards` routes |
 | #33 | `admin-core` | Admin users, role, ban, preferences, soft delete, stats, audit log, search |
 | #34 | `worker` | `apps/worker`: Socket.io server, realtime publisher, socket event types |
 
@@ -245,7 +260,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withErrors` | Not started |
-| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards (points, stations, referrals and social tasks are in the code; admin rewards and payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards (points, stations, referrals, social tasks and admin rewards are in the code; Tremendous payouts are not), tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
