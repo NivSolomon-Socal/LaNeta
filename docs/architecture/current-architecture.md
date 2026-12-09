@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-08, branch `rewards-social`, stacked on `rewards-points-core` (#32, based on `main` at `ddd457f`).
+**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `ddd457f`; social tasks merged in from `rewards-social`).
 
 ## Summary
 
@@ -232,7 +232,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #28 | `watchlist` | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName` |
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
-| #32 | `rewards-points-core` | Single points writer, stations, referrals, 7 `/api/rewards` routes |
+| #32 | `rewards-points-core` | Single points writer, stations, referrals, social tasks, 11 `/api/rewards` routes |
 | #33 | `admin-core` | Admin users, role, ban, preferences, soft delete, stats, trends, audit log, search |
 | #34 | `worker` | `apps/worker`: Socket.io server, realtime publisher, socket event types |
 
