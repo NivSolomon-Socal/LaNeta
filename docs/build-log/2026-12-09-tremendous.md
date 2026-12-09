@@ -7,7 +7,7 @@
 | **PR** | none: stacked on #32, no PR until it merges |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `871d701` tremendous: MIGRATION.md - webhook and 11 admin routes on the branch |
+| **Last logged commit** | `bf8ad3a` tremendous: balance check skipped for a non-MXN funding source |
 | **Tests** | db 2, redis 38, core 540, api 354 (2026-12-09) |
 | **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
 | **Stacked on** | `rewards-points-core` (#32) |
