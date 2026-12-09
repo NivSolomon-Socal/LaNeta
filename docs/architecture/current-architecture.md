@@ -7,15 +7,15 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `tremendous-core` (stacked on `rewards-points-core` #32; `main` at `876b9ae` merged in there). Everything in `rewards-points-core` is described here too.
+**Last updated:** 2026-12-09, branch `tremendous` (stacked on `rewards-points-core` #32; `main` at `876b9ae` merged in there). Everything in `rewards-points-core` is described here too.
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, 11 player routes under `/api/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, `POST /api/webhooks/tremendous`, 11 player routes under `/api/rewards`, 11 Tremendous admin routes under `/api/admin/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, the other admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `rewards`, `tremendous` (client, order service, webhook handling; no routes yet) | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `rewards`, `tremendous` (client, order service, webhook handling, notify, stuck-order sweep) and the delivered email in `email` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
@@ -26,7 +26,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · profile · Clerk + Resend webhooks · admin<br/>proxy.ts: rate limit /api/*]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend + Tremendous webhooks · rewards · admin rewards payouts<br/>proxy.ts: rate limit /api/*]
     end
     subgraph packages
       CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · rewards · tremendous]
@@ -47,6 +47,7 @@ flowchart TB
   DB -- SQL --> PG[(PostgreSQL)]
   CORE -- emails.send · idempotency key --> RESEND[Resend]
   CORE -- fetch · orders, approvals, balance --> TREM[Tremendous]
+  TREM -. signed webhook · HMAC .-> API
   API --> REDISPKG
   REDISPKG -- RESP --> REDIS[(Redis)]
 ```
@@ -107,35 +108,40 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `POST /api/unsubscribe` | Public, signed link token (`UNSUBSCRIBE_SECRET`) | The link in every email's footer (via the client's `/unsubscribe` page). Body `{ uid, token }`; token = laneta-server's hex HMAC-SHA256 of the user id. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` (`oddsAlerts` stays, as before); creates the preferences row if missing. 400 missing / non-string fields or non-JSON body, 403 invalid token, 404 unknown or `DELETED` user, 200 `{ success: true }`, 500 on errors (incl. no secret). General rate limit applies | `email` |
 | `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync, from the user Clerk has now (not the payload); a `user.updated` that finds no row creates it. Whichever event creates the row sends the signup emails (welcome + team notification), waiting at most 3s (`SIGNUP_EMAIL_WAIT_MS`) before answering; what is still sending finishes in the background. An email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users`, `email` |
 | `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent. Deliveries are deduplicated by `svix-id` in Redis (`lib/webhook-dedup.ts`: claimed as `processing` for 5 min, `done` for 24h once handled, released on a 500). A repeat of a handled delivery answers 200 `skipped: "duplicate"`; a repeat while the first attempt is still running answers 409 so Resend retries later; without Redis every delivery is handled | `email-events` |
+| `GET /api/webhooks/genius/signup`, `GET /api/webhooks/genius/fd` | `?secret=` = `GENIUS_POSTBACK_SECRET` (required; unset → 500), constant-time | Genius postback: the `ACTIVE` user with that `clickId` (`clickid`, `clickId`, `click_id`, `cid` or `subid`) gets `caliente_signup` (3) or `caliente_fd` (5) once via `awardPoints`. Always 200 (`unauthorized`, `clickid is required`, `matched: false`, `matched: true, awarded`), except 500 for a missing secret or a database error | `rewards` |
+| `POST /api/webhooks/tremendous` | Signed webhook (`Tremendous-Webhook-Signature: sha256=<HMAC-SHA256 of the raw body>`, `TREMENDOUS_WEBHOOK_SECRET`, constant-time) | Order and reward events: the event is stored in `TremendousWebhookEvent` and applied **before** answering; statuses only move forward; an unknown order or an untracked event changes nothing; the player gets the delivered email once. 500 no secret, 401 `invalid signature`, 400 `malformed body`, 500 `Webhook handling failed` (storage or handler error, so Tremendous retries), 200 `{ received: true }` or `skipped: "duplicate"`. Not rate limited. The admin socket event waits for `apps/worker` | `tremendous` |
 
-| `GET /api/admin/users` | admin, superadmin, API key | Active users with laneta-server's filters (search, role, signupMethod, subscription, isBanned, onboardingCompleted, hasReferrer, created and last-signed-in ranges), sort, paging (limit 1–100), `?format=csv` of the page | `admin` |
-| `GET /api/admin/users/:id` | admin+ | Profile, preferences, subscription, 20 latest email logs, up to 100 watchlist items, referral code, points (number), `referredByUser`, the 100 newest `referredUsers` (by `referredBy`); `segment` (active/cooling/dead). 404 for deleted users | `admin` |
-| `PATCH /api/admin/users/:id/role` | superadmin | `{ role }`; not your own (except to superadmin); **the last superadmin can't be demoted** (serialized with an advisory lock). Sensitive rate limit (10 a minute per admin, shared with delete, in its own `admin:<id>` bucket apart from the admin's `PATCH /api/user/me`; API key not counted) | `admin` |
-| `PATCH /api/admin/users/:id/ban` | admin+ | `{ isBanned }`; not yourself; admins can't be banned but can be unbanned. Applies on the user's next request (403 in `withAuth`) | `admin` |
-| `PATCH /api/admin/users/:id/preferences` | admin+ | Boolean `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`; creates a missing preferences row | `admin` |
-| `DELETE /api/admin/users/:id` | superadmin | Not yourself or admins. Clerk `users.deleteUser` with `withClerkRetry` (404 = done, other errors → 502), then the same **soft delete** as `user.deleted`. Sensitive rate limit (10 a minute per admin, shared with role changes, `admin:<id>` bucket) | `admin`, `users` |
-| `GET /api/admin/stats` | admin+ | totals, new users 7/30 days, onboarding, alerts, by role, by subscription, 10 newest; `onlineUsers: 0` until sockets exist | `admin` |
-| `GET /api/admin/audit-log` | admin+ | Filters, paging, `?format=csv`; rows without an admin (API key) show an "Internal" stand-in. CSV exports (here and users) prefix text starting with `=`, `+`, `-`, `@`, tab or CR with `'`, so spreadsheets don't run it as a formula | `admin` |
-| `GET /api/admin/search` | admin+ | `?q=` (2+ characters): 5 newest active users by email or name | `admin` |
+| `GET /api/rewards/tasks` | Signed in | Every reward task (inactive too) with `completedCount` and `isMaxed` | `rewards` |
+| `GET /api/rewards/my-points` | Signed in | Total points and history, newest first (`id`, `type`, `points`, `description`, `createdAt`, `task`; no metadata or dedup key); `page` ≥ 1, `limit` 1–50 (bad values → defaults 1 / 20) | `rewards` |
+| `GET /api/rewards/progress` | Signed in | Active stations with the user's status (`locked`/`available`/`claimed`/`rejected`/`fulfilled`) and `nextStation` | `rewards` |
+| `GET /api/rewards/referral` | Signed in | The user's referral code (created on first call), `signupCount`, `pointsEarned` | `rewards` |
+| `POST /api/rewards/apply-referral` | Signed in | Records a referral once per new user; 200 `processed` / `alreadyProcessed`, 400 `Referral code is required` / `Invalid or self-referral code` / `Referral code does not match the one used at signup` (`referredBy` holds another user's real code and this one differs; a stored typo or the user's own code isn't enforced) | `rewards` |
+| `POST /api/rewards/feedback` | Signed in | Awards the feedback task once (text 10–2000, rating 1–5 optional); text and rating kept in the award's metadata | `rewards` |
+| `POST /api/rewards/stations/:id/claim` | Signed in, 2/hour per user | `available → claimed` atomically, under the user's points lock; a reached active station with no `UserStation` row yet is unlocked first; 400 `Station not unlocked yet` / `Station already <status>` / `Station not available` | `rewards` |
+| `POST /api/rewards/social-follow` | Signed in | Saves a `pending` follow claim, one per user and platform (twitter, instagram, tiktok, facebook, youtube; username 1–100 characters); 409 `Already claimed for this platform` with the claim's status, also for a parallel duplicate. No points until an admin verifies it | `rewards` |
+| `GET /api/rewards/upload-post` | Signed in | The user's latest post submission, or `null` | `rewards` |
+| `POST /api/rewards/upload-post` | Signed in | Saves `pending` post URLs (`instagramUrl`, `facebookUrl`, `tiktokUrl`, `twitterUrl`, `youtubeUrl`; http(s), at most 2048 characters, at least one) for admin review; 409 `Submission pending review` / `Already approved`. Check and insert under a per-user advisory lock, so parallel requests create one. No points until approved | `rewards` |
+| `POST /api/rewards/telegram-join` | Signed in | `awardPoints` for `telegram_join` once (dedup key `telegram_join:<userId>`, username in metadata); 409 `Already claimed or task inactive` (the seeded task is inactive) | `rewards` |
 
-Admin routes keep laneta-server's response style: plain objects (`{ success: true }` only for ban and delete) and its error strings. Every admin change writes an `AuditLog` row (admin id or null for the API key, action, target, details, client IP from `X-Real-IP`, set by Railway's edge; `X-Forwarded-For`, whose first entries the client writes, is only a non-production fallback, last entry) in the same transaction (`lib/admin.ts` builds the actor; `withAdminRateLimit` applies the sensitive limit under `admin:<id>`, so it never shares a bucket with the same person's `user:<id>` player limits).
+Tremendous admin routes (`apps/api/app/api/admin/rewards/`, wrapper `lib/tremendous-admin.ts`), all `admin` or `superadmin` through `withRole`. *Limited* = the `sensitive` policy (10 a minute per admin); *gated* = 503 `tremendous_disabled` unless `TREMENDOUS_ENABLED` is exactly `true`. Errors: a `TremendousError` keeps its status (`{ success: false, error, details? }`), anything else is 500 `Internal server error`. `:id` is the claim (a `UserStation`). The audit log entry and the socket events are not ported yet (admin-core, `apps/worker`).
 
-### Admin: email, templates, segments, campaigns, moderation, ops (added on `admin-core`, 2026-12-10)
+| Route | Limited | Gated | Does | Core |
+|---|---|---|---|---|
+| `POST /claims/:id/approve-claim` | yes | yes | Creates the Tremendous order for a `claimed` station (400 otherwise, 402 balance, 502 Tremendous); resumes a `creating` order with the same external id; an existing order is returned unchanged | `tremendous` |
+| `POST /claims/:id/approve-send` | yes | yes | Approves the pending order (`pending_approval` → `approved`, approver recorded) | `tremendous` |
+| `POST /claims/:id/reject` | yes | yes | `{ reason? }`: rejects the approval (best effort), cancels the order, station back to `available` with the reason; only a `claimed` station and a `pending_approval` or `delivery_failed` order | `tremendous` |
+| `GET /claims/:id/order` | no | no | The order with `redeemUrl`, costs, `dashboardUrl`, `isStale`, or `null` | `tremendous` |
+| `PATCH /claims/:id/notes` | yes | no | `{ notes }` (null clears; 4000 characters) | `tremendous` |
+| `POST /claims/:id/mark-delivered` | yes | **no** (so in-flight orders can be closed while payouts are paused) | `{ reason }` required: order `delivered` and station `fulfilled` together, from `approved`, `delivery_failed` or `flagged`; no email | `tremendous` |
+| `POST /claims/:id/resync` | yes | yes | Asks Tremendous for the order and applies it like a webhook (fulfils, emails) | `tremendous` |
+| `GET /stuck-orders` | no | no | Orders that probably missed a webhook | `tremendous` |
+| `GET /webhook-events?status=` | no | no | The 100 newest stored events (`failed`, `processed`, `pending`) | `tremendous` |
+| `POST /webhook-events/:id/replay` | yes | yes | Runs a stored event again; a replay that already took effect changes and sends nothing | `tremendous` |
+| `GET /tremendous/balance` | no | no | Funding-source balance (60 s cache) | `tremendous` |
 
-All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system health: superadmin); changes use `withAdminRateLimit` and write their `AuditLog` row in the change's transaction.
+Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
-| Routes | Core module | Notes |
-|---|---|---|
-| `POST /email/suppress`, `POST /email/test`, `GET /email/stats`, `GET /email/logs` (CSV) | `admin` (`engagement.ts`, `email-ops.ts`) | Engagement segment (active/cooling/dead) from `EmailLog`, active users only. Test send: `welcome`, `admin_notification` |
-| `GET/PUT/DELETE /email-templates/:type`, `GET /email-templates`, `POST /email-templates/:type/reset` | `email-templates` | Overrides cached in-process + Redis `email_template:<type>`, cleared after commit |
-| `/segments` (8 routes + engagement counts and lists) | `segments` | `GET /segments` = engagement counts, `?type=custom` = saved segments; `GET /segments/:id` = engagement list or saved segment |
-| `/campaigns` (28 routes: campaigns, steps, preview/test/send/schedule/cancel, recipients, stats) | `campaigns` | Delivery via `CampaignDispatcher` (no-op until the worker registers one); test sends via Resend |
-| `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; banned-word cache shared with the future player comments code |
-| `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway` (no-op default); scheduler and email queue reported as unknown |
-
-Deferred to the worker: campaign delivery and scheduler, `recordRecipientResult` from the Resend webhook, realtime gateway (online users, broadcast, `audit:action`), scheduler health.
-
-Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`).
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`, `reward_points_earned`), the organic affiliate click fallback, the `user:created` admin socket event and `rewards:points_earned` user socket event, admin review of social follow claims and post submissions (and the points awarded on approval).
 
 ## Packages
 
@@ -150,9 +156,10 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/profile` | `validateProfileUpdate`, `updateProfile` (one transaction, database writes only), `clerkNameUpdate`, `validateTracking`, `saveTracking`, `toggleAlerts` |
 | `@laneta/core/admin` | Admin users (`listUsers`, `usersCsv`, `getUserDetail`, `changeUserRole`, `setUserBan`, `overrideUserPreferences`, `checkUserDelete`, `softDeleteUser`, `searchUsers`), `getAdminStats`, `listAuditLog` / `auditLogCsv`; audit rows written in the change's transaction. Active users only |
 | `@laneta/core/email` | `sendSignupEmails` (never throws; optional `waitMs` cutoff, later emails reported `"pending"`), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed, only while the row is still `queued`, so a status the Resend webhook recorded first is kept; retries network, timeout, 5xx and rate-limit failures: 3 attempts of 5s max, ~1s/~3s backoff, same row and idempotency key), `SIGNUP_EMAIL_WAIT_MS`, `DEFAULT_RETRY`, `sendNewUserAdminNotification` (one attempt, 5s max), `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`, `unsubscribeUser` (token check, `ACTIVE` users only, upserts preferences; `invalid_token` / `not_found` / `unsubscribed`), `UNSUBSCRIBE_PREFERENCES`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
+| `@laneta/core/email` (reward delivered) | `sendRewardDeliveredEmail`: "your reward is on the way" (Spanish, `promotion` subject override, `EmailLog`, welcome-style retries, idempotency key `reward_delivered:<orderId>`, never throws); sent directly through Resend, not queued, since the email queue isn't on `main` |
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
 | `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped (a `dedupKey` unique violation is a skip; any other error throws). Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic, under the points lock, unlocks a reached station first), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`; refuses a code that differs from another user's real code in `referredBy`), `applySignupReferral` (the signup `referredBy` code, once), `creditGeniusConversion` and `extractClickId` (Genius postbacks), `claimSocialFollow`, `submitPost` (per-user advisory lock `post-submission:<userId>`), `getLatestPostSubmission`, validation, and `format*` / `toPoints` (Decimal → number) |
-| `@laneta/core/tremendous` | Gift-card payouts for claimed stations. `createOrderForClaim` (order row `creating` under a lock, `POST /orders` with our `external_id`, answer saved; a failure leaves it `creating` and the retry reuses the id), `approveSend`, `rejectClaim` (station back to `available`; only a `claimed` station, only a `pending_approval` or `delivery_failed` order), `syncOrderStatus`, `markDeliveredManually`, `getBalance` (60 s cache), `ensureSufficientBalance` (amount + 5%, balance must be MXN), `findStuckOrders`, `decorateOrder`, `updateAdminNotes`. **`applyOrderStatus` is the only writer of an order's status**: it locks the order, checks `canTransition` (final states never change, no moves backwards) and updates the order and its station in one transaction (`delivered` fulfils the station; `canceled` / `order_failed` free it and detach the order); returns `changed` so callers send sockets and emails once. Webhooks: `verifyWebhookSignature` (`sha256=` HMAC, constant time), `handleWebhookEvent` (matched by order id, reward id or external id), `recordAndProcessWebhook` (event stored first; a storage error is thrown; an unfinished event is processed again when retried), `replayWebhookEvent`. Client: `fetch`, 15 s timeout, 3 attempts on network, 429 and 5xx, no bodies in logs. Amounts: 1 point = 1 MXN, rounded up to whole pesos, 1 to `TREMENDOUS_MAX_AMOUNT`. Not wired to any route, socket, email or cron yet |
+| `@laneta/core/tremendous` | Gift-card payouts for claimed stations. `createOrderForClaim` (order row `creating` under a lock, `POST /orders` with our `external_id`, answer saved; a failure leaves it `creating` and the retry reuses the id), `approveSend`, `rejectClaim` (station back to `available`; only a `claimed` station, only a `pending_approval` or `delivery_failed` order), `syncOrderStatus`, `markDeliveredManually`, `getBalance` (60 s cache), `ensureSufficientBalance` (amount + 5%, balance must be MXN), `findStuckOrders`, `decorateOrder`, `updateAdminNotes`. **`applyOrderStatus` is the only writer of an order's status**: it locks the order, checks `canTransition` (final states never change, no moves backwards) and updates the order and its station in one transaction (`delivered` fulfils the station; `canceled` / `order_failed` free it and detach the order); returns `changed` so callers send sockets and emails once. Webhooks: `verifyWebhookSignature` (`sha256=` HMAC, constant time), `handleWebhookEvent` (matched by order id, reward id or external id), `recordAndProcessWebhook` (event stored first; a storage error is thrown; an unfinished event is processed again when retried), `replayWebhookEvent`. Client: `fetch`, 15 s timeout, 3 attempts on network, 429 and 5xx, no bodies in logs. Amounts: 1 point = 1 MXN, rounded up to whole pesos, 1 to `TREMENDOUS_MAX_AMOUNT`. `notifyOrderChange` emails the player once when Tremendous delivers (webhook, sync, sweep, replay; not for a hand-closed order); `runStuckOrderSweep` re-syncs stuck orders (no cron yet); `listWebhookEvents`. Not wired yet: socket events and the cron (`apps/worker`), the audit log (admin-core) |
 
 ### @laneta/redis
 
@@ -213,7 +220,7 @@ Every query by email must filter on `status`.
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
 | Genius (affiliate network) | In use (`/api/webhooks/genius/*`) | Postbacks for Caliente signups and first deposits award points |
-| Tremendous | Core only (`@laneta/core/tremendous`); no route, webhook endpoint or cron yet | Reward payouts: orders, approvals, balance, webhooks |
+| Tremendous | In use (`@laneta/core/tremendous`, `/api/webhooks/tremendous`, `/api/admin/rewards`); no cron or socket events yet | Reward payouts: orders, approvals, balance, webhooks |
 | Sportsbooks / sports service, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
@@ -236,7 +243,7 @@ Every query by email must filter on `status`.
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
 | `TREMENDOUS_API_KEY`, `TREMENDOUS_FUNDING_SOURCE_ID`, `TREMENDOUS_CAMPAIGN_ID` | core (api) | Required to call Tremendous; a missing one is a 500 naming it |
 | `TREMENDOUS_BASE_URL` | core (api) | Tremendous API; defaults to the sandbox, but must be set when `NODE_ENV=production` |
-| `TREMENDOUS_WEBHOOK_SECRET` | core (api) | Signing secret of the Tremendous webhook; required (no skipped check) |
+| `TREMENDOUS_WEBHOOK_SECRET` | api | Signing secret of the Tremendous webhook; required (no skipped check) |
 | `TREMENDOUS_ENABLED` | core (api, worker) | Admin payout actions and the stuck-order sweep run only when exactly `true` |
 | `TREMENDOUS_DELIVERY_METHOD`, `TREMENDOUS_MAX_AMOUNT`, `TREMENDOUS_LOW_BALANCE_CENTS` | core | Optional: `EMAIL`, 10000 whole MXN, 100000 cents |
 | `GENIUS_POSTBACK_SECRET` | api | Required by `/api/webhooks/genius/*` (the `secret` query parameter); same value as laneta-server |
@@ -265,7 +272,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withErrors` | Not started |
-| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards (points, stations, referrals and social tasks are in the code; admin rewards are not), tremendous (the core is in the code; the webhook and admin routes and the stuck-order cron are not), reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards (points, stations, referrals and social tasks are in the code; admin rewards are not), tremendous (in the code: core, webhook route, 11 admin routes, delivered email, sweep function; the cron job and socket events are not), reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
