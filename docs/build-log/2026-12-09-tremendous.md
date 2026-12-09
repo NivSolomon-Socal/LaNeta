@@ -1,19 +1,19 @@
-# Tremendous core: client, order service and webhook handling in `@laneta/core/tremendous`
+# Tremendous: gift-card payouts for reward claims (core, webhook, admin routes, delivered email)
 
 | | |
 |---|---|
 | **Status** | 🔵 branch only |
-| **Branch** | `tremendous-core` |
+| **Branch** | `tremendous` (created from `tremendous-core`, which holds the core's first commits and stays until the user decides to delete it) |
 | **PR** | none: stacked on #32, no PR until it merges |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `bcdf186` tremendous-core: MIGRATION.md - Tremendous core on the branch |
-| **Tests** | db 2, redis 38, core 523, api 296 (2026-12-09) |
+| **Last logged commit** | `871d701` tremendous: MIGRATION.md - webhook and 11 admin routes on the branch |
+| **Tests** | db 2, redis 38, core 540, api 354 (2026-12-09) |
 | **Depends on** | rewards-points-core (`UserStation`, `claimStation`), db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete) |
 | **Stacked on** | `rewards-points-core` (#32) |
 
 ## Why
-When a player claims a reward station, an admin approves it and a gift card is paid out through Tremendous. In laneta-server this is `services/tremendous/*` (about 1,100 lines), and it had gaps: a missed webhook recovered by the sync job left the station unfulfilled and sent no email; late webhook events could move an order backwards; a dead order blocked a new claim; the webhook route answered 200 before storing the event. This step ports the logic to `@laneta/core/tremendous` with those fixed. The webhook and admin routes (`tremendous-webhook-admin`) and the stuck-order cron (`tremendous-stuck-orders`) build on it.
+When a player claims a reward station, an admin approves it and a gift card is paid out through Tremendous. In laneta-server this is `services/tremendous/*` (about 1,100 lines), and it had gaps: a missed webhook recovered by the sync job left the station unfulfilled and sent no email; late webhook events could move an order backwards; a dead order blocked a new claim; the webhook route answered 200 before storing the event. This step ports the whole feature to one branch: the logic in `@laneta/core/tremendous` with those fixed, `POST /api/webhooks/tremendous`, the 11 Tremendous admin routes, the "reward delivered" email, and the stuck-order sweep as a function. The cron job and the socket events wait for `apps/worker` (PR #34, not merged).
 
 ## What we verified (2026-12-09)
 Read in laneta-server (through a read-only mapping agent, then spot-checked against `schema.prisma`):
@@ -27,17 +27,23 @@ Read in laneta-server (through a read-only mapping agent, then spot-checked agai
 1. Create, approve-send, reject, sync and manually close a Tremendous order for a claimed station, with the same Tremendous requests as laneta-server.
 2. One function changes an order's status, so a webhook, a sync, a create, an approval, a rejection and a manual close have the same effects on the order and the station.
 3. Webhook events are stored first and can be replayed; a replay or a repeated event has no second effect.
-4. All of it is covered by unit tests with Tremendous mocked and the real test database.
+4. Receive Tremendous's signed webhook, and let admins approve, reject, resync, close by hand and inspect orders, with the same status codes as laneta-server.
+5. Email the player once when Tremendous delivers, however the delivery was found (webhook, sync, sweep, replay).
+6. All of it is covered by unit tests with Tremendous mocked and the real test database.
 
 ## Non-goals
-- Routes, signature check in a route, the admin socket event, the "reward delivered" email: `tremendous-webhook-admin`.
-- The 30-minute stuck-order sweep: `tremendous-stuck-orders` (needs `apps/worker`, PR #34).
+- The 30-minute cron job that calls `runStuckOrderSweep`, and the socket events (`tremendous:order:updated`, `rewards:claim_fulfilled`, `rewards:claim_rejected`, `rewards:claim_failed`): they need the Socket.io server and the cron runner in `apps/worker` (PR #34). Follow-up branch after #34 merges.
+- The audit log entry for each admin action (`logAdminAction` in laneta-server): comes with admin-core (PR #33).
+- The other admin rewards routes (tasks, stations, claims list, social claims, post submissions, bonus, stats, users): the "Admin rewards" row of `MIGRATION.md`.
 - Debiting points on a claim or refunding on reject: waiting for the user.
 
 ## Anti-goals
 - An order must never be paid twice for one claim (external id persisted before the call; one order per station; tested with parallel calls).
 - A final order status (`delivered`, `canceled`, `order_failed`) must never change (`canTransition`, tested).
 - No Tremendous response body or API key in logs.
+- The player is never emailed twice for one order, and never for an order an admin closed by hand (`notifyOrderChange`, idempotency key `reward_delivered:<orderId>`; tested).
+- A bad signature or a missing secret must never reach the handler (401 / 500; tested). A database error must never be answered 200 (500, tested).
+- Admin payout actions must not run while `TREMENDOUS_ENABLED` isn't exactly `true`; mark-delivered and the reads must (tested).
 - No database transaction or lock held across a network call to Tremendous (the balance check and the Tremendous calls run outside; tested by design, see "Design").
 - A rejection must never touch a station that isn't `claimed`.
 
@@ -71,6 +77,31 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 - `recordAndProcessWebhook`: stores the event first (a storage error is thrown, so the route can answer 500 and Tremendous retries), then processes it. A processed event id is a `duplicate`; one stored but not finished is processed again when retried.
 - `replayWebhookEvent(id)`: 404 unknown, 500 when it fails again; an event that already took effect changes nothing.
 
+### Webhook route (`apps/api/app/api/webhooks/tremendous/route.ts`)
+`POST /api/webhooks/tremendous`, not rate limited (all webhooks are exempt in `proxy.ts`). 500 `Webhook secret not configured`; 401 `invalid signature`; 400 `malformed body`; 200 `{ received: true }`, or `{ received: true, skipped: "duplicate" }` for an event already processed. The event is stored and applied before answering; a storage error or a handler failure is 500 `Webhook handling failed`, so Tremendous retries and the unfinished event is processed again. After an applied change, `notifyOrderChange` sends the delivered email.
+
+### Admin routes (`apps/api/app/api/admin/rewards/**`, `lib/tremendous-admin.ts`)
+All need `admin` or `superadmin`. Gated = 503 `{ error: "Tremendous integration is currently disabled", code: "tremendous_disabled" }` unless `TREMENDOUS_ENABLED` is exactly `true` (read per request). Limited = the sensitive policy, 10 a minute, counted per admin. `:id` is the claim (a `UserStation`).
+| Method and path | Limited | Gated | Core call |
+|---|---|---|---|
+| `POST /claims/:id/approve-claim` | yes | yes | `createOrderForClaim` |
+| `POST /claims/:id/approve-send` | yes | yes | `approveSend` |
+| `POST /claims/:id/reject` `{ reason? }` | yes | yes | `rejectClaim` |
+| `GET /claims/:id/order` | no | no | `getOrderForClaim` |
+| `PATCH /claims/:id/notes` `{ notes }` | yes | no | `updateAdminNotes` |
+| `POST /claims/:id/mark-delivered` `{ reason }` | yes | no (on purpose) | `markDeliveredManually` |
+| `POST /claims/:id/resync` | yes | yes | `syncOrderStatus` + `notifyOrderChange` |
+| `GET /stuck-orders` | no | no | `findStuckOrders` |
+| `GET /webhook-events?status=failed\|processed\|pending` | no | no | `listWebhookEvents` |
+| `POST /webhook-events/:id/replay` | yes | yes | `replayWebhookEvent` + `notifyOrderChange` |
+| `GET /tremendous/balance` | no | no | `getBalance` |
+Errors: a `TremendousError` answers with its status, `{ success: false, error }` and Tremendous's body as `details`; anything else is 500 `Internal server error` (laneta-server sent the raw message, as 400 by default). Bodies that aren't JSON are 400 `Invalid JSON`; no body is fine.
+
+### Delivered email and sweep (`packages/core`)
+- `sendRewardDeliveredEmail` (`email/reward-delivered.ts`): same Spanish copy and markup as laneta-server, subject `Tu recompensa está en camino` (the old subject had the HTML entity `est&aacute;`, which showed literally), `EmailLog` queued → sent or failed, the welcome email's retries, idempotency key `reward_delivered:<orderId>`, never throws. Sent directly through Resend: laneta-server used the BullMQ email queue, which isn't on `main` yet (PR #56, stacked on #34).
+- `notifyOrderChange(outcome)`: emails only when the status changed to `delivered` through Tremendous (webhook, sync, sweep, replay), not for a hand-closed order.
+- `runStuckOrderSweep()`: nothing unless enabled; re-syncs each stuck order like a webhook, skips `creating` orders, counts corrected and failed, one failure doesn't stop the rest. No cron yet.
+
 ### Deliberate changes from laneta-server
 | # | Before | Now |
 |---|---|---|
@@ -87,20 +118,41 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 | 11 | Amount: any positive number | Whole pesos from 1 to the maximum, points rounded up |
 | 12 | axios, logged response bodies | `fetch`, status and message only |
 | 13 | A webhook before the real id was saved found nothing | Matched by external id |
+| 14 | Sync and sweep found a delivery but sent no email | Every path that finds a delivery emails once |
+| 15 | Webhook route answered 200 before storing, so a database error lost the event | Stored first, 500 on error |
+| 16 | Errors were the raw message, 400 by default | Typed errors keep their status; unexpected ones are 500 |
+| 17 | Delivered-email subject had a literal HTML entity | Plain `está` |
 
 ## Ops, in order
 1. Nothing to run in this branch: no migration, no route, no cron.
-2. Before the routes and the cron go live: set `TREMENDOUS_API_KEY`, `_FUNDING_SOURCE_ID`, `_CAMPAIGN_ID`, `_WEBHOOK_SECRET`, `_BASE_URL` (production), `TREMENDOUS_ENABLED=true`.
+2. Set `TREMENDOUS_API_KEY`, `_FUNDING_SOURCE_ID`, `_CAMPAIGN_ID`, `_WEBHOOK_SECRET`, `_BASE_URL` (production), and `TREMENDOUS_ENABLED=true` when payouts should run. Also `UNSUBSCRIBE_SECRET` and `RESEND_API_KEY` (already needed by the email step).
+3. In Tremendous (Developers → Webhooks): point a webhook at `/api/webhooks/tremendous`, use its signing secret as `TREMENDOUS_WEBHOOK_SECRET`.
+4. Funding source in MXN (the balance check refuses another currency).
 
 ## Calls made by Claude
 - 1 point = 1 MXN, rounded up to a whole peso (the user agreed on 2026-12-09).
 - A failed-delivery order can be rejected (it was a dead end before) (2026-12-09).
-- Core returns results and doesn't send sockets or email: the routes do, using `changed` and `claim` (2026-12-09).
+- Core returns results with `changed` and `claim`; `notifyOrderChange` sends the email, and sockets are left for the worker (2026-12-09).
+- The delivered email is sent directly through Resend, not queued, because the email queue isn't on `main` (2026-12-09).
+- Webhook events that finish with a handler error also answer 500, so Tremendous retries them (2026-12-09).
+- The audit log is left out until admin-core lands (2026-12-09).
+- A single `tremendous` branch instead of three (core, webhook and admin, cron), stacked on #32 only; the worker pieces follow after #34 (the user chose this, 2026-12-09).
 - `fetch` instead of axios, to add no dependency (2026-12-09).
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
-### 2026-12-09: first version
+### 2026-12-09: webhook route, admin routes, delivered email, sweep (new branch `tremendous`, from `tremendous-core`)
+- **Why:** the user asked for one `tremendous` branch with the whole feature, and a dev branch to test it. **Asked by:** the user. The worker (#34) isn't merged, so the cron and the socket events stay out (the user chose this).
+- **Changed:** `POST /api/webhooks/tremendous`; 11 admin routes under `/api/admin/rewards`; `sendRewardDeliveredEmail`, `notifyOrderChange`, `runStuckOrderSweep`, `listWebhookEvents` in core; Tremendous variables in `apps/api/.env.example`. Design rewritten: Webhook route, Admin routes, Delivered email and sweep.
+- **Commits:**
+  - `fb3179b` tremendous: webhook route, 11 admin routes, delivered email, stuck-order sweep
+  - `6093926` tremendous: architecture - webhook route, admin routes, delivered email
+  - `871d701` tremendous: MIGRATION.md - webhook and 11 admin routes on the branch
+- **Files:** `apps/api/app/api/webhooks/tremendous/route.ts`, `apps/api/app/api/admin/rewards/**`, `apps/api/lib/tremendous-admin.ts`, `packages/core/src/email/reward-delivered.ts`, `packages/core/src/tremendous/{notify,sweep}.ts`, `apps/api/.env.example`.
+- **Tests:** core 523 → 540 (email 8, notify 4, sweep 4, listWebhookEvents 1); api 296 → 354 (webhook route 10, admin routes 48).
+- **Checked:** `pnpm -r lint` and `pnpm -r test` twice, green; `next build` lists the new routes.
+
+### 2026-12-09: core (first version, as `tremendous-core`)
 - **Why:** the Tremendous payout logic is the next piece of rewards; the user asked for it and approved the plan, the fixes to every bug found, and keeping the old points logic. **Asked by:** the user.
 - **Changed:** new `@laneta/core/tremendous` subpath (config, client, mappers, status, orders, webhook).
 - **Commits:**
@@ -120,17 +172,27 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 | `packages/core/src/tremendous/status.ts` | `applyOrderStatus` |
 | `packages/core/src/tremendous/orders.ts` | Order service, balance, stuck orders |
 | `packages/core/src/tremendous/webhook.ts` | Signature, event handling, record and replay |
-| `packages/core/src/tremendous/*.test.ts`, `test-utils.ts` | Tests |
+| `packages/core/src/tremendous/notify.ts`, `sweep.ts` | Email after a change, the stuck-order sweep |
+| `packages/core/src/email/reward-delivered.ts` | The delivered email |
+| `apps/api/app/api/webhooks/tremendous/route.ts` | Webhook route |
+| `apps/api/app/api/admin/rewards/**/route.ts`, `apps/api/lib/tremendous-admin.ts` | Admin routes and their wrapper |
+| `packages/core/src/tremendous/*.test.ts`, `test-utils.ts`, `apps/api/test/tremendous.ts`, route tests | Tests |
 - Commits, oldest first:
   - `8d1af52` 2026-12-09 tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
   - `cd1f241` 2026-12-09 tremendous-core: build log - first version
   - `fe1290d` 2026-12-09 tremendous-core: architecture - @laneta/core/tremendous
   - `bcdf186` 2026-12-09 tremendous-core: MIGRATION.md - Tremendous core on the branch
+  - `1772979` 2026-12-09 tremendous-core: build log - architecture and tracker commits recorded
+  - `fb3179b` 2026-12-09 tremendous: webhook route, 11 admin routes, delivered email, stuck-order sweep
+  - `6093926` 2026-12-09 tremendous: architecture - webhook route, admin routes, delivered email
+  - `871d701` 2026-12-09 tremendous: MIGRATION.md - webhook and 11 admin routes on the branch
 
 ## Verification
-`pnpm lint` and `pnpm test` (turbo, all workspaces): db 2, redis 38, core 523, api 296, all passing (2026-12-09). Not run against the real Tremendous sandbox: that needs keys and the routes (`/manual-test` in `tremendous-webhook-admin`).
+`pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 540, api 354, all passing, run twice (2026-12-09); `next build` succeeds and lists the new routes. Not run against the real Tremendous sandbox or a real signed webhook: that is the dev-branch manual test (`/manual-test`, needs the sandbox keys).
 
 ## Open issues & follow-ups
 - Stacked on `rewards-points-core` (#32): no PR until #32 is merged with a **merge commit**, then `main` is merged in.
+- The 30-minute cron job and the socket events: a follow-up branch after `apps/worker` (#34) merges. `runStuckOrderSweep` is ready for the cron to call.
+- The audit log entry for each admin action: with admin-core (#33).
 - Debit and refund of points on claim and reject: waiting for the user.
-- Routes, the delivered email and the socket event: `tremendous-webhook-admin`. The stuck-order cron needs `apps/worker` (#34, still open).
+- A real run against the Tremendous sandbox (claim, approve, deliver, stuck order) is still to do, on the dev branch.
