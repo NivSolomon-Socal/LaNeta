@@ -1,5 +1,6 @@
 import { prisma, type Prisma, type PrismaClient, type Role } from "@laneta/db";
 import type { CommentSort, CreateCommentInput, PageQuery, ReportReasonInput } from "./validation";
+import { commentRoom, fireAndForget, noopCommentEffects, type CommentEffects } from "./effects";
 import { checkContent } from "./word-filter";
 
 /** The author fields every comment response carries (as in laneta-server). */
@@ -148,13 +149,16 @@ function createRow(tx: Prisma.TransactionClient, userId: string, input: CreateCo
  * transaction. A reply takes its parent's event fields, whatever the request
  * says (laneta-server stored the request's, so a reply could claim another event).
  *
- * Not ported yet: AI moderation (worker), +points for commenting (rewards
- * points writer), the comment:new socket event (worker), PostHog.
+ * After it is saved (laneta-server's order): queues AI moderation, awards the
+ * `comment` reward points (dedup key comment:<id>), sends comment:new to the
+ * event's room and PostHog "comment_posted". Each goes through `effects`
+ * (no-op by default) and none of them can fail the request.
  */
 export async function createComment(
   userId: string,
   input: CreateCommentInput,
   db: PrismaClient = prisma,
+  effects: CommentEffects = noopCommentEffects,
 ): Promise<CreateCommentResult> {
   if (await isCommentBanned(userId, db)) return { ok: false, reason: "banned" };
 
@@ -182,7 +186,30 @@ export async function createComment(
     }
     return createRow(tx, userId, input, event);
   });
-  return comment ? { ok: true, comment } : { ok: false, reason: "parent_not_found" };
+  if (!comment) return { ok: false, reason: "parent_not_found" };
+
+  fireAndForget("queue moderation", () => effects.queueModeration(comment.id));
+  fireAndForget("award points", () =>
+    effects.awardPoints({
+      userId,
+      taskType: "comment",
+      dedupKey: `comment:${comment.id}`,
+      metadata: { commentId: comment.id, eventId: comment.eventId },
+      description: "Commented on an event",
+    }),
+  );
+  fireAndForget("emit comment:new", () =>
+    effects.emit(commentRoom(comment.eventId), "comment:new", { comment, parentId: comment.parentId }),
+  );
+  fireAndForget("track comment_posted", () =>
+    effects.track(userId, "comment_posted", {
+      event_id: comment.eventId,
+      event_name: comment.eventName,
+      is_reply: comment.parentId !== null,
+      content_length: comment.content.length,
+    }),
+  );
+  return { ok: true, comment };
 }
 
 type DeleteCommentResult = { ok: true } | { ok: false; reason: "not_found" | "forbidden" };
@@ -193,18 +220,25 @@ type DeleteCommentResult = { ok: true } | { ok: false; reason: "not_found" | "fo
  * (laneta-server lowered the parent's reply count again each time).
  * Replies under a removed comment stay as they are.
  *
- * Not ported yet: the comment:deleted socket event (worker), PostHog.
+ * When this call removed it: sends comment:deleted to the event's room and
+ * PostHog "comment_deleted" through `effects` (laneta-server sent both again
+ * for an already removed comment).
  */
 export async function deleteComment(
   commentId: string,
   actor: { id: string; role: Role },
   db: PrismaClient = prisma,
+  effects: CommentEffects = noopCommentEffects,
 ): Promise<DeleteCommentResult> {
-  const comment = await db.comment.findUnique({ where: { id: commentId }, select: { userId: true, parentId: true } });
+  const comment = await db.comment.findUnique({
+    where: { id: commentId },
+    select: { userId: true, parentId: true, eventId: true },
+  });
   if (!comment) return { ok: false, reason: "not_found" };
-  if (comment.userId !== actor.id && !ADMIN_ROLES.includes(actor.role)) return { ok: false, reason: "forbidden" };
+  const isOwner = comment.userId === actor.id;
+  if (!isOwner && !ADMIN_ROLES.includes(actor.role)) return { ok: false, reason: "forbidden" };
 
-  await db.$transaction(async (tx) => {
+  const removedNow = await db.$transaction(async (tx) => {
     const removed = await tx.comment.updateMany({
       where: { id: commentId, status: { not: "removed" } },
       data: { status: "removed" },
@@ -212,7 +246,21 @@ export async function deleteComment(
     if (removed.count > 0 && comment.parentId) {
       await tx.comment.update({ where: { id: comment.parentId }, data: { repliesCount: { decrement: 1 } } });
     }
+    return removed.count > 0;
   });
+
+  if (removedNow) {
+    fireAndForget("emit comment:deleted", () =>
+      effects.emit(commentRoom(comment.eventId), "comment:deleted", { commentId, parentId: comment.parentId }),
+    );
+    fireAndForget("track comment_deleted", () =>
+      effects.track(actor.id, "comment_deleted", {
+        comment_id: commentId,
+        event_id: comment.eventId,
+        deleted_by_admin: !isOwner,
+      }),
+    );
+  }
   return { ok: true };
 }
 
@@ -224,36 +272,53 @@ export async function deleteComment(
  * comment, and likesCount only moves when a row was really added or deleted,
  * so a double click can't count twice.
  *
- * Not ported yet: the comment:liked socket event (worker), PostHog.
+ * When this call changed the like: PostHog "comment_liked" through `effects`,
+ * and on a like (not an unlike) comment:liked to the event's room.
+ * Changed: laneta-server sent comment:liked to a room literally named
+ * "comments:*", which no client joins, so nobody received it.
  */
 export async function toggleLike(
   commentId: string,
   userId: string,
   db: PrismaClient = prisma,
+  effects: CommentEffects = noopCommentEffects,
 ): Promise<{ liked: boolean } | null> {
-  const comment = await db.comment.findUnique({ where: { id: commentId }, select: { status: true } });
+  const comment = await db.comment.findUnique({ where: { id: commentId }, select: { status: true, eventId: true } });
   if (!comment || comment.status === "removed") return null;
 
-  return db.$transaction(async (tx) => {
-    const unliked = await tx.commentLike.deleteMany({ where: { commentId, userId } });
-    if (unliked.count > 0) {
-      await tx.comment.update({ where: { id: commentId }, data: { likesCount: { decrement: unliked.count } } });
-      return { liked: false };
+  const result = await db
+    .$transaction(async (tx) => {
+      const unliked = await tx.commentLike.deleteMany({ where: { commentId, userId } });
+      if (unliked.count > 0) {
+        await tx.comment.update({ where: { id: commentId }, data: { likesCount: { decrement: unliked.count } } });
+        return { liked: false, changed: true };
+      }
+      const liked = await tx.commentLike.createMany({ data: [{ commentId, userId }], skipDuplicates: true });
+      if (liked.count > 0) {
+        // Re-checked here: the comment may have been removed since the check above.
+        const counted = await tx.comment.updateMany({
+          where: { id: commentId, status: { not: "removed" } },
+          data: { likesCount: { increment: liked.count } },
+        });
+        if (counted.count === 0) throw new CommentRemovedError();
+      }
+      return { liked: true, changed: liked.count > 0 };
+    })
+    .catch((error: unknown) => {
+      if (error instanceof CommentRemovedError) return null; // the transaction rolled the like back
+      throw error;
+    });
+  if (!result) return null;
+
+  if (result.changed) {
+    if (result.liked) {
+      fireAndForget("emit comment:liked", () => effects.emit(commentRoom(comment.eventId), "comment:liked", { commentId }));
     }
-    const liked = await tx.commentLike.createMany({ data: [{ commentId, userId }], skipDuplicates: true });
-    if (liked.count > 0) {
-      // Re-checked here: the comment may have been removed since the check above.
-      const counted = await tx.comment.updateMany({
-        where: { id: commentId, status: { not: "removed" } },
-        data: { likesCount: { increment: liked.count } },
-      });
-      if (counted.count === 0) throw new CommentRemovedError();
-    }
-    return { liked: true };
-  }).catch((error: unknown) => {
-    if (error instanceof CommentRemovedError) return null; // the transaction rolled the like back
-    throw error;
-  });
+    fireAndForget("track comment_liked", () =>
+      effects.track(userId, "comment_liked", { comment_id: commentId, liked: result.liked }),
+    );
+  }
+  return { liked: result.liked };
 }
 
 /** Thrown inside a transaction to roll it back when the comment was removed meanwhile. */
@@ -267,13 +332,14 @@ type ReportCommentResult = { ok: true } | { ok: false; reason: "not_found" | "al
  * Returns not_found if the comment doesn't exist or was removed (laneta-server
  * answered 500, or flagged a removed comment).
  *
- * Not ported yet: PostHog.
+ * After a new report: PostHog "comment_reported" through `effects`.
  */
 export async function reportComment(
   commentId: string,
   userId: string,
   report: { reason: ReportReasonInput; details: string | null },
   db: PrismaClient = prisma,
+  effects: CommentEffects = noopCommentEffects,
 ): Promise<ReportCommentResult> {
   const comment = await db.comment.findUnique({ where: { id: commentId }, select: { status: true } });
   if (!comment || comment.status === "removed") return { ok: false, reason: "not_found" };
@@ -291,5 +357,8 @@ export async function reportComment(
       data: { status: "flagged", moderationNote: `Auto-flagged: ${reports} user reports` },
     });
   }
+  fireAndForget("track comment_reported", () =>
+    effects.track(userId, "comment_reported", { comment_id: commentId, reason: report.reason }),
+  );
   return { ok: true };
 }

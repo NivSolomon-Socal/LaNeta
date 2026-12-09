@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createPrismaClient, seedBannedWords } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createComment,
   deleteComment,
@@ -12,6 +12,7 @@ import {
   reportComment,
   toggleLike,
 } from "./service";
+import type { CommentEffects } from "./effects";
 import type { CreateCommentInput } from "./validation";
 import { deleteUserByClerkId } from "../users/service";
 import { checkContent, invalidateBannedWordsCache } from "./word-filter";
@@ -436,5 +437,117 @@ describe("reportComment", () => {
     await db.comment.update({ where: { id: comment.id }, data: { status: "removed" } });
     expect(await reportComment(comment.id, user.id, { reason: "spam", details: null }, db)).toEqual({ ok: false, reason: "not_found" });
     expect(await reportComment(randomUUID(), user.id, { reason: "spam", details: null }, db)).toEqual({ ok: false, reason: "not_found" });
+  });
+});
+
+describe("side effects", () => {
+  const spyEffects = () =>
+    ({ queueModeration: vi.fn(), awardPoints: vi.fn(), emit: vi.fn(), track: vi.fn() }) satisfies CommentEffects;
+  const calls = (effects: ReturnType<typeof spyEffects>) =>
+    Object.values(effects).reduce((total, fn) => total + fn.mock.calls.length, 0);
+
+  it("after posting: moderation job, points, comment:new and comment_posted", async () => {
+    const user = await newUser();
+    const parent = await post(user.id);
+    const effects = spyEffects();
+    const result = await createComment(user.id, input("Qué golazo", { parentId: parent.id }), db, effects);
+    if (!result.ok) throw new Error(result.reason);
+    const { comment } = result;
+
+    expect(effects.queueModeration).toHaveBeenCalledWith(comment.id);
+    expect(effects.awardPoints).toHaveBeenCalledWith({
+      userId: user.id,
+      taskType: "comment",
+      dedupKey: `comment:${comment.id}`,
+      metadata: { commentId: comment.id, eventId },
+      description: "Commented on an event",
+    });
+    expect(effects.emit).toHaveBeenCalledWith(`comments:${eventId}`, "comment:new", { comment, parentId: parent.id });
+    expect(effects.track).toHaveBeenCalledWith(user.id, "comment_posted", {
+      event_id: eventId,
+      event_name: "",
+      is_reply: true,
+      content_length: "Qué golazo".length,
+    });
+  });
+
+  it("nothing when posting is refused", async () => {
+    const user = await newUser();
+    const effects = spyEffects();
+    expect((await createComment(user.id, input("qué pendejada"), db, effects)).ok).toBe(false);
+    expect(calls(effects)).toBe(0);
+  });
+
+  it("a failing effect doesn't fail the request or stop the others", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = await newUser();
+    const effects = spyEffects();
+    effects.queueModeration.mockImplementation(() => {
+      throw new Error("redis down");
+    });
+    effects.awardPoints.mockRejectedValue(new Error("db down"));
+    expect((await createComment(user.id, input("hola"), db, effects)).ok).toBe(true);
+    expect(effects.emit).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenCalledOnce();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(error).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+  });
+
+  it("after a delete: comment:deleted and comment_deleted, once; deleted_by_admin for staff", async () => {
+    const author = await newUser();
+    const admin = await newUser("admin");
+    const parent = await post(author.id);
+    const reply = await post(author.id, "reply", { parentId: parent.id });
+    const effects = spyEffects();
+
+    await deleteComment(reply.id, author, db, effects);
+    await deleteComment(reply.id, author, db, effects); // already removed: nothing again
+    expect(effects.emit).toHaveBeenCalledOnce();
+    expect(effects.emit).toHaveBeenCalledWith(`comments:${eventId}`, "comment:deleted", { commentId: reply.id, parentId: parent.id });
+    expect(effects.track).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenCalledWith(author.id, "comment_deleted", {
+      comment_id: reply.id,
+      event_id: eventId,
+      deleted_by_admin: false,
+    });
+
+    await deleteComment(parent.id, admin, db, effects);
+    expect(effects.track).toHaveBeenLastCalledWith(admin.id, "comment_deleted", {
+      comment_id: parent.id,
+      event_id: eventId,
+      deleted_by_admin: true,
+    });
+    expect(await deleteComment(parent.id, await newUser(), db, effects)).toEqual({ ok: false, reason: "forbidden" });
+    expect(effects.track).toHaveBeenCalledTimes(2);
+  });
+
+  it("after a like: comment:liked to the event's room and comment_liked; after an unlike only comment_liked", async () => {
+    const author = await newUser();
+    const fan = await newUser();
+    const comment = await post(author.id);
+    const effects = spyEffects();
+
+    await toggleLike(comment.id, fan.id, db, effects);
+    expect(effects.emit).toHaveBeenCalledWith(`comments:${eventId}`, "comment:liked", { commentId: comment.id });
+    expect(effects.track).toHaveBeenCalledWith(fan.id, "comment_liked", { comment_id: comment.id, liked: true });
+
+    await toggleLike(comment.id, fan.id, db, effects);
+    expect(effects.emit).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenLastCalledWith(fan.id, "comment_liked", { comment_id: comment.id, liked: false });
+
+    expect(await toggleLike(randomUUID(), fan.id, db, effects)).toBeNull();
+    expect(effects.track).toHaveBeenCalledTimes(2);
+  });
+
+  it("after a new report: comment_reported; nothing for a repeat", async () => {
+    const author = await newUser();
+    const reporter = await newUser();
+    const comment = await post(author.id);
+    const effects = spyEffects();
+    await reportComment(comment.id, reporter.id, { reason: "spam", details: null }, db, effects);
+    await reportComment(comment.id, reporter.id, { reason: "spam", details: null }, db, effects);
+    expect(effects.track).toHaveBeenCalledOnce();
+    expect(effects.track).toHaveBeenCalledWith(reporter.id, "comment_reported", { comment_id: comment.id, reason: "spam" });
   });
 });
