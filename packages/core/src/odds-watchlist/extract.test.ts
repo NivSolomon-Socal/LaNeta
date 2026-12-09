@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MARKET_TYPE, extractSelections, marketTypeFor } from "./extract";
 
@@ -66,6 +67,65 @@ describe("extractSelections", () => {
     ["markets of the wrong type", wrap("none")],
   ])("gives [] for %s", (_label, body) => {
     expect(extractSelections(body)).toEqual([]);
+  });
+});
+
+// A real answer (2026-12-09, a Liga MX match), trimmed to its first 6 of 293 markets: the sports service
+// returns every market of the event whatever market type is asked. See fixtures/event-odds-mres.json.
+const realAnswer = () => JSON.parse(readFileSync(new URL("./fixtures/event-odds-mres.json", import.meta.url), "utf8"));
+const MRES = [
+  { name: "Cruz Azul", dec_prc: "2.22" },
+  { name: "Draw", dec_prc: "3.30" },
+  { name: "Guadalajara Chivas", dec_prc: "3.25" },
+];
+const BOOSTED = [
+  { name: "Cruz Azul", dec_prc: "2.26" },
+  { name: "Draw", dec_prc: "3.40" },
+  { name: "Guadalajara Chivas", dec_prc: "3.35" },
+];
+const DOUBLE_CHANCE = [
+  { name: "Cruz Azul/Draw", dec_prc: "1.333" },
+  { name: "Cruz Azul/Guadalajara Chivas", dec_prc: "1.285" },
+  { name: "Guadalajara Chivas/Draw", dec_prc: "1.615" },
+];
+
+describe("extractSelections on a real answer", () => {
+  it("reads the Full Time Result market, with the team names as selection names and the prices as text", () => {
+    expect(extractSelections(realAnswer(), "MRES")).toEqual(MRES);
+    expect(extractSelections(realAnswer())).toEqual(MRES); // no type: the first market with prices, which here is MRES
+  });
+
+  it("takes the market of the asked type even when it isn't the first one", () => {
+    const answer = realAnswer();
+    const markets = answer.data.Sport.SBClass.SBType.Ev.Mkt;
+    answer.data.Sport.SBClass.SBType.Ev.Mkt = [...markets.slice(1), markets[0]]; // MRES last
+    expect(extractSelections(answer, "MRES")).toEqual(MRES);
+    expect(extractSelections(answer, "DBLC")).toEqual(DOUBLE_CHANCE);
+    // The boosted-odds variant of the same result (MR12) isn't mistaken for it.
+    expect(extractSelections(answer, "MR12")).toEqual(BOOSTED);
+    // Without a type it's the first market, as in laneta-server.
+    expect(extractSelections(answer)).toEqual(BOOSTED);
+  });
+
+  it("falls back to the first market with prices when no market has the asked type", () => {
+    expect(extractSelections(realAnswer(), "H2HT")).toEqual(MRES);
+    expect(extractSelections(realAnswer(), "")).toEqual(MRES);
+  });
+
+  it("finds the asked type in a later league class, and skips a market of that type that has no prices", () => {
+    const body = {
+      data: {
+        Sport: {
+          SBClass: [
+            { SBType: [{ Ev: [{ Mkt: [{ mkt_sort: "AAAA", Seln: sel("Other", "9") }, { mkt_sort: "MRES" }] }] }] },
+            { SBType: [{ Ev: [{ Mkt: [{ mkt_sort: "MRES", Seln: [sel("Home", "2")] }] }] }] },
+          ],
+        },
+      },
+    };
+    expect(extractSelections(body, "MRES")).toEqual([{ name: "Home", dec_prc: "2" }]);
+    expect(extractSelections(body, "ZZZZ")).toEqual([{ name: "Other", dec_prc: "9" }]);
+    expect(extractSelections(body)).toEqual([{ name: "Other", dec_prc: "9" }]);
   });
 });
 

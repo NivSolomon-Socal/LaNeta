@@ -135,7 +135,7 @@ export async function runOddsWatchlist(options: RunOddsWatchlistOptions): Promis
   await mapLimit([...events], options.concurrency ?? ODDS_FETCH_CONCURRENCY, async ([eventId, { sportCode, items: watched }]) => {
     try {
       const marketType = marketTypeFor(sportCode);
-      const current = extractSelections(await options.fetchOdds(eventId, marketType));
+      const current = extractSelections(await options.fetchOdds(eventId, marketType), marketType);
       if (current.length === 0) return;
 
       await db.oddsSnapshot.create({ data: { eventId, marketType, selections: current } });

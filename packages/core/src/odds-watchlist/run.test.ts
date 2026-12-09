@@ -337,6 +337,33 @@ describe("runOddsWatchlist", () => {
     expect(peak).toBe(3);
   });
 
+  it("reads the market of the sport's type when the answer lists many (the sports service returns them all)", async () => {
+    const event = newEvent();
+    const user = await newUser();
+    await watch(user.id, event, "Home");
+    // An unrelated market comes first and also has a "Home"; the match result (MRES) comes second.
+    let home = "2.00";
+    const answer = () => ({
+      success: true,
+      data: {
+        Sport: {
+          SBClass: { SBType: { Ev: { Mkt: [{ mkt_sort: "HCTG", Seln: [{ name: "Home", Price: { dec_prc: "5.00" } }] }, { mkt_sort: "MRES", Seln: [{ name: "Home", Price: { dec_prc: home } }] }] } } },
+        },
+      },
+    });
+    const notified: string[] = [];
+    const run = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return runOddsWatchlist({ db, fetchOdds: async () => answer(), isOnline: async () => true, notify: (clerkId) => void notified.push(clerkId), sendEmail: async () => {} });
+    };
+
+    await run();
+    expect((await db.oddsSnapshot.findFirstOrThrow({ where: { eventId: event } })).selections).toEqual([{ name: "Home", dec_prc: "2.00" }]);
+    home = "2.50";
+    expect(await run()).toMatchObject({ notificationsSent: 1 });
+    expect(notified).toEqual([user.clerkId]);
+  });
+
   it("a run with nothing watched is quiet", async () => {
     const h = harness();
     const stats = await h.run();
