@@ -9,5 +9,19 @@ export {
 export { getTasksForUser } from "./tasks";
 export { getUserProgress, claimStation, type ClaimStationResult, type StationStatus } from "./stations";
 export { getReferralStats, applyReferral, type ApplyReferralResult } from "./referrals";
-export { validateReferralBody, validateFeedback, parsePaging } from "./validation";
+export {
+  claimSocialFollow,
+  getLatestPostSubmission,
+  submitPost,
+  type PostSubmissionResult,
+  type SocialFollowResult,
+} from "./social";
+export {
+  validateReferralBody,
+  validateFeedback,
+  validateSocialFollow,
+  validateTelegramJoin,
+  validatePostSubmission,
+  parsePaging,
+} from "./validation";
 export { toPoints, formatTask, formatTransactions, formatProgress, formatClaim } from "./format";
