@@ -10,7 +10,8 @@
     "./email": "./src/email/index.ts",
     "./email-events": "./src/email-events/index.ts",
     "./realtime": "./src/realtime/index.ts",
-    "./email-queue": "./src/email-queue/index.ts"
+    "./email-queue": "./src/email-queue/index.ts",
+    "./hot-games": "./src/hot-games/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",

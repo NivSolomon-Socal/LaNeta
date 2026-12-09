@@ -134,6 +134,23 @@ describe("createCronRunner", () => {
     expect(runner.status().find((s) => s.name === "later")?.runs).toBe(0);
   });
 
+  it("tells the job what started each run: start, schedule or manual", async () => {
+    const m = manualScheduler();
+    const triggers: string[] = [];
+    const runner = createCronRunner({
+      jobs: [job({ runOnStart: true, run: async ({ trigger }) => void triggers.push(trigger) })],
+      lock: memoryLock(),
+      scheduler: m.scheduler,
+      log: quiet,
+    });
+    runner.start();
+    await vi.waitFor(() => expect(triggers).toEqual(["start"]));
+    m.fire("*/5 * * * *");
+    await vi.waitFor(() => expect(triggers).toEqual(["start", "schedule"]));
+    expect(await runner.runNow("job")).toBe("ran");
+    expect(triggers).toEqual(["start", "schedule", "manual"]);
+  });
+
   it("stop() unschedules, waits for a run in progress, and refuses new runs", async () => {
     const m = manualScheduler();
     const gate = deferred();

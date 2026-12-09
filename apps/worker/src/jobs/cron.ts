@@ -11,11 +11,18 @@ export interface CronJob {
   name: string;
   /** node-cron expression (5 fields, or 6 with seconds). */
   schedule: string;
-  run: () => Promise<void>;
+  run: (context: CronRunContext) => Promise<void>;
   timezone?: string;
   /** Run once when the worker starts, as laneta-server did for top events. */
   runOnStart?: boolean;
   lockTtlMs?: number;
+}
+
+/** What started a run: the worker starting (`runOnStart`), the schedule, or a manual `runNow`. */
+export type CronTrigger = "start" | "schedule" | "manual";
+
+export interface CronRunContext {
+  trigger: CronTrigger;
 }
 
 export type RunOutcome =
@@ -110,7 +117,7 @@ export function createCronRunner(options: CronRunnerOptions) {
     return outcome;
   }
 
-  async function execute(state: State): Promise<RunOutcome> {
+  async function execute(state: State, trigger: CronTrigger): Promise<RunOutcome> {
     const { job, status } = state;
     if (stopping) return skip(state, "skipped:stopping");
     if (status.running) return skip(state, "skipped:running");
@@ -136,7 +143,7 @@ export function createCronRunner(options: CronRunnerOptions) {
     log.info(`[cron] ${job.name}: started`);
     let outcome: RunOutcome;
     try {
-      await job.run();
+      await job.run({ trigger });
       outcome = "ran";
       status.lastError = null;
       log.info(`[cron] ${job.name}: done in ${Date.now() - started} ms`);
@@ -160,10 +167,10 @@ export function createCronRunner(options: CronRunnerOptions) {
   }
 
   /** Runs a job now, with the same guards as a scheduled run. Never throws. */
-  function runNow(name: string): Promise<RunOutcome> {
+  function runNow(name: string, trigger: CronTrigger = "manual"): Promise<RunOutcome> {
     const state = states.get(name);
     if (!state) throw new Error(`Unknown cron job: ${name}`);
-    const run = execute(state);
+    const run = execute(state, trigger);
     inflight.add(run);
     void run.finally(() => inflight.delete(run));
     return run;
@@ -173,9 +180,9 @@ export function createCronRunner(options: CronRunnerOptions) {
     stopping = false;
     for (const state of states.values()) {
       if (state.handle) continue;
-      state.handle = scheduler.schedule(state.job.schedule, state.status.timezone, () => void runNow(state.job.name));
+      state.handle = scheduler.schedule(state.job.schedule, state.status.timezone, () => void runNow(state.job.name, "schedule"));
       log.info(`[cron] ${state.job.name}: scheduled "${state.job.schedule}" (${state.status.timezone})`);
-      if (state.job.runOnStart) void runNow(state.job.name);
+      if (state.job.runOnStart) void runNow(state.job.name, "start");
     }
   }
 

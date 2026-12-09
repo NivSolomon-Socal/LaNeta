@@ -19,7 +19,8 @@ export const COLORS = {
   outline: "#484849",
 } as const;
 
-// RGB form of COLORS.tertiary, for translucent backgrounds and borders.
+// RGB forms of COLORS.primary and COLORS.tertiary, for translucent backgrounds and borders.
+export const PRIMARY_RGB = "219,73,110";
 export const TERTIARY_RGB = "63,255,139";
 
 export const FONT_STACK = "'Plus Jakarta Sans', 'Helvetica Neue', Arial, sans-serif";
@@ -56,6 +57,54 @@ function brandHeader(logoUrl: string): string {
           <p style="margin: 0; font-family: ${FONT_STACK}; font-size: 20px; font-weight: 900; color: ${COLORS.textPrimary}; letter-spacing: 4px; text-transform: uppercase;">
             LANETA<span style="color: ${COLORS.primary};">.AI</span>
           </p>
+        </td>
+      </tr>
+    </table>`;
+}
+
+/** Primary CTA button, full-width gradient. `text` is markup (entities allowed); `url` is escaped. */
+export function ctaButtonHero(text: string, url: string): string {
+  const href = esc(url);
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin: 24px 0;">
+      <tr>
+        <td align="center" style="border-radius: 12px; background: linear-gradient(135deg, ${COLORS.primary}, ${COLORS.primaryLight}); border-top: 1px solid rgba(255,255,255,0.2);">
+          <!--[if mso]>
+          <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${href}" style="height:56px;v-text-anchor:middle;width:100%;" arcsize="10%" fillcolor="${COLORS.primary}" stroke="f">
+            <v:textbox inset="0,0,0,0">
+              <center style="color:#ffffff;font-family:${FONT_STACK};font-size:18px;font-weight:900;text-transform:uppercase;letter-spacing:2px;">${text}</center>
+            </v:textbox>
+          </v:roundrect>
+          <![endif]-->
+          <!--[if !mso]><!-->
+          <a href="${href}" target="_blank" style="display: block; padding: 20px 32px; font-family: ${FONT_STACK}; font-size: 18px; font-weight: 900; color: #FFFFFF; text-decoration: none; border-radius: 12px; line-height: 1; text-transform: uppercase; letter-spacing: 2px; text-align: center;">
+            ${text}
+          </a>
+          <!--<![endif]-->
+        </td>
+      </tr>
+    </table>`;
+}
+
+/** "CONFIANZA IA" progress bar; the percentage is clamped to 0-100. */
+export function confidenceBar(percentage: number, color?: string): string {
+  const pct = Math.max(0, Math.min(100, Number(percentage) || 0));
+  const barColor = color ?? (pct >= 85 ? COLORS.tertiary : COLORS.primary);
+  const labelColor = pct >= 85 ? COLORS.tertiary : COLORS.primary;
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin: 8px 0;">
+      <tr>
+        <td style="font-family: ${BODY_FONT}; font-size: 10px; color: ${COLORS.textMuted}; padding-bottom: 4px; letter-spacing: 1px;">CONFIANZA IA</td>
+        <td align="right" style="font-family: ${BODY_FONT}; font-size: 10px; color: ${labelColor}; font-weight: 700; padding-bottom: 4px;">${pct.toFixed(1)}%</td>
+      </tr>
+      <tr>
+        <td colspan="2" style="padding: 0;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color: rgba(72,72,73,0.2); border-radius: 4px;">
+            <tr>
+              <td style="width: ${pct}%; height: 6px; background-color: ${barColor}; border-radius: 4px; font-size: 0; line-height: 0;">&nbsp;</td>
+              <td style="height: 6px; font-size: 0; line-height: 0;">&nbsp;</td>
+            </tr>
+          </table>
         </td>
       </tr>
     </table>`;
