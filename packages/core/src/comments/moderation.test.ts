@@ -8,6 +8,7 @@ import {
   createOpenAiClassifier,
   moderateComment,
   parseVerdict,
+  retryDelayMs,
   type CommentClassifier,
 } from "./moderation";
 
@@ -154,9 +155,80 @@ describe("createOpenAiClassifier", () => {
     });
   });
 
-  it("throws on an HTTP error or an empty answer", async () => {
-    await expect(createOpenAiClassifier({ apiKey: "k", fetch: openAiFetch("{}", 429) })!.classify("x")).rejects.toThrow("429");
-    await expect(createOpenAiClassifier({ apiKey: "k", fetch: openAiFetch(null) })!.classify("x")).rejects.toThrow("empty");
+  it("throws on an empty answer, without retrying", async () => {
+    const fetchFn = openAiFetch(null);
+    await expect(createOpenAiClassifier({ apiKey: "k", fetch: fetchFn, sleep: noSleep })!.classify("x")).rejects.toThrow("empty");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A fetch that answers each call with the next of `answers` (a status, a thrown error, or a verdict text). */
+function fetchSequence(...answers: (number | Error | { status: number; headers: Record<string, string> } | string)[]) {
+  const fn = vi.fn<typeof fetch>();
+  for (const answer of answers) {
+    if (answer instanceof Error) fn.mockRejectedValueOnce(answer);
+    else if (typeof answer === "string") fn.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: answer } }] })));
+    else if (typeof answer === "number") fn.mockResolvedValueOnce(new Response("{}", { status: answer }));
+    else fn.mockResolvedValueOnce(new Response("{}", { status: answer.status, headers: answer.headers }));
+  }
+  return fn;
+}
+const noSleep = vi.fn(async (_ms: number) => {});
+
+describe("createOpenAiClassifier retries (as the openai SDK, maxRetries 2)", () => {
+  beforeEach(() => noSleep.mockClear());
+  const toxic = '{"toxic": true, "reason": "threat"}';
+
+  it.each([408, 409, 429, 500, 503])("retries a %i, then succeeds", async (status) => {
+    const fetchFn = fetchSequence(status, toxic);
+    const classifier = createOpenAiClassifier({ apiKey: "k", fetch: fetchFn, sleep: noSleep })!;
+    expect(await classifier.classify("x")).toEqual({ toxic: true, reason: "threat" });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(noSleep).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a network error or timeout", async () => {
+    const fetchFn = fetchSequence(new TypeError("fetch failed"), new DOMException("timed out", "TimeoutError"), toxic);
+    expect(await createOpenAiClassifier({ apiKey: "k", fetch: fetchFn, sleep: noSleep })!.classify("x")).toEqual({ toxic: true, reason: "threat" });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up after 3 attempts, and moderation fails open", async () => {
+    const fetchFn = fetchSequence(503, 503, 503, toxic);
+    const classifier = createOpenAiClassifier({ apiKey: "k", fetch: fetchFn, sleep: noSleep })!;
+    await expect(classifier.classify("x")).rejects.toThrow("503");
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+
+    const comment = await newComment();
+    const failing = createOpenAiClassifier({ apiKey: "k", fetch: fetchSequence(429, 429, 429), sleep: noSleep })!;
+    expect(await moderateComment(comment.id, { classifier: failing, db })).toBe("failed");
+    expect((await db.comment.findUniqueOrThrow({ where: { id: comment.id } })).status).toBe("active");
+  });
+
+  it.each([400, 401, 403, 404])("doesn't retry a %i", async (status) => {
+    const fetchFn = fetchSequence(status, toxic);
+    await expect(createOpenAiClassifier({ apiKey: "k", fetch: fetchFn, sleep: noSleep })!.classify("x")).rejects.toThrow(String(status));
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(noSleep).not.toHaveBeenCalled();
+  });
+
+  it("waits as Retry-After asks", async () => {
+    const fetchFn = fetchSequence({ status: 429, headers: { "retry-after": "3" } }, { status: 429, headers: { "retry-after-ms": "250" } }, toxic);
+    await createOpenAiClassifier({ apiKey: "k", fetch: fetchFn, sleep: noSleep })!.classify("x");
+    expect(noSleep.mock.calls.map(([ms]) => ms)).toEqual([3000, 250]);
+  });
+});
+
+describe("retryDelayMs", () => {
+  it("backs off 0.5 s, 1 s, … capped at 8 s, minus up to 25% jitter", () => {
+    expect(retryDelayMs(1, undefined, () => 0)).toBe(500);
+    expect(retryDelayMs(2, undefined, () => 0)).toBe(1000);
+    expect(retryDelayMs(10, undefined, () => 0)).toBe(8000);
+    expect(retryDelayMs(1, undefined, () => 1)).toBe(375);
+  });
+  it("ignores a Retry-After over 60 s or that can't be read", () => {
+    expect(retryDelayMs(1, new Headers({ "retry-after": "120" }), () => 0)).toBe(500);
+    expect(retryDelayMs(1, new Headers({ "retry-after": "soon" }), () => 0)).toBe(500);
   });
 });
 

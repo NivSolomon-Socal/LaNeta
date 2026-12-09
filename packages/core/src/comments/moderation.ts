@@ -41,6 +41,12 @@ export interface CommentClassifier {
 export const OPENAI_MODERATION_MODEL = "gpt-4o-mini";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_TIMEOUT_MS = 15_000;
+/** Retries after the first attempt: the openai SDK laneta-server used defaults to maxRetries 2. */
+export const OPENAI_MAX_RETRIES = 2;
+const RETRY_BASE_MS = 500;
+const RETRY_MAX_MS = 8_000;
+/** A Retry-After longer than this is ignored in favour of our own backoff (as the SDK does). */
+const RETRY_AFTER_MAX_MS = 60_000;
 const DEFAULT_FLAG_NOTE = "AI flagged as toxic";
 const NOTE_MAX_LENGTH = 500;
 
@@ -68,19 +74,58 @@ export function parseVerdict(text: string | null | undefined): ModerationVerdict
   return { toxic: toxic === true, reason: typeof reason === "string" && reason.trim() ? reason.trim() : null };
 }
 
+/** The SDK retried these statuses: request timeout, conflict, rate limit and server errors. */
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 409 || status === 429 || status >= 500;
+}
+
+/** Wait before retry `attempt` (1-based): Retry-After(-ms) when sensible, else 0.5 s doubling, capped at 8 s, minus up to 25% jitter (the SDK's rule). */
+export function retryDelayMs(attempt: number, headers?: Headers, random: () => number = Math.random): number {
+  const ms = Number(headers?.get("retry-after-ms"));
+  if (headers?.get("retry-after-ms") && Number.isFinite(ms) && ms >= 0 && ms <= RETRY_AFTER_MAX_MS) return ms;
+  const retryAfter = headers?.get("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const fromHeader = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+    if (Number.isFinite(fromHeader) && fromHeader >= 0 && fromHeader <= RETRY_AFTER_MAX_MS) return fromHeader;
+  }
+  const base = Math.min(RETRY_BASE_MS * 2 ** (attempt - 1), RETRY_MAX_MS);
+  return base * (1 - random() * 0.25);
+}
+
+class RetryableError extends Error {
+  constructor(
+    message: string,
+    readonly headers?: Headers,
+  ) {
+    super(message);
+  }
+}
+
+const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * The OpenAI classifier laneta-server used: gpt-4o-mini, temperature 0, JSON
  * answers. Plain fetch (no SDK). Returns null without an API key, so
  * moderation is skipped, as in laneta-server.
+ *
+ * Like the openai SDK laneta-server used (maxRetries 2), a 408, 409, 429, 5xx,
+ * timeout or network error is retried up to 2 more times, waiting as the API's
+ * Retry-After asks or 0.5 s, 1 s (with jitter). Each attempt has a 15 s limit.
+ * Other HTTP errors and a bad answer are not retried.
  */
 export function createOpenAiClassifier({
   apiKey = process.env.OPENAI_API_KEY,
   fetch: fetchFn = globalThis.fetch,
-}: { apiKey?: string; fetch?: typeof fetch } = {}): CommentClassifier | null {
+  sleep = sleepMs,
+  maxRetries = OPENAI_MAX_RETRIES,
+}: { apiKey?: string; fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; maxRetries?: number } = {}): CommentClassifier | null {
   if (!apiKey) return null;
-  return {
-    async classify(content) {
-      const res = await fetchFn(OPENAI_URL, {
+
+  async function attempt(content: string): Promise<ModerationVerdict> {
+    let res: Response;
+    try {
+      res = await fetchFn(OPENAI_URL, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
@@ -94,9 +139,28 @@ export function createOpenAiClassifier({
         }),
         signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
       });
-      if (!res.ok) throw new Error(`OpenAI responded ${res.status}`);
-      const body = (await res.json()) as { choices?: { message?: { content?: string | null } }[] };
-      return parseVerdict(body.choices?.[0]?.message?.content);
+    } catch (error) {
+      // Network error or the 15 s timeout.
+      throw new RetryableError(`OpenAI request failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!res.ok) {
+      const message = `OpenAI responded ${res.status}`;
+      throw isRetryableStatus(res.status) ? new RetryableError(message, res.headers) : new Error(message);
+    }
+    const body = (await res.json()) as { choices?: { message?: { content?: string | null } }[] };
+    return parseVerdict(body.choices?.[0]?.message?.content);
+  }
+
+  return {
+    async classify(content) {
+      for (let retry = 0; ; retry++) {
+        try {
+          return await attempt(content);
+        } catch (error) {
+          if (!(error instanceof RetryableError) || retry >= maxRetries) throw error;
+          await sleep(retryDelayMs(retry + 1, error.headers));
+        }
+      }
     },
   };
 }
@@ -110,8 +174,9 @@ export type ModerationOutcome = "skipped" | "clean" | "flagged" | "failed";
  *   classifier (no OPENAI_API_KEY)
  * - clean: not toxic, nothing changes
  * - flagged: status flagged, moderationNote = the model's reason
- * - failed: the classifier failed; fails open (nothing changes, no retry), as
- *   in laneta-server. Database errors are thrown, so the queue retries them.
+ * - failed: the classifier failed (after its own retries); fails open
+ *   (nothing changes), as in laneta-server. Database errors are thrown, so the
+ *   queue retries them.
  *
  * Changed: the flag only applies while the comment is still active, so a
  * comment removed or flagged during the check stays as it is (laneta-server
