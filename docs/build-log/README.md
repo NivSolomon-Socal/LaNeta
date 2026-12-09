@@ -43,7 +43,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
 | 33 | 2026-12-08 | [Rewards social tasks](2026-12-08-rewards-social.md) | 🟡 PR open, in #32 | #32 (built on `rewards-social`, draft #58, merged into `rewards-points-core` 2026-12-09) | 2026-12-09 | `POST /social-follow`, `GET/POST /upload-post` (pending, admin approves later), `POST /telegram-join` (`awardPoints`, task inactive); parallel duplicates answered 409, never two rows |
 | 34 | 2026-12-09 | [Onboarding Postman collection](2026-12-09-onboarding-postman.md) | 🔵 branch only | none | 2026-12-09 | Onboarding Newman collection in the repo, generated; new Clerk user per reset (soft delete); expectations match `main` (default amount, ignored time zones) |
-| 35 | 2026-12-09 | [Tremendous core](2026-12-09-tremendous-core.md) | 🔵 branch only | none (stacked on #32) | 2026-12-09 | `@laneta/core/tremendous`: client with retries, order service (create, approve, reject, sync, manual close, balance, stuck orders), webhook record/replay, one status function so webhook, sync and manual close have the same effects |
+| 35 | 2026-12-09 | [Tremendous](2026-12-09-tremendous.md) | 🔵 branch only | none (stacked on #32) | 2026-12-09 | Gift-card payouts: `@laneta/core/tremendous` (client, order service, one status function), `POST /api/webhooks/tremendous`, 11 admin routes under `/api/admin/rewards`, the delivered email, the stuck-order sweep; cron and socket events wait for the worker (#34) |
 
 ## Timeline
 
