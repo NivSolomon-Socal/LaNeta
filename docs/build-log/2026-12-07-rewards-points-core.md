@@ -1,4 +1,4 @@
-# Rewards points core: the points writer, stations, referrals, social tasks and 11 player routes
+# Rewards points core: the points writer, stations, referrals, social tasks, 11 player routes and Genius postbacks
 
 | | |
 |---|---|
@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `19e8413` rewards-points-core: MIGRATION.md and architecture - social tasks merged in, one rewards row |
-| **Tests** | db 2, redis 38, core 379, api 284 (2026-12-09) |
+| **Last logged commit** | `51b9680` rewards-points-core: architecture and MIGRATION.md - signup referral in the Clerk webhook, Genius postbacks |
+| **Tests** | db 2, redis 38, core 398, api 296 (2026-12-09) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -31,6 +31,7 @@ Old code (legacy map plus reading the files):
 4. Same routes, bodies and error strings as laneta-server; points are JSON numbers.
 5. Seeding never overwrites what admins changed.
 6. Social follow claims (one per user and platform) and post submissions (one pending or approved per user) are saved as `pending`, also under parallel requests; the Telegram join is awarded once.
+7. A referral code saved at signup is applied once by the Clerk webhook; Genius postbacks award the Caliente signup and first-deposit tasks once per user.
 
 ## Non-goals
 - Admin rewards, `awardBonusPoints`, `revokePoints`, Tremendous payouts, and admin review of social follow claims and post submissions (with the points awarded on approval).
@@ -68,6 +69,13 @@ Old code (legacy map plus reading the files):
 ### Referrals
 - `getOrCreateReferralCode`: 8 uppercase hex, retries on collisions, parallel first calls return the same code.
 - `applyReferral(newUserId, code)`, one transaction: already applied (`referralAppliedAt`, or laneta-server's `referral:<newUserId>` transaction) → `already_processed`; unknown or own code → `invalid`; `referredBy` (set at signup from Clerk metadata) normalizes to another user's existing code and differs from this one → `mismatch` (a stored code that matches no referral code, or the user's own, isn't enforced and is replaced); else conditional update sets `referralAppliedAt` and `referredBy` (normalized code), `signupCount + 1`, then `awardPointsInTx` for the referrer (`referral:<newUserId>` dedup).
+- `applySignupReferral(userId)`: applies the `referredBy` code saved at signup through `applyReferral` when there is one and no referral was recorded yet (`no_code` / `already_processed` otherwise). The Clerk webhook calls it on `user.created` (whether or not that call created the row, so a row `/me` created first is covered) and on a `user.updated` that creates the row. Unknown or own code: logged, 200. A database error: 500, so Svix retries; applying is once only, and the signup emails aren't repeated.
+
+### Genius postbacks (`packages/core/src/rewards/genius.ts`, `apps/api/lib/genius.ts`)
+- `GET /api/webhooks/genius/signup` → `caliente_signup` (3 points), `GET /api/webhooks/genius/fd` → `caliente_fd` (5 points); both tasks are active in the seed. Exempt from the general rate limit (all `/api/webhooks/*`).
+- `?secret=` must equal `GENIUS_POSTBACK_SECRET` (SHA-256 of both, compared with `timingSafeEqual`). Unset → 500 `Webhook secret not configured`, nothing awarded.
+- Click id: the first of `clickid`, `clickId`, `click_id`, `cid`, `subid` present, trimmed. `creditGeniusConversion` matches the oldest `ACTIVE` user with that `clickId` and calls `awardPoints` (dedup `<task>:<userId>`, metadata `{ clickId, source: "genius_postback" }`, description `Caliente signup` / `Caliente first deposit`).
+- Answers (200, as laneta-server, so Genius doesn't retry what can't change): `{ success: false, error: "unauthorized" }`, `{ success: false, error: "clickid is required" }`, `{ success: true, matched: false }`, `{ success: true, matched: true, awarded }`. A database error: 500 (laneta-server's error handler answered 500 too).
 
 ### API (`apps/api/app/api/rewards/`, all `withAuth`)
 | Route | Response | Errors |
@@ -101,12 +109,15 @@ Old code (legacy map plus reading the files):
 - Claiming a station the user's points reach but with no `UserStation` row unlocks it (laneta-server answered `Station not unlocked yet` while `/progress` showed it available).
 - Feedback `rating` must be 1–5 (was unchecked).
 - Seeds create, never overwrite.
+- Signup referral: applied by the webhook with retries on database errors (laneta-server applied it fire-and-forget and lost it on an error); also when `/me` created the row first.
+- Genius: `GENIUS_POSTBACK_SECRET` is required (laneta-server skipped the check when it wasn't set, so anyone could award points) and compared in constant time; a deleted user's click id doesn't match. (Approved by the user 2026-12-09.)
 - `social-follow`: a parallel duplicate gets 409 (was 500). `upload-post`: check and insert under a per-user lock (parallel requests could create two). `telegram-join`: a non-string `username` is 400 (was 500). New limits: username at most 100 characters, each URL at most 2048. (Approved by the user 2026-12-08.)
 
 ## Ops, in order
 1. `pnpm --filter @laneta/db db:deploy` (adds `User.referralAppliedAt`).
 2. `pnpm --filter @laneta/db db:seed` once per environment (creates missing tasks and stations; existing rows untouched).
 3. To make `telegram-join` award points, set the `telegram_join` task active (it is seeded inactive).
+4. Set `GENIUS_POSTBACK_SECRET` on the API to laneta-server's value before Genius postbacks move to the new API (unset: they answer 500). Then point Genius at `/api/webhooks/genius/signup` and `/fd` on the new host, with the same query.
 
 ## Calls made by Claude
 - Deleted (non-`ACTIVE`) users are skipped by `awardPoints` (2026-12-07).
@@ -115,9 +126,23 @@ Old code (legacy map plus reading the files):
 - Generic 500 messages per route (`Failed to load …`) (2026-12-07).
 - Public exports trimmed to what callers use (2026-12-07).
 - Social tasks left out of this branch for a later one (2026-12-07). Undone by the user on 2026-12-09: they were built on `rewards-social` and merged in, for one review.
+- Genius: the oldest `ACTIVE` user wins when two share a click id (laneta-server took any); the secret is hashed before comparing so its length doesn't leak (2026-12-09).
 - Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+### 2026-12-09: signup referral in the Clerk webhook, Genius postbacks
+- **Why:** finish the ways players earn points that don't depend on another feature, in this PR. **Asked by:** the user (items 1 and 2 of the remaining rewards parts; changes A and B approved).
+- **Changed:** the Clerk webhook applies the signup referral code (`applySignupReferral`); new `GET /api/webhooks/genius/signup` and `/fd` with a required `GENIUS_POSTBACK_SECRET`. Referrals and Design sections extended, new Genius section; Changes, Ops and Calls updated; the Clerk-webhook follow-up removed from Open issues.
+- **Commits:** `f240f8c` rewards-points-core: Clerk webhook applies the signup referral code; `0d03d49` rewards-points-core: Genius postbacks award caliente_signup and caliente_fd; `51b9680` rewards-points-core: architecture and MIGRATION.md - signup referral in the Clerk webhook, Genius postbacks
+- **Files:** `packages/core/src/rewards/referrals.ts`, `packages/core/src/rewards/genius.ts`, `apps/api/lib/genius.ts`, `apps/api/app/api/webhooks/clerk/route.ts`, `apps/api/app/api/webhooks/genius/{signup,fd}/route.ts`, `apps/api/.env.example`.
+- **Tests:** core 379 → 398 (+4 signup referral incl. parallel, +15 Genius: click id parsing, awards once, parallel, deleted user), api 284 → 296 (+5 webhook referral: once, `/me` first, `user.updated`, unknown code, 500 then retry; +7 Genius routes).
+- **Checked:** type-check (5 workspaces), all tests (db 2, redis 38, core 398, api 296), build: all pass.
+
+### 2026-12-09: main merged in again (#59)
+- **Why:** bring the branch up to date with `main` after #59 (tracker sync). **Asked by:** the user (merged from another session, not this one).
+- **Changed:** nothing in this step's code; `MIGRATION.md`, build-log files and index from `main`.
+- **Commits:** `e7e9f3a` Merge origin/main into rewards-points-core
+
 ### 2026-12-09: social tasks merged in from `rewards-social`
 - **Why:** review rewards in one PR instead of a stacked second one. **Asked by:** the user ("merge rewards-social to rewards-core").
 - **Changed:** `POST /social-follow`, `GET` and `POST /upload-post`, `POST /telegram-join` added (11 routes now); Goals, Non-goals, API, Social tasks, Changes and Ops sections updated. The `rewards-social` branch (draft #58) was merged in with a merge commit; its own log, [Rewards social tasks](2026-12-08-rewards-social.md), keeps the details. `MIGRATION.md` now has one rewards row.
@@ -183,6 +208,10 @@ Old code (legacy map plus reading the files):
 | `packages/core/src/rewards/tasks.ts` | tasks with the user's counts |
 | `packages/core/src/rewards/validation.ts` | referral body, feedback, paging, social follow, post submission, Telegram join |
 | `packages/core/src/rewards/social.ts` | follow claims and post submissions |
+| `packages/core/src/rewards/genius.ts` | Genius click id and conversion award |
+| `apps/api/lib/genius.ts` | shared postback handler (secret, answers) |
+| `apps/api/app/api/webhooks/genius/{signup,fd}/route.ts` | the two postback routes |
+| `apps/api/app/api/webhooks/clerk/route.ts` | calls `applySignupReferral` |
 | `packages/core/src/rewards/format.ts` | Decimal → number responses |
 | `packages/core/src/rewards/test-utils.ts` | test helpers (per-user data only; seeded rows are shared with other workspaces' tests) |
 | `apps/api/app/api/rewards/**/route.ts` | the 11 routes |
@@ -213,18 +242,23 @@ Old code (legacy map plus reading the files):
   - `b31ed33` 2026-12-08 rewards-social: build log and MIGRATION.md - draft PR opened
   - `6bc1e79` 2026-12-09 merge: rewards-social into rewards-points-core
   - `19e8413` 2026-12-09 rewards-points-core: MIGRATION.md and architecture - social tasks merged in, one rewards row
+  - `93084d5` 2026-12-09 rewards-points-core: build log - social tasks merged in from rewards-social
+  - `e7e9f3a` 2026-12-09 merge: origin/main into rewards-points-core (#59)
+  - `f240f8c` 2026-12-09 rewards-points-core: Clerk webhook applies the signup referral code
+  - `0d03d49` 2026-12-09 rewards-points-core: Genius postbacks award caliente_signup and caliente_fd
+  - `51b9680` 2026-12-09 rewards-points-core: architecture and MIGRATION.md - signup referral in the Clerk webhook, Genius postbacks
 
 ## Verification
-- 2026-12-09, after merging `rewards-social`: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 379, api 284) and `pnpm build` pass.
+- 2026-12-09, with the signup referral and Genius postbacks: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 398, api 296) and `pnpm build` pass.
 - Race tests (parallel awards, claims, referral applies) pass; the cooldown one fails without the lock.
 - Not checked against the real player app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- Clerk webhook: apply the signup referral code there too (#24 and #26 are merged now, so this is unblocked).
 - Any user, not only a new one, can apply a referral code once, and two users can refer each other (as in laneta-server; the referral task ships inactive). If it matters: only within N days of signup, or before onboarding is complete.
 - Feedback is stored only in the first award's metadata: later submissions, or any while the feedback task is inactive, are dropped (as in laneta-server; product decision).
 - Transient DB errors in an award (`P2034` deadlock, `P2028` transaction wait) answer 500; a failed award writes nothing, so the callers still to come (comments, webhooks) can retry once if needed.
 - `rewards:points_earned` socket event with the worker; PostHog with analytics.
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
 - `telegram-join` success (200 with points) has no route test: the seeded task is inactive and tests don't change seeded tasks; `awardPoints` itself is tested in core.
+- Genius postbacks still go to laneta-server until the switch-over (Ops 4); not tried with a real Genius postback yet.
 - Shared-file overlap with open PRs: `packages/core/package.json` (#28), `MIGRATION.md`, the architecture doc and the build-log index.
