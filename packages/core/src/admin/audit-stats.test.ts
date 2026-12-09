@@ -4,7 +4,7 @@ import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { auditLogCsv, INTERNAL_ADMIN, listAuditLog, recordAdminAction } from "./audit";
 import { parseDateRange } from "./filters";
-import { getAdminStats, getStatsTrends } from "./stats";
+import { getAdminStats } from "./stats";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
@@ -88,11 +88,5 @@ describe("stats", () => {
     expect(stats.onlineUsers).toBe(0);
     expect(stats.recentUsers[0]!.email).toBe(`${active}@example.com`);
     expect(stats.recentUsers.map((u) => u.email)).not.toContain(`${deleted}@example.com`);
-  });
-
-  it("trends clamp days to 7-365 and return snapshots oldest first", async () => {
-    expect((await getStatsTrends("2", db)).days).toBe(7);
-    expect((await getStatsTrends("abc", db)).days).toBe(30);
-    expect((await getStatsTrends("4000", db)).days).toBe(365);
   });
 });

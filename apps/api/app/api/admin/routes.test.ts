@@ -19,7 +19,6 @@ const role = await import("./users/[id]/role/route");
 const ban = await import("./users/[id]/ban/route");
 const preferences = await import("./users/[id]/preferences/route");
 const stats = await import("./stats/route");
-const trends = await import("./stats/trends/route");
 const auditLog = await import("./audit-log/route");
 const search = await import("./search/route");
 const me = await import("../user/me/route");
@@ -305,14 +304,13 @@ describe("DELETE /api/admin/users/:id", () => {
   });
 });
 
-describe("stats, trends, audit log, search", () => {
+describe("stats, audit log, search", () => {
   it("answer with the old shapes", async () => {
     const admin = await signIn("admin");
     const target = await createTestUser();
     await ban.PATCH(req(`/admin/users/${target.id}/ban`, { method: "PATCH", body: { isBanned: true } }), ctx(target.id));
 
     expect(await (await stats.GET(req("/admin/stats"), routeCtx)).json()).toMatchObject({ onlineUsers: 0, totalUsers: expect.any(Number) });
-    expect(await (await trends.GET(req("/admin/stats/trends?days=1"), routeCtx)).json()).toMatchObject({ days: 7, snapshots: expect.any(Array) });
 
     const log = await (await auditLog.GET(req(`/admin/audit-log?adminId=${admin.id}`), routeCtx)).json();
     expect(log).toMatchObject({ total: 1, logs: [{ action: "user.ban", targetId: target.id, admin: { email: admin.email } }] });

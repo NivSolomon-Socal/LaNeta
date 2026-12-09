@@ -42,16 +42,3 @@ export async function getAdminStats(db: PrismaClient = prisma) {
     recentUsers,
   };
 }
-
-/**
- * GET /api/admin/stats/trends?days=7..365 (default 30): DailyStats snapshots, oldest first.
- * Empty until the daily snapshot job moves to the worker.
- */
-export async function getStatsTrends(daysParam: string | null, db: PrismaClient = prisma) {
-  const days = Math.min(365, Math.max(7, Number.parseInt(daysParam ?? "", 10) || 30));
-  const snapshots = await db.dailyStats.findMany({
-    where: { date: { gte: new Date(Date.now() - days * DAY) } },
-    orderBy: { date: "asc" },
-  });
-  return { days, snapshots };
-}
