@@ -69,7 +69,7 @@ It returns `{ order, previousStatus, changed, claim }`: callers send sockets and
 - `rejectClaim(userStationId, adminId, reason)`: best-effort `POST /order_approvals/:id/reject`, then, under a lock, cancel the order and free the station. Only a `claimed` station, and an order that is `pending_approval` or `delivery_failed`.
 - `syncOrderStatus(tremendousOrderId)`: `GET /orders/:id`, applied like a webhook (stores `rawCreateResponse` and the failure reason).
 - `markDeliveredManually`: from `approved`, `delivery_failed` or `flagged`, with a reason; records who and when; fulfils the station in the same transaction.
-- `getBalance` (60 s cache), `ensureSufficientBalance` (amount + 5%; 402; balance currency must be MXN; skipped when the lookup fails or the currency is unknown), `findStuckOrders`, `decorateOrder`, `getOrderForClaim`, `updateAdminNotes`.
+- `getBalance` (60 s cache), `ensureSufficientBalance` (amount + 5%; 402; skipped when the lookup fails, the currency is unknown, or it isn't MXN (a USD funding source paying MXN rewards: Tremendous converts and refuses with 402 if funds are short)), `findStuckOrders`, `decorateOrder`, `getOrderForClaim`, `updateAdminNotes`.
 
 ### Webhooks (`webhook.ts`)
 - `verifyWebhookSignature(rawBody, header)`: `sha256=` + HMAC-SHA256, constant-time compare; 500 when no secret is configured.
@@ -110,7 +110,7 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 | 3 | Order and station written separately | One transaction |
 | 4 | Cancel left the order attached; a failed order left the station claimed forever | Cancel and `order_failed` free the station; a failed delivery can be rejected |
 | 5 | Balance call inside the order transaction (up to about 47 s) | Before the lock |
-| 6 | Balance currency assumed USD | Must be MXN; unknown skips the check |
+| 6 | Balance currency assumed USD | The currency is read; if it isn't MXN (or unknown) the check is skipped and Tremendous decides |
 | 7 | Manual close allowed `creating` and `pending_approval` | Only `approved`, `delivery_failed`, `flagged` |
 | 8 | Reject flipped any station to available (even fulfilled) | Only `claimed` |
 | 9 | Replay re-sent emails and sockets | `changed` is false when nothing moved |
@@ -127,7 +127,7 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 1. Nothing to run in this branch: no migration, no route, no cron.
 2. Set `TREMENDOUS_API_KEY`, `_FUNDING_SOURCE_ID`, `_CAMPAIGN_ID`, `_WEBHOOK_SECRET`, `_BASE_URL` (production), and `TREMENDOUS_ENABLED=true` when payouts should run. Also `UNSUBSCRIBE_SECRET` and `RESEND_API_KEY` (already needed by the email step).
 3. In Tremendous (Developers → Webhooks): point a webhook at `/api/webhooks/tremendous`, use its signing secret as `TREMENDOUS_WEBHOOK_SECRET`.
-4. Funding source in MXN (the balance check refuses another currency).
+4. The funding source may be in USD: rewards are ordered in MXN and Tremendous converts. The balance check only runs when the funding source is in MXN.
 
 ## Calls made by Claude
 - 1 point = 1 MXN, rounded up to a whole peso (the user agreed on 2026-12-09).
