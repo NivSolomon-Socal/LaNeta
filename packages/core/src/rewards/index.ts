@@ -8,7 +8,19 @@ export {
 } from "./points";
 export { getTasksForUser } from "./tasks";
 export { getUserProgress, claimStation, type ClaimStationResult, type StationStatus } from "./stations";
-export { getReferralStats, applyReferral, type ApplyReferralResult } from "./referrals";
+export {
+  getReferralStats,
+  applyReferral,
+  applySignupReferral,
+  type ApplyReferralResult,
+  type SignupReferralResult,
+} from "./referrals";
+export {
+  creditGeniusConversion,
+  extractClickId,
+  type GeniusConversion,
+  type GeniusConversionResult,
+} from "./genius";
 export {
   claimSocialFollow,
   getLatestPostSubmission,
