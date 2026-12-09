@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 draft PR open for review (stacked on #32) |
 | **Branch** | `tremendous` (created from `tremendous-core`, which holds the core's first commits and stays until the user decides to delete it) |
-| **PR** | none: stacked on #32, no PR until it merges |
+| **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `rewards-points-core`, draft for review only; never merged into the base. Moves to `main` after #32 merges (merge commit), then `main` is merged in |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
 | **Last logged commit** | `35d78fb` tremendous: build log and architecture - real sandbox run, real payload shape |
@@ -141,6 +141,11 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-09: draft PR opened for review
+- **Why:** the user asked for the branch to be reviewed against #32. **Asked by:** the user.
+- **Changed:** nothing in the code. A draft PR with base `rewards-points-core` (the same arrangement as the rewards-social review PR); it is never merged into the base. GitHub shows it as conflicting because #32 moved on (admin rewards, `email_reply` off): the conflicts are in `MIGRATION.md`, the architecture doc and the build-log index only, resolved when `main` is merged in after #32 merges.
+- **Commits:** the PR number was added to this file and the index.
+
 ### 2026-12-09: real sandbox run; the webhook handler reads Tremendous's real payload shape
 - **Why:** the user supplied a sandbox key, so the feature ran against the real Tremendous sandbox for the first time (local API, ngrok, a webhook registered through the API, a Clerk-authenticated admin). The real events differ from what the first version assumed. **Asked by:** the user.
 - **Found:** Tremendous sends `{ uuid, event, payload: { meta, resource: { id, type } }, created_utc }`: the order is under `payload.meta`, not `payload.order`; the event id is `uuid`; a `REWARDS.*` event has an empty `meta` and only the `resource` id. The first version matched real events only by luck (the resource fallback). Also: this sandbox account has no approval step, so orders are created already `EXECUTED`, and `ORDERS.CREATED` still fired, which the first version would have turned into `pending_approval` if it won a race with our own save.
