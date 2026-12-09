@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | ✅ merged |
 | **Branch** | `build-log-changelog` |
-| **PR** | none |
-| **Dates** | started 2026-12-06 |
+| **PR** | [#22](https://github.com/NivSolomon-Socal/LaNeta/pull/22) → `main` |
+| **Dates** | started 2026-12-06 · merged 2026-12-06 |
 | **Last updated** | 2026-12-06 |
 | **Last logged commit** | `5e07332` build-log-changelog: step files track every change; /build-log sync; hook flags unlogged commits |
 | **Depends on** | Build log (#14), Build log format (#17) |
@@ -57,6 +57,11 @@ Step files recorded a step well when it was first written, but not what happened
 - DB changes (#18) was planned as squash and merge, but GitHub shows a merge commit (`6469005`, two parents); its status table now says both (2026-12-06).
 
 ## Changelog
+
+### 2026-12-06: merged in #22
+- **Why:** PR [#22](https://github.com/NivSolomon-Socal/LaNeta/pull/22) was merged into `main` (merge commit `ea29193`, 2026-12-06 14:00 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-06: first version and first sync
 - **Why:** the user asked for more informative build-log files that track every change in the project, and for the skill to be updated. **Asked by:** the user.

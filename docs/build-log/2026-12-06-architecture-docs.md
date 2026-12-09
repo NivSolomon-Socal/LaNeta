@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | ✅ merged |
 | **Branch** | `architecture-docs` |
-| **PR** | none yet |
-| **Dates** | started 2026-12-06 |
+| **PR** | [#25](https://github.com/NivSolomon-Socal/LaNeta/pull/25) → `main` |
+| **Dates** | started 2026-12-06 · merged 2026-12-06 |
 | **Last updated** | 2026-12-06 |
 | **Last logged commit** | `08687a8` architecture-docs: architecture docs in docs/architecture and the /architecture skill |
 | **Depends on** | none (independent of every open PR) |
@@ -40,6 +40,11 @@ The target architecture lived only in a claude.ai diagram, and the Markdown docs
 - Legacy doc moved into `docs/architecture/` too, since the three docs link to each other (2026-12-06, proposed in the plan and approved).
 
 ## Changelog
+
+### 2026-12-06: merged in #25
+- **Why:** PR [#25](https://github.com/NivSolomon-Socal/LaNeta/pull/25) was merged into `main` (merge commit `50a6d54`, 2026-12-06 17:39 UTC); this entry was added by `/build-log sync` on 2026-12-08, since the post-merge update was skipped. **Asked by:** the user.
+- **Changed:** status → ✅ merged.
+- **Checked:** `/verify` on `main` at `ddd457f` (2026-12-08): lint ✅, tests ✅ (db 2, redis 38, core 276, api 254), build ✅.
 
 ### 2026-12-06: architecture docs and the /architecture skill
 - **Why:** keep the current architecture doc updated after each feature, and have the target architecture in the repo, visible on GitHub. **Asked by:** the user, who chose `docs/architecture/` as the folder.
