@@ -43,6 +43,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
 | 33 | 2026-12-09 | [Onboarding Postman collection](2026-12-09-onboarding-postman.md) | 🔵 branch only | none | 2026-12-09 | Onboarding Newman collection in the repo, generated; new Clerk user per reset (soft delete); expectations match `main` (default amount, ignored time zones) |
 | 34 | 2026-12-09 | [Hot-game alerts](2026-12-09-hot-game-alerts.md) | ✅ merged into `worker` | none of its own (part of #34) | 2026-12-09 | Worker cron (Mon/Thu 09:00) reads `/api/top-events`, emails the new hot games through the email queue; Redis set of alerted ids, first run records only |
+| 35 | 2026-12-09 | [Odds jobs](2026-12-09-odds-jobs.md) | 🔵 branch only (stacked on `worker` #34) | none | 2026-12-09 | Worker cron job `odds-watchlist` (every 30 min) alerting users when a watched price moves by 0.15 or more or reaches their target (live event for online users, one email for offline users), `@laneta/core/odds-watchlist`, `sendOddsMovementEmail`; laneta-server's odds email never worked |
 
 ## Timeline
 
