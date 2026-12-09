@@ -3,6 +3,7 @@ import type { Prisma } from "@laneta/db";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handleWebhookEvent,
+  listWebhookEvents,
   recordAndProcessWebhook,
   replayWebhookEvent,
   SIGNATURE_HEADER,
@@ -293,5 +294,29 @@ describe("replayWebhookEvent", () => {
     await db.tremendousWebhookEvent.update({ where: { id: row.id }, data: { payload: event("ORDERS.APPROVED", { order: { id: "X" } }) } });
     await expect(replayWebhookEvent(row.id, broken)).rejects.toMatchObject({ statusCode: 500, message: "Replay failed: boom" });
     expect(await db.tremendousWebhookEvent.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ failedError: "boom" });
+  });
+});
+
+describe("listWebhookEvents", () => {
+  it("filters failed, processed and pending events, newest first", async () => {
+    const make = (data: object) => db.tremendousWebhookEvent.create({ data: { eventId: trackEvent(), eventType: "X", payload: {}, ...data } });
+    // Distinct, future receive times: the newest rows, in a known order, however many events other tests add.
+    const at = (seconds: number) => new Date(Date.now() + seconds * 1000);
+    const processed = await make({ processedAt: new Date(), receivedAt: at(60) });
+    const failed = await make({ failedAt: new Date(), failedError: "boom", receivedAt: at(61) });
+    const pending = await make({ receivedAt: at(62) });
+    const ids = async (status?: string) => (await listWebhookEvents(status, db)).map((e) => e.id);
+
+    const all = await ids();
+    expect(all.indexOf(pending.id)).toBeLessThan(all.indexOf(failed.id));
+    expect(all).toEqual(expect.arrayContaining([failed.id, processed.id, pending.id]));
+    expect(await ids("failed")).toContain(failed.id);
+    expect(await ids("failed")).not.toContain(processed.id);
+    expect(await ids("processed")).toContain(processed.id);
+    expect(await ids("processed")).not.toContain(pending.id);
+    expect(await ids("pending")).toContain(pending.id);
+    expect(await ids("pending")).not.toContain(failed.id);
+    expect(await ids("whatever")).toEqual(expect.arrayContaining([failed.id, processed.id, pending.id]));
+    expect((await listWebhookEvents(null, db)).length).toBeLessThanOrEqual(100);
   });
 });

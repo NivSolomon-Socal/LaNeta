@@ -40,6 +40,9 @@ export {
   handleWebhookEvent,
   recordAndProcessWebhook,
   replayWebhookEvent,
+  listWebhookEvents,
   type RecordedWebhook,
   type WebhookHandled,
 } from "./webhook";
+export { notifyOrderChange } from "./notify";
+export { runStuckOrderSweep, type SweepResult } from "./sweep";
