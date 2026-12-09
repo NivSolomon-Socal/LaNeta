@@ -8,9 +8,10 @@ import type { QueueConsumer } from "./queues";
  *   { name: "tremendous-stuck-orders", schedule: "*\/30 * * * *", run: () => recoverStuckOrders() }
  *   { queue: "email", process: processEmailJob, concurrency: 2, limiter: { max: 4, duration: 1_000 } }
  *
- * Still in laneta-server: campaignScheduler, dailyStatsSnapshot, digestScheduler
- * (suppression), oddsWatchlistScheduler, topEventsScheduler (runs on start too),
+ * Still in laneta-server: campaignScheduler, digestScheduler (suppression),
+ * oddsWatchlistScheduler, topEventsScheduler (runs on start too),
  * tremendousStuckOrderScheduler; the email and comment-moderation consumers.
+ * (dailyStatsSnapshot is not ported: daily stats were removed from the new system.)
  */
 export const cronJobs: CronJob[] = [];
 
