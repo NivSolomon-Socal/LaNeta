@@ -411,25 +411,6 @@ model AuditLog {
   @@index([createdAt])
 }
 
-model DailyStats {
-  id              String   @id @default(uuid())
-  date            DateTime @unique @db.Date
-  totalUsers      Int      @default(0)
-  newUsers        Int      @default(0)
-  activeUsers     Int      @default(0)
-  alertsEnabled   Int      @default(0)
-  emailsSent      Int      @default(0)
-  emailsDelivered Int      @default(0)
-  emailsOpened    Int      @default(0)
-  emailsBounced   Int      @default(0)
-  openRate        Float    @default(0)
-  clickRate       Float    @default(0)
-  bounceRate      Float    @default(0)
-  createdAt       DateTime @default(now())
-
-  @@index([date])
-}
-
 // =========================================================================
 // Comments System
 // =========================================================================
@@ -934,19 +915,4 @@ enum PostStatus {
   sent
   failed
   deleted
-}
-
-model TelegramDailyStats {
-  id                    String   @id @default(uuid())
-  date                  DateTime @unique @db.Date
-  dau                   Int
-  newUsers              Int
-  totalUsers            Int
-  activeChannels        Int
-  channelTotalMembers   Int
-  channelPostCount      Int
-  channelPostFailures   Int
-  botClickCount         Int
-  watchlistAdds         Int
-  createdAt             DateTime @default(now())
 }

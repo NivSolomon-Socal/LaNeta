@@ -7,14 +7,14 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `36ec700`; social tasks merged in from `rewards-social`).
+**Last updated:** 2026-12-09, branch `rewards-points-core` (based on `main` at `fcaec38`; social tasks merged in from `rewards-social`; `main` merged in).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
 | `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, 11 player routes under `/api/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
-| `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
+| `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription and rewards seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `rewards` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
@@ -156,7 +156,7 @@ Tests run against a real local Redis in DB 15 and refuse any other DB.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
 - Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (`prisma/seed.ts`: subscription rows; 9 reward tasks and 5 reward stations, create-only so admin edits survive), `db:studio`. The test setup runs the same seeds.
-- **34 models, 25 enums, 32 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- **32 models, 25 enums, 33 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
@@ -169,6 +169,7 @@ Tests run against a real local Redis in DB 15 and refuse any other DB.
 | `20261203160000_add_user_phone_number` | `User.phoneNumber` |
 | `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
 | `20261207120000_add_user_referral_applied_at` | `User.referralAppliedAt`: set once when a referral is applied |
+| `20261209120000_remove_daily_stats` | Drops `DailyStats` and `TelegramDailyStats` (and their rows): the daily stats snapshots are not part of the new system (user's decision) |
 
 Every query by email must filter on `status`.
 
@@ -176,11 +177,11 @@ Every query by email must filter on `status`.
 |---|---|
 | Users | `User`, `UserPreferences`, `Subscription` |
 | Email & campaigns | `EmailLog`, `EmailTemplate`, `Campaign`, `CampaignStep`, `CampaignRecipient`, `Segment` |
-| Admin | `AuditLog`, `DailyStats` |
+| Admin | `AuditLog` |
 | Comments | `Comment`, `CommentLike`, `CommentReport`, `BannedWord`, `CommentBan` |
 | Watchlist / odds | `WatchlistItem`, `OddsSnapshot` |
 | Rewards | `RewardTask`, `PointTransaction`, `UserPoints`, `RewardStation`, `UserStation`, `TremendousOrder`, `TremendousWebhookEvent`, `ReferralCode`, `SocialFollowClaim`, `UserPostSubmission` |
-| Telegram | `TelegramUser`, `TelegramWatchlistItem`, `BotClick`, `TelegramChannel`, `ChannelPost`, `TelegramDailyStats` |
+| Telegram | `TelegramUser`, `TelegramWatchlistItem`, `BotClick`, `TelegramChannel`, `ChannelPost` |
 
 ## Data stores
 
@@ -236,7 +237,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #28 | `watchlist` | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName` |
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
 | #32 | `rewards-points-core` | Single points writer, stations, referrals (also applied from the Clerk webhook), social tasks, 11 `/api/rewards` routes, Genius postbacks |
-| #33 | `admin-core` | Admin users, role, ban, preferences, soft delete, stats, trends, audit log, search |
+| #33 | `admin-core` | Admin users, role, ban, preferences, soft delete, stats, audit log, search |
 | #34 | `worker` | `apps/worker`: Socket.io server, realtime publisher, socket event types |
 
 ## Gaps against the target
@@ -249,6 +250,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
+| `DailyStats`, `TelegramDailyStats` models, laneta-server's `dailyStatsSnapshot` job and the admin trends | **Deliberately removed** by the user (2026-12-09) in `remove-daily-stats`: not part of the new system; tables dropped |
 | Packages not in the target: `@laneta/redis` (in the code), `@laneta/sports` (branch #10) | An intended split of what the target puts in `@laneta/core` (cacheService, sportsbook adapters) |
 | Sentry, Cloudflare, Railway services, CI, backups | Not started |
 | QStash (listed among the target's external services) | **Deliberately not used**: Resend `scheduledAt` covers the only delayed email; BullMQ covers queued work |
