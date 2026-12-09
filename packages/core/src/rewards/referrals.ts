@@ -112,3 +112,19 @@ export async function applyReferral(newUserId: string, rawCode: string, db: Pris
     return { status: "processed", pointsAwarded: award !== null };
   });
 }
+
+export type SignupReferralResult = ApplyReferralResult | { status: "no_code" };
+
+/**
+ * Applies the referral code saved at signup (User.referredBy, from Clerk's
+ * unsafeMetadata.referralCode), as laneta-server's Clerk webhook did. Safe to
+ * call on every delivery: "no_code" when there is no code, already_processed
+ * once it was applied (here or by POST /apply-referral). Database errors are
+ * thrown, so the webhook can answer 500 and be retried (laneta-server lost them).
+ */
+export async function applySignupReferral(userId: string, db: PrismaClient = prisma): Promise<SignupReferralResult> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { referredBy: true, referralAppliedAt: true } });
+  if (!user?.referredBy?.trim()) return { status: "no_code" };
+  if (user.referralAppliedAt) return { status: "already_processed" };
+  return applyReferral(userId, user.referredBy, db);
+}

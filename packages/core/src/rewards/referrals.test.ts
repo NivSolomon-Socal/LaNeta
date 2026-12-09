@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { applyReferral, getOrCreateReferralCode, getReferralStats } from "./referrals";
+import { applyReferral, applySignupReferral, getOrCreateReferralCode, getReferralStats } from "./referrals";
 import { toPoints } from "./format";
 import { cleanupUsers, db, newUser, taskId } from "./test-utils";
 
@@ -125,6 +125,48 @@ describe("applyReferral", () => {
 
     const results = await Promise.all(Array.from({ length: 5 }, () => applyReferral(newcomer.id, code, db)));
 
+    expect(results.filter((r) => r.status === "processed")).toHaveLength(1);
+    expect((await db.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
+  });
+});
+
+describe("applySignupReferral", () => {
+  it("no_code when signup saved none", async () => {
+    const user = await newUser();
+    expect(await applySignupReferral(user.id, db)).toEqual({ status: "no_code" });
+  });
+
+  it("applies the saved code once: referralAppliedAt and signupCount", async () => {
+    const [referrer, newcomer] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    await db.user.update({ where: { id: newcomer.id }, data: { referredBy: code.toLowerCase() } });
+
+    expect(await applySignupReferral(newcomer.id, db)).toEqual({ status: "processed", pointsAwarded: false });
+    expect(await applySignupReferral(newcomer.id, db)).toEqual({ status: "already_processed" });
+    // POST /apply-referral afterwards changes nothing either.
+    expect(await applyReferral(newcomer.id, code, db)).toEqual({ status: "already_processed" });
+
+    expect((await db.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referralAppliedAt).not.toBeNull();
+    expect((await db.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
+  });
+
+  it("an unknown code or the user's own code is invalid, and nothing is recorded", async () => {
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { referredBy: "NOPE1234" } });
+    expect(await applySignupReferral(user.id, db)).toEqual({ status: "invalid" });
+
+    const own = await getOrCreateReferralCode(user.id, db);
+    await db.user.update({ where: { id: user.id }, data: { referredBy: own } });
+    expect(await applySignupReferral(user.id, db)).toEqual({ status: "invalid" });
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).referralAppliedAt).toBeNull();
+  });
+
+  it("parallel calls count the signup once", async () => {
+    const [referrer, newcomer] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    await db.user.update({ where: { id: newcomer.id }, data: { referredBy: code } });
+
+    const results = await Promise.all(Array.from({ length: 5 }, () => applySignupReferral(newcomer.id, db)));
     expect(results.filter((r) => r.status === "processed")).toHaveLength(1);
     expect((await db.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
   });
