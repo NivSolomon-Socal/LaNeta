@@ -141,8 +141,60 @@ d("createQueueConsumers", () => {
     expect(await job.getState()).toBe("completed");
   });
 
+  it("rateLimitDelay pauses the queue and retries the job without counting an attempt", async () => {
+    const name = unique("q");
+    let calls = 0;
+    const started: number[] = [];
+    class Throttled extends Error {}
+    const c = consumers([
+      {
+        queue: name,
+        limiter: { max: 10, duration: 1_000 },
+        rateLimitDelay: (error) => (error instanceof Throttled ? 300 : null),
+        process: async () => {
+          started.push(Date.now());
+          if (++calls === 1) throw new Throttled("429");
+        },
+      },
+    ]);
+    c.start();
+    try {
+      const job = await queue(name).add("send", {}, { attempts: 1 });
+      await vi.waitFor(() => expect(c.status()[0]?.completed).toBe(1), { timeout: 5_000 });
+      expect(calls).toBe(2); // with attempts: 1 a counted failure would have been final
+      expect(started[1]! - started[0]!).toBeGreaterThanOrEqual(250);
+      expect(c.status()[0]).toMatchObject({ rateLimited: 1, failed: 0 });
+      expect(await job.getState()).toBe("completed");
+    } finally {
+      await c.close(5_000);
+    }
+  });
+
+  it("other errors thrown by a consumer with rateLimitDelay fail normally", async () => {
+    const name = unique("q");
+    const c = consumers([
+      {
+        queue: name,
+        limiter: { max: 10, duration: 1_000 },
+        rateLimitDelay: () => null,
+        process: async () => {
+          throw new Error("bad template");
+        },
+      },
+    ]);
+    c.start();
+    try {
+      const job = await queue(name).add("send", {}, { attempts: 1 });
+      await vi.waitFor(async () => expect(await job.getState()).toBe("failed"), { timeout: 5_000 });
+      expect(c.status()[0]).toMatchObject({ rateLimited: 0, failed: 1, lastError: "bad template" });
+    } finally {
+      await c.close(5_000);
+    }
+  });
+
   it("rejects two consumers for one queue, and names BullMQ can't use", () => {
     expect(() => consumers([{ queue: "x", process: async () => {} }, { queue: "x", process: async () => {} }])).toThrow(/Duplicate/);
     expect(() => consumers([{ queue: "email:high", process: async () => {} }])).toThrow(/Invalid queue name/);
+    expect(() => consumers([{ queue: "x", process: async () => {}, rateLimitDelay: () => 1 }])).toThrow(/needs a limiter/);
   });
 });

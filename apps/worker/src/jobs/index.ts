@@ -4,3 +4,4 @@ export { memoryLock, redisLock, type JobLock } from "./lock";
 export { createQueueConsumers } from "./queues";
 export type { QueueConsumer, QueueConsumerStatus } from "./queues";
 export { cronJobs, queueConsumers } from "./registry";
+export { emailConsumer, isFinalAttempt } from "./email";
