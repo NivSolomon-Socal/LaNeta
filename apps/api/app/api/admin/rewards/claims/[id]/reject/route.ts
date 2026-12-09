@@ -1,5 +1,4 @@
 import { rejectClaim } from "@laneta/core/tremendous";
-import { formatClaim } from "@laneta/core/rewards";
 import { jsonError } from "@/lib/http";
 import { adminRoute, claimId, readOptionalJson } from "@/lib/tremendous-admin";
 
@@ -24,5 +23,8 @@ export const POST = adminRoute("admin/rewards/reject", { sensitive: true, requir
   if (!body) return jsonError(400, "Invalid JSON");
   const reason = typeof body.reason === "string" ? body.reason : "";
   const result = await rejectClaim(claimId(params), adminId, reason);
-  return Response.json({ success: true, data: { userStation: formatClaim(result.userStation), tremendousOrderId: result.tremendousOrderId } });
+  // Points as a JSON number, like the player routes (rewards' formatClaim, #32; kept inline so this builds on main).
+  const { userStation } = result;
+  const station = { ...userStation.station, pointsRequired: Number(userStation.station.pointsRequired.toFixed(2)) };
+  return Response.json({ success: true, data: { userStation: { ...userStation, station }, tremendousOrderId: result.tremendousOrderId } });
 });

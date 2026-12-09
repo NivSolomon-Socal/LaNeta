@@ -1,5 +1,5 @@
 import { Prisma, type TremendousOrder, type TremendousOrderStatus } from "@laneta/db";
-import type { Tx } from "../rewards/points";
+import type { Tx } from "./tx";
 import { canTransition } from "./mappers";
 
 /** Who to tell about an order's claim (sockets, emails). Captured before the order is detached from its station. */

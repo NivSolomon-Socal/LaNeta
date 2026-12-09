@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
+import { Prisma } from "@laneta/db";
 import { testDb } from "@/test/helpers";
 
 /** Test helpers for the Tremendous routes. */
@@ -80,8 +81,25 @@ export async function cleanupTremendous(): Promise<void> {
   userIds.splice(0);
 }
 
+/**
+ * The 100-point station: reused when the rewards seed (#32) created it,
+ * otherwise created with exactly the seed's values. Never changes a station.
+ */
+async function station100() {
+  const existing = await testDb.rewardStation.findUnique({ where: { pointsRequired: 100 } });
+  if (existing) return existing;
+  try {
+    return await testDb.rewardStation.create({
+      data: { name: "Estacion 1 · 100 MXN", description: "Tarjeta de regalo de 100 MXN", pointsRequired: 100, prizeName: "100 MXN prepaid card", sortOrder: 0 },
+    });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    return testDb.rewardStation.findUniqueOrThrow({ where: { pointsRequired: 100 } });
+  }
+}
+
 export async function claimedStation(userId: string) {
-  const station = await testDb.rewardStation.findUniqueOrThrow({ where: { pointsRequired: 100 } });
+  const station = await station100();
   return testDb.userStation.create({ data: { userId, stationId: station.id, status: "claimed", unlockedAt: new Date(), claimedAt: new Date() } });
 }
 
