@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-08, branch `sports` (based on `main` at `ddd457f`).
+**Last updated:** 2026-12-09, branch `sports` (based on `main` at `ddd457f`).
 
 ## Summary
 
@@ -153,7 +153,7 @@ No runtime dependencies. Exports from `.`: the `SportsProvider` contract (requir
 |---|---|---|---|
 | events for a sport / league, event odds | yes; answer gets `cache: { cached, ttl, ttlMinutes, ttlSeconds }` | 180 s | `sports:<vendor>:<operation>:<base64 of sorted params>` |
 | event markets | yes, without `search`; the 2+ character name filter runs on every answer | 180 s | same |
-| top events | the whole answer, returned as stored | 900 s | `top-events-response:<vendor>:days:<d>:odds:<bool>:tz:<tz>` |
+| top events | the whole answer, returned as stored | 900 s | `top-events-response:<vendor>:days:<d>:odds:<bool>:ai:<bool>:tz:<tz>` (`ai` is in the key so an answer without hot games isn't served to a request that wants them) |
 | sports list, market types, match markets | no | — | — |
 
 Writes are fire and forget; errors are never cached.
