@@ -10,7 +10,11 @@
 /** Socket room for one event's comments (laneta-server: `comments:<eventId>`). */
 export const commentRoom = (eventId: string): string => `comments:${eventId}`;
 
-/** Socket events and their payloads, as laneta-server sent them. */
+/**
+ * Socket events and their payloads, as laneta-server sent them, minus the
+ * `timestamp: Date.now()` its emitToRoom added to every payload: the realtime
+ * publisher must add it when this hook is wired, or the client loses that field.
+ */
 export interface CommentSocketEvents {
   "comment:new": { comment: unknown; parentId: string | null };
   "comment:deleted": { commentId: string; parentId: string | null };
