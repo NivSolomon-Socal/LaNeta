@@ -141,6 +141,14 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-09: balance check skipped for a funding source in another currency
+- **Why:** the first look at the real sandbox showed its funding source is in USD (balance 100,000) and its campaign orders MXN rewards, which Tremendous converts. The earlier check refused any non-MXN balance with a 500, so approve-claim could never have worked there. **Asked by:** found while preparing the sandbox test; the user approved the fix.
+- **Changed:** `ensureSufficientBalance` logs a warning and skips the comparison when the balance currency isn't MXN; Tremendous answers 402 itself if funds are short. The balance route still reports the real currency. Design rewritten: Orders, deliberate changes (row 6), Ops (4).
+- **Commits:** `bf8ad3a` tremendous: balance check skipped for a non-MXN funding source
+- **Files:** `packages/core/src/tremendous/orders.ts`, `orders.test.ts`, the architecture doc.
+- **Tests:** core `orders.test.ts`: the "another currency" case now expects the check to be skipped, with a warning. core `src/tremendous` 134 pass.
+- **Checked:** `pnpm -r lint` clean.
+
 ### 2026-12-09: webhook route, admin routes, delivered email, sweep (new branch `tremendous`, from `tremendous-core`)
 - **Why:** the user asked for one `tremendous` branch with the whole feature, and a dev branch to test it. **Asked by:** the user. The worker (#34) isn't merged, so the cron and the socket events stay out (the user chose this).
 - **Changed:** `POST /api/webhooks/tremendous`; 11 admin routes under `/api/admin/rewards`; `sendRewardDeliveredEmail`, `notifyOrderChange`, `runStuckOrderSweep`, `listWebhookEvents` in core; Tremendous variables in `apps/api/.env.example`. Design rewritten: Webhook route, Admin routes, Delivered email and sweep.
@@ -186,6 +194,8 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
   - `fb3179b` 2026-12-09 tremendous: webhook route, 11 admin routes, delivered email, stuck-order sweep
   - `6093926` 2026-12-09 tremendous: architecture - webhook route, admin routes, delivered email
   - `871d701` 2026-12-09 tremendous: MIGRATION.md - webhook and 11 admin routes on the branch
+  - `e3f6ce7` 2026-12-09 tremendous: build log - webhook route, admin routes, delivered email
+  - `bf8ad3a` 2026-12-09 tremendous: balance check skipped for a non-MXN funding source
 
 ## Verification
 `pnpm -r lint` and `pnpm -r test` (all workspaces): db 2, redis 38, core 540, api 354, all passing, run twice (2026-12-09); `next build` succeeds and lists the new routes. Not run against the real Tremendous sandbox or a real signed webhook: that is the dev-branch manual test (`/manual-test`, needs the sandbox keys).
