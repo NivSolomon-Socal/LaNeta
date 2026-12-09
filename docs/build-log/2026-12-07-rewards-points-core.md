@@ -1,4 +1,4 @@
-# Rewards points core: the points writer, stations, referrals and 7 player routes
+# Rewards points core: the points writer, stations, referrals, social tasks and 11 player routes
 
 | | |
 |---|---|
@@ -6,9 +6,9 @@
 | **Branch** | `rewards-points-core` |
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-08 |
-| **Last logged commit** | `d77a626` rewards-points-core: reject a referral code that differs from the signup referredBy |
-| **Tests** | db 2, redis 38, core 342, api 271 (2026-12-08) |
+| **Last updated** | 2026-12-09 |
+| **Last logged commit** | `19e8413` rewards-points-core: MIGRATION.md and architecture - social tasks merged in, one rewards row |
+| **Tests** | db 2, redis 38, core 379, api 284 (2026-12-09) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -30,10 +30,10 @@ Old code (legacy map plus reading the files):
 3. A new user's referral is recorded once, counted once, and awarded only while the referral task is active.
 4. Same routes, bodies and error strings as laneta-server; points are JSON numbers.
 5. Seeding never overwrites what admins changed.
+6. Social follow claims (one per user and platform) and post submissions (one pending or approved per user) are saved as `pending`, also under parallel requests; the Telegram join is awarded once.
 
 ## Non-goals
-- Social tasks (social-follow, upload-post, telegram-join): next branch, after this merges.
-- Admin rewards, `awardBonusPoints`, `revokePoints`, Tremendous payouts.
+- Admin rewards, `awardBonusPoints`, `revokePoints`, Tremendous payouts, and admin review of social follow claims and post submissions (with the points awarded on approval).
 - The `rewards:points_earned` socket event (worker) and PostHog `reward_points_earned`.
 - Applying the signup referral code inside the Clerk webhook: the player app already sends it to `/apply-referral`; the webhook route is being changed by #24 and #26.
 
@@ -79,6 +79,16 @@ Old code (legacy map plus reading the files):
 | `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 400 `Referral code does not match the one used at signup`, 500 |
 | `POST /feedback` | `data: { pointsAwarded: true, points, totalPoints }` or `{ pointsAwarded: false, points: 0 }` | 400 at least 10 / at most 2000 characters, 400 rating, 500 |
 | `POST /stations/:id/claim` | `data: UserStation + station` | 400 `Station not unlocked yet`, `Station already <status>`, `Station not available`, 429 after 2 attempts per hour per user, 500 |
+| `POST /social-follow` `{ platform, username }` | `data:` the `pending` claim | 400 `Invalid platform`, `Username is required`, `Username must be at most 100 characters`; 409 `Already claimed for this platform` with `data: { status }`; 500 |
+| `GET /upload-post` | `data:` the latest submission or `null` | 500 |
+| `POST /upload-post` `{ instagramUrl?, facebookUrl?, tiktokUrl?, twitterUrl?, youtubeUrl? }` | `data:` the `pending` submission | 400 `Invalid URL for <field>`, `URL for <field> must be at most 2048 characters`, `At least one social network URL is required`; 409 `Submission pending review` / `Already approved` with `data: <submission>`; 500 |
+| `POST /telegram-join` `{ username? }` | `data: { points, totalPoints }` | 400 `Username must be a string`, `Username must be at most 100 characters`; 409 `Already claimed or task inactive`; 500 |
+
+### Social tasks (`packages/core/src/rewards/social.ts`)
+- `claimSocialFollow`: returns the existing claim's status, else creates a `pending` claim; a unique violation from a parallel request becomes `already_claimed`.
+- `submitPost`: one transaction under `pg_advisory_xact_lock` on `post-submission:<userId>`: refuses while a `pending` or `approved` submission exists (a `rejected` one doesn't block), else creates one. `getLatestPostSubmission`: newest or `null`.
+- `telegram-join` calls `awardPoints` (task `telegram_join`, dedup key `telegram_join:<userId>`, username in metadata). The seeded task is inactive, so it answers 409 until turned on.
+- Follow claims and post submissions write no points; an admin verifies or approves them later (admin rewards).
 
 ### Changes from laneta-server
 - Awards and claims are race-free; a dedup collision is a skip.
@@ -91,10 +101,12 @@ Old code (legacy map plus reading the files):
 - Claiming a station the user's points reach but with no `UserStation` row unlocks it (laneta-server answered `Station not unlocked yet` while `/progress` showed it available).
 - Feedback `rating` must be 1–5 (was unchecked).
 - Seeds create, never overwrite.
+- `social-follow`: a parallel duplicate gets 409 (was 500). `upload-post`: check and insert under a per-user lock (parallel requests could create two). `telegram-join`: a non-string `username` is 400 (was 500). New limits: username at most 100 characters, each URL at most 2048. (Approved by the user 2026-12-08.)
 
 ## Ops, in order
 1. `pnpm --filter @laneta/db db:deploy` (adds `User.referralAppliedAt`).
 2. `pnpm --filter @laneta/db db:seed` once per environment (creates missing tasks and stations; existing rows untouched).
+3. To make `telegram-join` award points, set the `telegram_join` task active (it is seeded inactive).
 
 ## Calls made by Claude
 - Deleted (non-`ACTIVE`) users are skipped by `awardPoints` (2026-12-07).
@@ -102,8 +114,18 @@ Old code (legacy map plus reading the files):
 - `Station not available` for a station deactivated after it was unlocked (2026-12-07).
 - Generic 500 messages per route (`Failed to load …`) (2026-12-07).
 - Public exports trimmed to what callers use (2026-12-07).
+- Social tasks left out of this branch for a later one (2026-12-07). Undone by the user on 2026-12-09: they were built on `rewards-social` and merged in, for one review.
+- Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+### 2026-12-09: social tasks merged in from `rewards-social`
+- **Why:** review rewards in one PR instead of a stacked second one. **Asked by:** the user ("merge rewards-social to rewards-core").
+- **Changed:** `POST /social-follow`, `GET` and `POST /upload-post`, `POST /telegram-join` added (11 routes now); Goals, Non-goals, API, Social tasks, Changes and Ops sections updated. The `rewards-social` branch (draft #58) was merged in with a merge commit; its own log, [Rewards social tasks](2026-12-08-rewards-social.md), keeps the details. `MIGRATION.md` now has one rewards row.
+- **Commits:** `4a4838a` rewards-social: social-follow, upload-post (GET/POST) and telegram-join routes; `638f1a2`, `e222062`, `fc208d0`, `556739a`, `b31ed33` (MIGRATION.md, build log and architecture on `rewards-social`); `6bc1e79` merge; `19e8413` rewards-points-core: MIGRATION.md and architecture - social tasks merged in, one rewards row
+- **Files:** `packages/core/src/rewards/social.ts`, `packages/core/src/rewards/validation.ts`, `apps/api/app/api/rewards/{social-follow,upload-post,telegram-join}/route.ts`, tests.
+- **Tests:** core 342 → 379, api 271 → 284.
+- **Checked:** after the merge: type-check (5 workspaces), all tests (db 2, redis 38, core 379, api 284), build: all pass. No conflicts (the base had no new commits).
+
 ### 2026-12-08: reject a referral code that differs from the signup referredBy
 - **Why:** a user who signed up through one referrer's link shouldn't be able to credit a different referrer later. **Asked by:** the user ("reject a code that differs from an existing referredBy"; chose a new 400 message, and enforcing only real codes).
 - **Changed:** `applyReferral` returns `mismatch` when `referredBy` (normalized) is another user's existing code and the applied code differs; nothing is recorded. A stored value that matches no code (typo, junk: the browser writes that metadata) or is the user's own code isn't enforced, and the applied code replaces it. `POST /apply-referral` answers 400 `Referral code does not match the one used at signup`.
@@ -159,10 +181,11 @@ Old code (legacy map plus reading the files):
 | `packages/core/src/rewards/stations.ts` | `getUserProgress`, `claimStation` |
 | `packages/core/src/rewards/referrals.ts` | codes, stats, `applyReferral` |
 | `packages/core/src/rewards/tasks.ts` | tasks with the user's counts |
-| `packages/core/src/rewards/validation.ts` | referral body, feedback, paging |
+| `packages/core/src/rewards/validation.ts` | referral body, feedback, paging, social follow, post submission, Telegram join |
+| `packages/core/src/rewards/social.ts` | follow claims and post submissions |
 | `packages/core/src/rewards/format.ts` | Decimal → number responses |
 | `packages/core/src/rewards/test-utils.ts` | test helpers (per-user data only; seeded rows are shared with other workspaces' tests) |
-| `apps/api/app/api/rewards/**/route.ts` | the 7 routes |
+| `apps/api/app/api/rewards/**/route.ts` | the 11 routes |
 | `packages/db/src/seed/rewards.ts` | create-only seed |
 
 - No new dependencies.
@@ -181,9 +204,18 @@ Old code (legacy map plus reading the files):
   - `130c477` 2026-12-08 Merge origin/main into rewards-points-core (#7)
   - `3b8e41a` 2026-12-08 rewards-points-core: build log - main merged in (#7)
   - `d77a626` 2026-12-08 rewards-points-core: reject a referral code that differs from the signup referredBy
+  - `ff65312` 2026-12-08 rewards-points-core: architecture, MIGRATION.md and build log - referral code must match the signup referredBy
+  - `4a4838a` 2026-12-08 rewards-social: social-follow, upload-post (GET/POST) and telegram-join routes
+  - `638f1a2` 2026-12-08 rewards-social: MIGRATION.md - social tasks on a branch stacked on rewards-points-core
+  - `e222062` 2026-12-08 rewards-social: build log - first version
+  - `fc208d0` 2026-12-08 rewards-social: architecture - social-follow, upload-post and telegram-join routes
+  - `556739a` 2026-12-08 rewards-social: build log - architecture commit recorded
+  - `b31ed33` 2026-12-08 rewards-social: build log and MIGRATION.md - draft PR opened
+  - `6bc1e79` 2026-12-09 merge: rewards-social into rewards-points-core
+  - `19e8413` 2026-12-09 rewards-points-core: MIGRATION.md and architecture - social tasks merged in, one rewards row
 
 ## Verification
-- `pnpm lint`, `pnpm test` (db 2, core 178, api 98) and `pnpm build` pass.
+- 2026-12-09, after merging `rewards-social`: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 379, api 284) and `pnpm build` pass.
 - Race tests (parallel awards, claims, referral applies) pass; the cooldown one fails without the lock.
 - Not checked against the real player app yet (needs a deployed API).
 
@@ -194,4 +226,5 @@ Old code (legacy map plus reading the files):
 - Transient DB errors in an award (`P2034` deadlock, `P2028` transaction wait) answer 500; a failed award writes nothing, so the callers still to come (comments, webhooks) can retry once if needed.
 - `rewards:points_earned` socket event with the worker; PostHog with analytics.
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
+- `telegram-join` success (200 with points) has no route test: the seeded task is inactive and tests don't change seeded tasks; `awardPoints` itself is tested in core.
 - Shared-file overlap with open PRs: `packages/core/package.json` (#28), `MIGRATION.md`, the architecture doc and the build-log index.

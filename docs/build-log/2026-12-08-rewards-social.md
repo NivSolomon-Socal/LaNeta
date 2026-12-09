@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 draft PR open (review only, into the base) |
+| **Status** | 🟡 merged into `rewards-points-core` (#32) 2026-12-09; reviewed and merged to `main` with #32 |
 | **Branch** | `rewards-social` |
 | **PR** | [#58](https://github.com/NivSolomon-Socal/LaNeta/pull/58) → `rewards-points-core`, draft for review only; never merged into the base. Moves to `main` after #32 merges |
-| **Dates** | started 2026-12-08 |
-| **Last updated** | 2026-12-08 |
+| **Dates** | started 2026-12-08 · merged into `rewards-points-core` 2026-12-09 |
+| **Last updated** | 2026-12-09 |
 | **Last logged commit** | `fc208d0` rewards-social: architecture - social-follow, upload-post and telegram-join routes |
 | **Tests** | db 2, redis 38, core 379, api 284 (2026-12-08) |
 | **Depends on** | rewards-points-core (`awardPoints`, `toPoints`, rewards validation module), auth (`withAuth`) |
@@ -76,6 +76,11 @@ Changes from laneta-server, approved by the user 2026-12-08: a parallel duplicat
 
 ## Changelog
 
+### 2026-12-09: merged into `rewards-points-core` (#32)
+- **Why:** review rewards in one PR. **Asked by:** the user.
+- **Changed:** `rewards-social` merged into `rewards-points-core` with a merge commit (`6bc1e79`), no conflicts; draft #58 is closed as merged by GitHub once its commits are in the base. #32 now carries these routes; its log, [Rewards points core](2026-12-07-rewards-points-core.md), describes them as part of that step.
+- **Checked:** type-check, all tests (core 379, api 284), build: pass on the merged branch.
+
 ### 2026-12-08: draft PR #58 opened
 - **Why:** early review while #32 is open. **Asked by:** the user.
 - **Changed:** branch pushed; draft PR #58 with base `rewards-points-core`. No code change.
@@ -109,6 +114,5 @@ Commits on this branch (after `rewards-points-core`'s `ff65312`), oldest first:
 2026-12-08: `pnpm install --frozen-lockfile`, `db:generate`, `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 379, api 284, all passing) and `pnpm build` (the three new routes built).
 
 ## Open issues & follow-ups
-- Waits for #32 to merge (merge commit), then `main` merged in, `/verify`, `/pr-check`, #58 retargeted to `main`, and marked ready after the user approves.
 - The success path of `telegram-join` (200 with points) has no route test: the seeded task is inactive and tests don't change seeded tasks. `awardPoints` itself is tested in core with active tasks.
 - Admin review and approval points for social follows and post submissions come with admin rewards.
