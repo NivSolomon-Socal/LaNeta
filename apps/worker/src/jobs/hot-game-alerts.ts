@@ -60,24 +60,41 @@ function toHotGame(raw: unknown): HotGame | null {
   };
 }
 
-/** GET /api/top-events?days=7&odds=false and returns its `hotGames`. Throws on any failure. */
+/** Node's fetch only says "fetch failed"; the reason (ECONNREFUSED, ENOTFOUND, ...) is in `cause`. */
+function describeFetchError(error: unknown, timeoutMs: number): string {
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return `no answer within ${timeoutMs / 1000} s`;
+  const cause = error instanceof Error ? (error.cause as { code?: string; message?: string } | undefined) : undefined;
+  const detail = cause?.code ?? cause?.message;
+  const message = error instanceof Error ? error.message : String(error);
+  return detail ? `${message} (${detail})` : message;
+}
+
+/** GET <API_URL>/api/top-events?days=7&odds=false and returns its `hotGames`. Throws, naming the URL, on any failure. */
 export async function fetchHotGames(options: FetchHotGamesOptions): Promise<HotGamesAnswer> {
   const doFetch = options.fetch ?? fetch;
   const url = new URL("/api/top-events", options.apiUrl);
   url.searchParams.set("days", "7");
   url.searchParams.set("odds", "false");
 
-  const response = await doFetch(url, {
-    headers: { "x-api-key": options.apiKey, accept: "application/json" },
-    signal: AbortSignal.timeout(options.timeoutMs ?? TOP_EVENTS_TIMEOUT_MS),
-  });
+  const target = `GET ${url.origin}${url.pathname}`;
+  const timeoutMs = options.timeoutMs ?? TOP_EVENTS_TIMEOUT_MS;
+
+  let response: Response;
+  try {
+    response = await doFetch(url, {
+      headers: { "x-api-key": options.apiKey, accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    throw new Error(`${target} failed: ${describeFetchError(error, timeoutMs)}`);
+  }
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok) {
     const reason = text(body?.error) ?? response.statusText;
-    throw new Error(`GET /api/top-events answered ${response.status}${reason ? `: ${reason}` : ""}`);
+    throw new Error(`${target} answered ${response.status}${reason ? `: ${reason}` : ""}`);
   }
   if (!body || body.success !== true || !Array.isArray(body.hotGames)) {
-    throw new Error("GET /api/top-events answered without a hotGames list");
+    throw new Error(`${target} answered without a hotGames list`);
   }
   const games = body.hotGames.map(toHotGame).filter((game): game is HotGame => game !== null);
   return { vendor: text(body.vendor) ?? "default", games };

@@ -34,8 +34,11 @@ export interface HotGameAlertStats {
  * them, then emails them. They are recorded before sending, as laneta-server added
  * games to its list before alerting, so a failed send is not repeated next run.
  *
- * The first run ever only records what is already listed: otherwise it would email
- * every game the service had accumulated.
+ * Nothing recorded yet (first run ever):
+ * - the run at worker start only records every listed game and emails nothing, so a
+ *   deploy never emails the service's whole accumulated list;
+ * - a scheduled or manual run alerts like any other (at most 10 games, 3-7 days out),
+ *   so a failed startup run doesn't cost the first alert.
  */
 export async function runHotGameAlerts(options: HotGameAlertRunOptions): Promise<HotGameAlertStats> {
   const { games, store } = options;
@@ -43,16 +46,18 @@ export async function runHotGameAlerts(options: HotGameAlertRunOptions): Promise
   const send = options.send ?? ((picked: HotGame[]) => sendHotGameAlertBurst(picked, { now }));
   const stats: HotGameAlertStats = { listed: games.length, mode: "alerted", alerted: 0, alertedIds: [], recipients: 0, batches: 0 };
 
-  if (!(await store.isSeeded())) {
+  const seeded = await store.isSeeded();
+  if (options.startup) {
+    if (seeded) return { ...stats, mode: "skipped" };
     await store.add(games.filter((game) => game.id), now);
     await store.markSeeded();
     console.info(`[hot-games] first run: recorded ${games.length} listed games without alerting`);
     return { ...stats, mode: "seeded" };
   }
-  if (options.startup) return { ...stats, mode: "skipped" };
 
   const picked = selectNewHotGames(games, await store.alertedIds(), { now });
   await store.add(picked, now);
+  if (!seeded) await store.markSeeded();
   if (picked.length === 0) {
     console.info(`[hot-games] no new hot games (${games.length} listed)`);
     return stats;

@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
 | **Last logged commit** | `5b06a19` hot-game-alerts: schedule the job only when API_URL is set |
-| **Tests** | core 327, worker 57 (real Redis and the test database), api 254, redis 40, db 2 (2026-12-09) |
+| **Tests** | core 328, worker 60 (real Redis and the test database), api 254, redis 40, db 2 (2026-12-09) |
 | **Depends on** | `worker` (#34, open, now including the email queue); at runtime `GET /api/top-events` from `sports` (#10, open) |
 | **Stacked on** | was stacked on `worker` (#34); merged into it 2026-12-09 |
 
@@ -27,7 +27,7 @@ It needs the worker's cron runner and email queue (only on `worker`, #34) and th
 ## Goals
 1. Users with `alerts` and `sportsAlerts` on get one email per run listing the new hot games, as before.
 2. A game is never emailed twice.
-3. Deploying the worker never emails the whole existing list.
+3. Deploying the worker never emails the whole existing list, and a failed startup run doesn't cost the first alert.
 
 ## Non-goals
 - Picking hot games (the sports service does it).
@@ -53,30 +53,36 @@ It needs the worker's cron runner and email queue (only on `worker`, #34) and th
 - The cron runner now passes `{ trigger: "start" | "schedule" | "manual" }` to `run`, so the startup run can tell itself apart even if the lock made it skip.
 ### Core (`@laneta/core/hot-games`)
 - `runHotGameAlerts({ games, store, startup?, send? })`:
-  - first run ever (no marker): record every listed game, email nothing (`mode: "seeded"`);
+  - startup run with nothing recorded: record every listed game, email nothing (`mode: "seeded"`);
   - startup run after that: nothing (`"skipped"`);
-  - otherwise: `selectNewHotGames` (not alerted, 3-7 UTC calendar days out, top 10 by `excitement_score`), record them, then send (`"alerted"`). Recording comes first, so a failed send isn't repeated.
+  - any other run (scheduled, manual; also the first one if the startup run never recorded anything): `selectNewHotGames` (not alerted, 3-7 UTC calendar days out, top 10 by `excitement_score`), record them, then send (`"alerted"`). Recording comes first, so a failed send isn't repeated.
 - Store `redisAlertedGamesStore(redis, vendor)`: sorted set `hot-games:alerted:<vendor>` (member: game id, score: start time), pruned of games that started over a day ago; marker `hot-games:alerted:<vendor>:seeded`, separate so a pruned-empty set isn't taken for a first run.
 - `sendHotGameAlertBurst(games, deps)`: recipients `ACTIVE` users with `alerts` and `sportsAlerts`; subject "Alerta: <name>" or "<n> Juegos Calientes" through `resolveSubject("hot_game_alert")`; preheader the game names; one `EmailLog` per user (`queued`, `contentJson { type, games }`), created with `createMany`; batches of 100 queued with the old tags and `List-Unsubscribe` headers. A batch that can't be queued marks its rows and the later ones `failed` ("not queued: …") and throws.
 - Template `hotGameAlertContent`: laneta-server's markup and copy (hero, featured card for the top score, compact cards, CTA), times in Mexico City; links `<CLIENT_URL>/event/<id>` and the CTA are escaped. New shared helpers in `email/html.ts`: `ctaButtonHero`, `confidenceBar`, `PRIMARY_RGB`.
 ### Config (worker)
 - New: `API_URL` (the API's internal URL), `INTERNAL_API_KEY` (same value as the API's). Also needed for the email: `UNSUBSCRIBE_SECRET`, and optionally `CLIENT_URL`, `EMAIL_LOGO_URL`.
 
-Deliberate changes from laneta-server: the first run records instead of emailing everything; a restart never emails; no "dead"-segment exclusion yet (segments aren't migrated); dead template branches not ported; links escaped.
+Deliberate changes from laneta-server: the run at worker start records instead of emailing everything; a restart never emails; no "dead"-segment exclusion yet (segments aren't migrated); dead template branches not ported; links escaped.
 
 ## Ops, in order
 1. Set `API_URL` on the worker only once `/api/top-events` (#10) is live on the API; until then the job isn't scheduled. Also on the worker, `API_URL`, `INTERNAL_API_KEY`, `UNSUBSCRIBE_SECRET` (laneta-server's value) and `CLIENT_URL`; `/api/top-events` (#10) live on the API.
-2. The first worker start records the current list; the first emails go out at the next Monday or Thursday 09:00.
+2. The first worker start records the current list; the first emails go out at the next Monday or Thursday 09:00. If that start couldn't reach the API, the first scheduled run emails up to 10 games instead.
 3. Turn off laneta-server's `topEventsScheduler` in the same release, or users get two emails.
 
 ## Calls made by Claude
 - Schedule from the code (`0 9 * * 1,4`), not from laneta-server's comments; the plan had said noon and midnight (2026-12-09).
-- First run records without emailing; startup runs never email (2026-12-09).
+- The run at worker start records without emailing and later startup runs do nothing; a scheduled run with nothing recorded alerts (capped at 10), so a failed startup run doesn't lose the first alert (2026-12-09).
 - `trigger` passed to cron jobs instead of a "first call" flag inside the job (2026-12-09).
 - UTC calendar days for the 3-7 day window (2026-12-09).
 - Dead template branches (teams, odds) not ported (2026-12-09).
 
 ## Changelog
+### 2026-12-09: a failed startup run no longer costs the first alert; clearer API errors
+- **Why:** review of the merged branch found two problems. If the startup run failed (API down at deploy), nothing was recorded, so the next scheduled run (Monday or Thursday 09:00) became the "first run" and only recorded, losing that day's alert. And a failed fetch logged just "fetch failed", with no URL or cause. **Asked by:** the user ("fix your recommended issues").
+- **Changed:** with nothing recorded yet, only the run at worker start records the listed games without emailing; a scheduled or manual run alerts like any run (at most 10 games, 3-7 days out) and marks the store seeded. `fetchHotGames` errors now name the URL and the reason: `GET http://api…/api/top-events failed: fetch failed (ECONNREFUSED)`, `… failed: no answer within 90 s`, `… answered 503: …`; the API key is never in a message.
+- **Tests:** core 327 → 328 (run: the two first-run tests became three, split by startup and scheduled), worker 57 → 60 (unreachable API, timeout, scheduled run with nothing recorded).
+- **Checked:** the worker as a real process with an unreachable `API_URL`: `/health` shows `GET http://localhost:4999/api/top-events failed: fetch failed (ECONNREFUSED)`; SIGTERM exits 0.
+
 ### 2026-12-09: merged into `worker`; scheduled only when `API_URL` is set
 - **Why:** the user chose to ship the alerts with the worker PR (one review, no stacking). Without a guard, #34 reaching `main` before #10 would make the job fail on every run, because `/api/top-events` wouldn't exist yet. **Asked by:** the user.
 - **Changed:** the job was always registered → `buildCronJobs(env)` registers it only when `API_URL` is set (otherwise it logs why and skips it); `INTERNAL_API_KEY` missing with `API_URL` set still fails the run. The branch is merged into `worker` (fast-forward); #34 carries it.
@@ -110,7 +116,7 @@ Deliberate changes from laneta-server: the first run records instead of emailing
 
 ## Verification
 - Core: calendar-day window and its ends, already-alerted and duplicate games, top 10 by score; first run seeds, startup skips, new games only, nothing new, recorded before a failed send, pruning; the Redis store (marker, scores, pruning, vendors apart); the email against the test database: only subscribed `ACTIVE` users, tags, unsubscribe headers with a valid token, preheader, `EmailLog` rows, subject override, batches, rows marked `failed` when queuing fails, escaping, featured order, Mexico City time.
-- Worker: request URL, key and timeout; game parsing; vendor fallback; API errors; schedule; scheduled, startup and manual runs; missing settings fail the run without an admin event.
+- Worker: request URL, key and timeout; game parsing; vendor fallback; API errors, naming the URL and the reason (refused, timed out, no key in the message); schedule; scheduled, startup and manual runs; missing settings fail the run without an admin event.
 - Live (2026-12-09), the job against a local production build of `sports` (real sports service, local Redis, store keys under a test vendor): 1st startup run recorded 58 games and sent nothing; 2nd startup run skipped; a scheduled run found nothing new; after removing 2 in-window ids, the next run alerted exactly those 2 and Resend accepted the email to `delivered@resend.dev` (the only recipient; database writes faked); the run after that found nothing new. Cold `/api/top-events` took 3.8 s.
 - Not exercised live: the real email queue and `EmailLog` writes (covered by tests), the Monday/Thursday schedule firing.
 

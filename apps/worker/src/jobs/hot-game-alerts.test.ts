@@ -70,12 +70,33 @@ describe("fetchHotGames", () => {
 
   it("throws with the API's error on a non-2xx answer", async () => {
     const { fetch } = fakeFetch(503, { success: false, error: "Sports service is not configured" });
-    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch })).rejects.toThrow("GET /api/top-events answered 503: Sports service is not configured");
+    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch })).rejects.toThrow("GET http://api.internal:8080/api/top-events answered 503: Sports service is not configured");
+  });
+
+  it("names the URL and the reason when the API can't be reached", async () => {
+    const refused = (async () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:4999"), { code: "ECONNREFUSED" }) });
+    }) as unknown as typeof fetch;
+    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: refused })).rejects.toThrow(
+      "GET http://api.internal:8080/api/top-events failed: fetch failed (ECONNREFUSED)",
+    );
+    const noCause = (async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: noCause })).rejects.toThrow("/api/top-events failed: fetch failed");
+  });
+
+  it("reports a timeout in seconds, and never puts the key in the message", async () => {
+    const slow = ((_url: URL | string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))) as unknown as typeof fetch;
+    const error = await fetchHotGames({ apiUrl: env.API_URL, apiKey: "secret-key", fetch: slow, timeoutMs: 20 }).catch((e: Error) => e);
+    expect(String(error)).toContain("failed: no answer within 0.02 s");
+    expect(String(error)).not.toContain("secret-key");
   });
 
   it("throws when the answer has no hotGames list or isn't JSON", async () => {
-    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: fakeFetch(200, { success: true }).fetch })).rejects.toThrow("without a hotGames list");
-    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: fakeFetch(200, "<html>").fetch })).rejects.toThrow("without a hotGames list");
+    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: fakeFetch(200, { success: true }).fetch })).rejects.toThrow("http://api.internal:8080/api/top-events answered without a hotGames list");
+    await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: fakeFetch(200, "<html>").fetch })).rejects.toThrow("http://api.internal:8080/api/top-events answered without a hotGames list");
   });
 });
 
@@ -128,6 +149,13 @@ describe("hotGameAlertsJob", () => {
     await later.job.run({ trigger: "start" });
     expect(later.send).not.toHaveBeenCalled();
     expect(later.emit.mock.calls[0]?.[1]).toMatchObject({ stats: { mode: "skipped" } });
+  });
+
+  it("a scheduled run with nothing recorded yet alerts (the startup run failed or never ran)", async () => {
+    const { job, sent, stores } = setup([rawGame("1")], false);
+    await job.run({ trigger: "schedule" });
+    expect(sent.map((games) => games.map((g) => g.id))).toEqual([["1"]]);
+    expect(await stores.get("vendor-a")!.isSeeded()).toBe(true);
   });
 
   it("a manual run alerts like a scheduled one", async () => {
