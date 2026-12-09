@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `worker` (based on `main` at `36ec700`), with `email-queue` merged in.
+**Last updated:** 2026-12-09, branch `hot-game-alerts`, stacked on `worker` (#34, based on `main` at `36ec700`, with `email-queue` merged in).
 
 ## Summary
 
@@ -15,9 +15,9 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 |---|---|---|
 | `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (34 models, 25 enums), 31 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `realtime` (publish live events, presence reads) | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `realtime` (publish live events, presence reads) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
-| `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` queue consumer | the other jobs themselves (schedulers, email and moderation consumers) |
+| `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` queue consumer; the `hot-game-alerts` cron job | the other jobs themselves (schedulers, moderation consumer) |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
@@ -29,10 +29,10 @@ flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks<br/>proxy.ts: rate limit /api/*]
-      WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers]
+      WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers<br/>hot-game alerts Mon/Thu 09:00]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · realtime]
+      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · realtime]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
@@ -61,6 +61,7 @@ flowchart TB
   WORKER --> REDISPKG
   CORE --> REDISPKG
   FE -. Socket.io · Clerk token .-> WORKER
+  WORKER -- GET /api/top-events · X-API-Key --> API
 ```
 
 ## Tooling
@@ -124,7 +125,7 @@ Deferred to later features: the testimonial email (24h after signup; will use Re
 
 ## apps/worker
 
-Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `node-cron` **4.6.0**, `bullmq` **5.81.6** (pins `ioredis` 5.11.1, the repo's only copy). Replaces `services/socketService.js` of the old server, and the start/stop plumbing of its schedulers and queue workers; the jobs themselves are not here yet.
+Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `node-cron` **4.6.0**, `bullmq` **5.81.6** (pins `ioredis` 5.11.1, the repo's only copy). Replaces `services/socketService.js` of the old server, the start/stop plumbing of its schedulers and queue workers, its email worker, and the alert half of `topEventsScheduler`; the other jobs are not here yet.
 
 - **Redis connections** (`src/index.ts`): a blocking `@laneta/redis` client (`{ blocking: true }`) for the Socket.io adapter and presence (duplicated for pub/sub), one blocking client per BullMQ consumer, and the shared fail-fast client for cron locks and `@laneta/core/realtime`.
 - **`src/server.ts`** `createWorkerServer(deps)`: HTTP server with `GET /health` and Socket.io at `/socket.io` (`polling` + `websocket`) on the Redis adapter. Dependencies (Redis, token verifier, role lookup) are injected, so tests run it without Clerk or Postgres.
@@ -140,11 +141,12 @@ Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100**
 
 | File | Contents |
 |---|---|
-| `cron.ts` | `createCronRunner({ jobs, lock })` → `start`, `stop(timeoutMs)`, `runNow(name)`, `status()`. A `CronJob` is `{ name, schedule, run, timezone?, runOnStart?, lockTtlMs? }`. Time zone defaults to `America/Mexico_City` (laneta-server's). A run is skipped (`skipped:running`) while the previous one is going, `skipped:locked` while another process holds `lock:cron:<name>`, `skipped:lock-error` when Redis is unreachable, `skipped:stopping` during shutdown. A failed run is logged and recorded; it doesn't stop the schedule. Names, cron expressions and time zones are checked at startup |
+| `cron.ts` | `createCronRunner({ jobs, lock })` → `start`, `stop(timeoutMs)`, `runNow(name)`, `status()`. A `CronJob` is `{ name, schedule, run, timezone?, runOnStart?, lockTtlMs? }`; `run` receives `{ trigger: "start" | "schedule" | "manual" }`. Time zone defaults to `America/Mexico_City` (laneta-server's). A run is skipped (`skipped:running`) while the previous one is going, `skipped:locked` while another process holds `lock:cron:<name>`, `skipped:lock-error` when Redis is unreachable, `skipped:stopping` during shutdown. A failed run is logged and recorded; it doesn't stop the schedule. Names, cron expressions and time zones are checked at startup |
 | `lock.ts` | `redisLock(client)`: `SET lock:cron:<name> <token> NX PX <ttl>` (default TTL 15 min), released by a compare-and-delete script so an expired lease taken over by another process isn't deleted. `memoryLock()` for tests |
 | `queues.ts` | `createQueueConsumers({ consumers, connection, prefix? })` → `start`, `close(timeoutMs)`, `status()`. A `QueueConsumer` is `{ queue, process, concurrency?, limiter?, rateLimitDelay? }`, one BullMQ `Worker` each. Retries follow each job's own `attempts`/`backoff`, set by the producer. `rateLimitDelay(error)` returning ms pauses the whole queue (`Queue#rateLimit`) and retries the job without counting an attempt; it needs `limiter`. Queue names may not contain `:` |
 | `email.ts` | `emailConsumer(deps?)`: the `email` queue (laneta-server's `emailWorker.js`): concurrency 2, at most 4 jobs/s, `processEmailJob` with `finalAttempt` from the job's attempts, 60 s queue pause on a Resend 429 rate limit. `isFinalAttempt(job)` |
-| `registry.ts` | `cronJobs` (empty) and `queueConsumers` (`emailConsumer()`). The branch that ports a functionality adds its job here |
+| `hot-game-alerts.ts` | `hotGameAlertsJob(deps?)`: cron `0 9 * * 1,4` (Monday and Thursday 09:00 Mexico City, laneta-server's real schedule), `runOnStart`. `fetchHotGames`: `GET <API_URL>/api/top-events?days=7&odds=false` with `x-api-key: INTERNAL_API_KEY`, 90 s timeout; any failure fails the run. Then `runHotGameAlerts` (`@laneta/core/hot-games`; startup runs never email) and `emitToAdmins("scheduler:completed", { scheduler: "topEvents", success, vendor, stats })` |
+| `registry.ts` | `cronJobs` (`hotGameAlertsJob()`) and `queueConsumers` (`emailConsumer()`). The branch that ports a functionality adds its job here |
 
 ## Packages
 
@@ -160,6 +162,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/email` | `sendSignupEmails` (never throws; optional `waitMs` cutoff, later emails reported `"pending"`), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed, only while the row is still `queued`, so a status the Resend webhook recorded first is kept; retries network, timeout, 5xx and rate-limit failures: 3 attempts of 5s max, ~1s/~3s backoff, same row and idempotency key), `SIGNUP_EMAIL_WAIT_MS`, `DEFAULT_RETRY`, `sendNewUserAdminNotification` (one attempt, 5s max), `EmailSender` (Resend by default, replaceable in tests; `sendBatch` for Resend's batch API; failures carry `retryable` and Resend's `statusCode`), `EmailSendError`, `EmailConfigError`, `unsubscribeUser` (token check, `ACTIVE` users only, upserts preferences; `invalid_token` / `not_found` / `unsubscribed`), `UNSUBSCRIBE_PREFERENCES`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
 | `@laneta/core/email-queue` | BullMQ `email` queue (laneta-server `emailQueue.js` / `emailWorker.js`). Producer: `enqueueEmail(job, opts?)`, `enqueueEmailBulk(jobs)` on the shared `@laneta/redis` client, job `send-email`, defaults 3 attempts, exponential backoff from 5 s, completed kept 7 days, failed 30; without `REDIS_URL` the job is processed right away (failures returned, not thrown); Redis set but unreachable for 3 s → `EmailQueueUnavailableError`. `setEmailQueue`, `createEmailQueue`, `closeEmailQueue`. Job data: one email `{ emailLogId, to, subject, html, headers?, tags?, campaignId? }` (the caller creates the `queued` EmailLog and renders the HTML) or `{ batch: [...] }`. `processEmailJob(data, deps)`: idempotency key `email:<emailLogId>` (batch: sorted ids, SHA-256 above 256 chars); one Resend batch call, falling back to one call per email; `EmailLog` writes only while the row is `queued` (a webhook status is never moved back; a webhook that got there first keeps its status and gets the id and `sentAt` filled in); a retryable failure with attempts left records only `errorMessage`, the last attempt or a non-retryable error sets `failed` (`UnrecoverableError`, no retry); a 429 rate limit throws `EmailRateLimitedError` (60 s); `onCampaignResult` hook once per outcome (TODO until campaigns). No producer calls it yet |
+| `@laneta/core/hot-games` | Hot-game alerts (laneta-server `topEventsScheduler` alert half, `sendHotGameAlertBurst`). `runHotGameAlerts({ games, store, startup?, send? })`: first run ever records the listed games without emailing (`seeded`), a startup run after that does nothing (`skipped`), otherwise `selectNewHotGames` (not alerted, 3-7 UTC calendar days out, top 10 by `excitement_score`), records them, then sends (`alerted`). `redisAlertedGamesStore(redis, vendor)`: sorted set `hot-games:alerted:<vendor>` (id → start time, pruned a day after start) and marker `hot-games:alerted:<vendor>:seeded`; `memoryAlertedGamesStore()` for tests. `sendHotGameAlertBurst(games, deps)`: `ACTIVE` users with `alerts` + `sportsAlerts`, subject via `resolveSubject("hot_game_alert")` ("Alerta: <name>" / "<n> Juegos Calientes"), one `queued` `EmailLog` each (`createMany`), `enqueueEmail({ batch })` per 100 with unsubscribe headers; rows of batches that can't be queued are marked `failed`. `hotGameAlertContent` (laneta-server's template; shared helpers `ctaButtonHero`, `confidenceBar` in `email/html.ts`) |
 | `@laneta/core/realtime` | Publishing side of live events: `emitToUser`, `emitToRoom`, `emitToAdmins`, `emitToAll` (typed by `@laneta/types`, delivered by the worker through Redis; they never throw and do nothing without `REDIS_URL`), and presence reads `isUserOnline`, `getOnlineUserIds`, `getOnlineUsersCount`, `getUserSocketCount`, `getConnectionCount` (all open sockets, the old `totalConnections`). Uses the shared `@laneta/redis` client and `@socket.io/redis-emitter`; its publish is wrapped because the emitter drops the promise, so a Redis outage would otherwise be an unhandled rejection. |
 
 ### @laneta/types
@@ -214,7 +217,7 @@ Every query by email must filter on `status`.
 | Store | Status | Used by |
 |---|---|---|
 | PostgreSQL | In use (local `laneta_dev` / `laneta_test`) | `@laneta/db` |
-| Redis | In use when `REDIS_URL` is set: `@laneta/redis` (API rate limits, cache, Resend webhook dedup `webhook:svix:<id>`; optional, the API works without it), the worker and `@laneta/core/realtime` (Socket.io adapter and pub/sub, presence `presence:sockets`, cron locks `lock:cron:<name>`, BullMQ queues under `bull:<queue>:*`; required by the worker) | `@laneta/redis`, `apps/worker`, `@laneta/core` |
+| Redis | In use when `REDIS_URL` is set: `@laneta/redis` (API rate limits, cache, Resend webhook dedup `webhook:svix:<id>`; optional, the API works without it), the worker and `@laneta/core/realtime` (Socket.io adapter and pub/sub, presence `presence:sockets`, cron locks `lock:cron:<name>`, BullMQ queues under `bull:<queue>:*`, alerted hot games `hot-games:alerted:<vendor>` and `:seeded`; required by the worker) | `@laneta/redis`, `apps/worker`, `@laneta/core` |
 
 ## External services
 
@@ -235,13 +238,14 @@ Every query by email must filter on `status`.
 | `CLERK_JWT_KEY` | api, worker | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
-| `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers; also skips the general rate limit |
+| `INTERNAL_API_KEY` | api, worker | `X-API-Key` for internal callers; also skips the general rate limit. The worker sends it to `/api/top-events` |
+| `API_URL` | worker | The API's (internal) base URL, for `GET /api/top-events`; without it the hot-game alert runs fail |
 | `RESEND_API_KEY` | api, worker | Resend; without it signup emails and queued emails fail and are logged |
-| `UNSUBSCRIBE_SECRET` | api | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
+| `UNSUBSCRIBE_SECRET` | api, worker | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
 | `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |
 | `EMAIL_FROM`, `EMAIL_REPLY_TO` | api, worker | Optional sender overrides |
-| `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
-| `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
+| `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api, worker (`CLIENT_URL`: hot-game alert links) | Optional link bases in emails (`/unsubscribe`, app, admin) |
+| `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api, worker (logo) | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
 | `REDIS_URL` | api, redis, worker (required), core (realtime publish; without it emits do nothing) | Redis for rate limits, the cache, webhook dedup and realtime; optional for the API |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
@@ -272,7 +276,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withErrors` | Not started |
-| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the queued alert, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the odds-movement, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous, reports, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` consumer are built; no cron job yet, so the old server still runs the schedulers and the moderation queue. Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet and no frontend connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |

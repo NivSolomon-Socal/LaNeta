@@ -40,6 +40,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 30 | 2026-12-08 | [Email queue](2026-12-08-email-queue.md) | ✅ merged into `worker` | #56 → `worker` (now part of #34) | 2026-12-09 | BullMQ `email` queue in `@laneta/core`, consumer in `apps/worker`; step file on the `email-queue` branch |
 | 31 | 2026-12-08 | [Comments](2026-12-08-comments.md) | 🟡 PR open | #57 | 2026-12-08 | 7 comment routes, 396-entry whole-word banned-word filter, likes, reports, replies; step file on the `comments` branch |
 | 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
+| 33 | 2026-12-09 | [Hot-game alerts](2026-12-09-hot-game-alerts.md) | 🔵 branch only | none (stacked on `worker` #34) | 2026-12-09 | Worker cron (Mon/Thu 09:00) reads `/api/top-events`, emails the new hot games through the email queue; Redis set of alerted ids, first run records only |
 
 ## Timeline
 

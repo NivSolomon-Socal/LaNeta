@@ -1,0 +1,113 @@
+# Hot-game alerts: the worker emails new hot games, read from `/api/top-events`
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only (no PR until #34 is merged) |
+| **Branch** | `hot-game-alerts` |
+| **PR** | none yet; it will target `main` after #34 (and #10) merge |
+| **Dates** | started 2026-12-09 |
+| **Last updated** | 2026-12-09 |
+| **Last logged commit** | `955abcf` hot-game-alerts: email new hot games from the worker (Mon/Thu 09:00), read from /api/top-events |
+| **Tests** | core 327, worker 54 (real Redis and the test database), api 254, redis 40, db 2 (2026-12-09) |
+| **Depends on** | `worker` (#34, open, now including the email queue); at runtime `GET /api/top-events` from `sports` (#10, open) |
+| **Stacked on** | `worker` (#34) |
+
+## Why
+laneta-server's `topEventsScheduler` did two things: picked the hot games with its own AI, and emailed users about the games it had just added (`sendHotGameAlert` → `sendHotGameAlertBurst`). The AI part now lives in the La Neta sports service, which keeps its own list of hot games. The alert part had no home: nothing in the new system emails users about new hot games.
+
+It needs the worker's cron runner and email queue (only on `worker`, #34) and the hot games (only on `sports`, #10). A branch may be stacked on one unmerged branch only, so the job reads the hot games from our own API over HTTP and imports nothing from `@laneta/sports`.
+
+## What we verified (2026-12-09)
+- laneta-server's cron expression is `0 9 * * 1,4` (Monday and Thursday, 09:00 Mexico City). Its comments and `getStatus()` say "twice daily at noon and midnight"; the code doesn't. At startup it ran only when its hot-games list was empty, and that run emailed every game it found.
+- `sendHotGameAlert` builds an in-app notification object and never sends it: users only ever got the email. The email went through the BullMQ `email` queue in batches of 100, to users with `alerts` and `sportsAlerts` on, minus the "dead" engagement segment.
+- The template's team badges and odds rows need fields (`homeTeam`, `oddsHome`, …) the alert never passed, so they never rendered.
+- `isWithinDayRange` counts calendar days in the server's time zone (UTC on its hosts): games 3 to 7 days out.
+- Live `GET /api/top-events` (sports service, 2026-12-09): `hotGames` has 58 games with `id` (string), `name`, `start_time`, `league`, `excitement_score`, `reason`, `selected_at`; the service updates the list at 00:00 and 12:00 UTC and mostly picks games 6-7 days ahead; no `recommended_bet`.
+
+## Goals
+1. Users with `alerts` and `sportsAlerts` on get one email per run listing the new hot games, as before.
+2. A game is never emailed twice.
+3. Deploying the worker never emails the whole existing list.
+
+## Non-goals
+- Picking hot games (the sports service does it).
+- Watchlist odds-movement alerts (`oddsWatchlistScheduler`, needs `watchlist` #28) and the admin hot-games endpoints and manual trigger (need `admin-core` #33).
+- The in-app notification (dead code in laneta-server).
+
+## Anti-goals
+- The worker talking to the sports service directly: the API stays its only client, and the worker reuses its 900 s cache.
+- Re-sending after a partial failure.
+
+## Approaches
+**Where the hot games come from:** import `@laneta/sports` (needs `sports` too: a second unmerged base) vs. **GET `/api/top-events` with `X-API-Key` (picked, plan approved by the user).**
+
+**Knowing which games are new:** laneta-server knew because it built the list. **A Redis set of the ids already alerted (picked)**; the alternative, `selected_at` after the last run, misses games when a run fails or is skipped.
+
+**Email path:** send one by one now, copy the batch sender, or wait. **The user merged `email-queue` into `worker` instead**, so this branch uses `enqueueEmail({ batch })`, as laneta-server did.
+
+## Design
+### Worker (`apps/worker/src/jobs/hot-game-alerts.ts`)
+- Cron job `hot-game-alerts`, `0 9 * * 1,4`, Mexico City (the runner's default), `runOnStart`.
+- `fetchHotGames`: `GET <API_URL>/api/top-events?days=7&odds=false` with `x-api-key: INTERNAL_API_KEY` (skips the per-IP rate limit), 90 s timeout. Keeps games with an id, name and start time; numeric ids become strings. A non-2xx answer or a missing `hotGames` fails the run.
+- After a successful run: `emitToAdmins("scheduler:completed", { scheduler: "topEvents", success: true, vendor, stats })`, as laneta-server did.
+- The cron runner now passes `{ trigger: "start" | "schedule" | "manual" }` to `run`, so the startup run can tell itself apart even if the lock made it skip.
+### Core (`@laneta/core/hot-games`)
+- `runHotGameAlerts({ games, store, startup?, send? })`:
+  - first run ever (no marker): record every listed game, email nothing (`mode: "seeded"`);
+  - startup run after that: nothing (`"skipped"`);
+  - otherwise: `selectNewHotGames` (not alerted, 3-7 UTC calendar days out, top 10 by `excitement_score`), record them, then send (`"alerted"`). Recording comes first, so a failed send isn't repeated.
+- Store `redisAlertedGamesStore(redis, vendor)`: sorted set `hot-games:alerted:<vendor>` (member: game id, score: start time), pruned of games that started over a day ago; marker `hot-games:alerted:<vendor>:seeded`, separate so a pruned-empty set isn't taken for a first run.
+- `sendHotGameAlertBurst(games, deps)`: recipients `ACTIVE` users with `alerts` and `sportsAlerts`; subject "Alerta: <name>" or "<n> Juegos Calientes" through `resolveSubject("hot_game_alert")`; preheader the game names; one `EmailLog` per user (`queued`, `contentJson { type, games }`), created with `createMany`; batches of 100 queued with the old tags and `List-Unsubscribe` headers. A batch that can't be queued marks its rows and the later ones `failed` ("not queued: …") and throws.
+- Template `hotGameAlertContent`: laneta-server's markup and copy (hero, featured card for the top score, compact cards, CTA), times in Mexico City; links `<CLIENT_URL>/event/<id>` and the CTA are escaped. New shared helpers in `email/html.ts`: `ctaButtonHero`, `confidenceBar`, `PRIMARY_RGB`.
+### Config (worker)
+- New: `API_URL` (the API's internal URL), `INTERNAL_API_KEY` (same value as the API's). Also needed for the email: `UNSUBSCRIBE_SECRET`, and optionally `CLIENT_URL`, `EMAIL_LOGO_URL`.
+
+Deliberate changes from laneta-server: the first run records instead of emailing everything; a restart never emails; no "dead"-segment exclusion yet (segments aren't migrated); dead template branches not ported; links escaped.
+
+## Ops, in order
+1. Before deploying: on the worker, `API_URL`, `INTERNAL_API_KEY`, `UNSUBSCRIBE_SECRET` (laneta-server's value) and `CLIENT_URL`; `/api/top-events` (#10) live on the API.
+2. The first worker start records the current list; the first emails go out at the next Monday or Thursday 09:00.
+3. Turn off laneta-server's `topEventsScheduler` in the same release, or users get two emails.
+
+## Calls made by Claude
+- Schedule from the code (`0 9 * * 1,4`), not from laneta-server's comments; the plan had said noon and midnight (2026-12-09).
+- First run records without emailing; startup runs never email (2026-12-09).
+- `trigger` passed to cron jobs instead of a "first call" flag inside the job (2026-12-09).
+- UTC calendar days for the 3-7 day window (2026-12-09).
+- Dead template branches (teams, odds) not ported (2026-12-09).
+
+## Changelog
+### 2026-12-09: hot-game alerts in the worker
+- **Why:** the alert half of `topEventsScheduler` had no home. **Asked by:** the user (approved the plan and the branch stacked on `worker` #34; chose to merge `email-queue` into `worker` first).
+- **Changed:** nothing alerted users about hot games → a `hot-game-alerts` cron job in the worker, `@laneta/core/hot-games`, the hot-game email; cron jobs receive their trigger.
+- **Commits:** `955abcf` hot-game-alerts: email new hot games from the worker (Mon/Thu 09:00), read from /api/top-events
+- **Files:** `apps/worker/src/jobs/{hot-game-alerts,cron,index,registry}.ts`, `packages/core/src/hot-games/{select,store,run,index}.ts`, `packages/core/src/email/{hot-game-alert,html}.ts`, `packages/core/package.json`, tests.
+- **Tests:** core 303 → 327 (select 5, run 7, Redis store 3, email 9); worker 43 → 54 (job 10, cron trigger 1).
+- **Checked:** `pnpm turbo lint test build` 14/14 ✅; live run against a local production build of `sports` and the real sports service (below).
+
+## Implementation
+| Path | Role |
+|---|---|
+| `apps/worker/src/jobs/hot-game-alerts.ts` | The cron job, `fetchHotGames` |
+| `apps/worker/src/jobs/cron.ts` | `CronRunContext` (`trigger`) |
+| `apps/worker/src/jobs/registry.ts` | Registers `hotGameAlertsJob()` |
+| `packages/core/src/hot-games/select.ts` | `selectNewHotGames`, `daysUntil` |
+| `packages/core/src/hot-games/store.ts` | Redis and in-memory stores of alerted ids |
+| `packages/core/src/hot-games/run.ts` | `runHotGameAlerts` |
+| `packages/core/src/email/hot-game-alert.ts` | Template, subject, `sendHotGameAlertBurst` |
+| `packages/core/src/email/html.ts` | `ctaButtonHero`, `confidenceBar`, `PRIMARY_RGB` |
+- Libraries: none added.
+- Commits, oldest first:
+  - `955abcf` 2026-12-09 hot-game-alerts: email new hot games from the worker (Mon/Thu 09:00), read from /api/top-events
+
+## Verification
+- Core: calendar-day window and its ends, already-alerted and duplicate games, top 10 by score; first run seeds, startup skips, new games only, nothing new, recorded before a failed send, pruning; the Redis store (marker, scores, pruning, vendors apart); the email against the test database: only subscribed `ACTIVE` users, tags, unsubscribe headers with a valid token, preheader, `EmailLog` rows, subject override, batches, rows marked `failed` when queuing fails, escaping, featured order, Mexico City time.
+- Worker: request URL, key and timeout; game parsing; vendor fallback; API errors; schedule; scheduled, startup and manual runs; missing settings fail the run without an admin event.
+- Live (2026-12-09), the job against a local production build of `sports` (real sports service, local Redis, store keys under a test vendor): 1st startup run recorded 58 games and sent nothing; 2nd startup run skipped; a scheduled run found nothing new; after removing 2 in-window ids, the next run alerted exactly those 2 and Resend accepted the email to `delivered@resend.dev` (the only recipient; database writes faked); the run after that found nothing new. Cold `/api/top-events` took 3.8 s.
+- Not exercised live: the real email queue and `EmailLog` writes (covered by tests), the Monday/Thursday schedule firing.
+
+## Open issues & follow-ups
+- No PR until #34 is merged (with a merge commit); then merge `main` in, `/verify`, `/pr-check`, and ask before opening the PR. #10 must be on `main` too, or the job fails every run.
+- Exclude the "dead" engagement segment when Segments are migrated.
+- Admin endpoints (`/admin/hot-games`, manual trigger) with `admin-core` #33: `runNow("hot-game-alerts")` is ready for them.
+- For the service owner: when its list changes (seen: 00:00 and 12:00 UTC) and whether it will expose a "new games" signal.
