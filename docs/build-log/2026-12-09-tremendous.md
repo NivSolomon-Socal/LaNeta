@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 draft PR open |
+| **Status** | 🟡 PR open |
 | **Branch** | `tremendous` (created from `tremendous-core`, which holds the core's first commits and stays until the user decides to delete it) |
-| **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `main` (draft; was → `rewards-points-core` until 2026-12-09) |
+| **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `main`, ready for review (was a draft → `rewards-points-core` until 2026-12-09) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
 | **Last logged commit** | `f04cafb` tremendous: architecture, MIGRATION.md and build-log index - on main, not stacked |
@@ -142,6 +142,10 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-09: #62 ready for review
+- **Why:** rebuilt on `main` and checked on its own, on an empty database and merged together with #32. **Asked by:** the user.
+- **Changed:** #62 is no longer a draft. No code change.
+
 ### 2026-12-09: rebuilt on `main` (no longer stacked on #32)
 - **Why:** the code needs nothing from #32 except a type, one format helper and test helpers, so it can be reviewed and merged on its own. **Asked by:** the user ("move tremendous to main", then option A: decouple).
 - **Changed:** the 17 own commits cherry-picked onto `main` (`fcaec38`); the merge of `rewards-points-core` dropped. Code: `tremendous/tx.ts` (local `Tx`), own test helpers in `tremendous/test-utils.ts` (users; the 100-point station reused or created with the seed's values), the `reject` route formats the claim's points itself. Shared docs rebuilt from `main`'s versions plus the Tremendous parts (the cherry-picks had carried #32's rewards docs along). Status table, Calls and Open issues updated. PR #62 retargeted to `main`.
