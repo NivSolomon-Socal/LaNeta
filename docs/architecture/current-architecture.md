@@ -7,15 +7,15 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `remove-daily-stats` (based on `main` at `ddd457f`).
+**Last updated:** 2026-12-09, branch `tremendous-core` (stacked on `rewards-points-core` #32; `main` at `876b9ae` merged in there). Everything in `rewards-points-core` is described here too.
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
-| `packages/db` | Prisma schema (32 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events) | everything else |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `GET /api/webhooks/genius/signup` and `/fd`, 11 player routes under `/api/rewards`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
+| `packages/db` | Prisma schema (34 models, 25 enums), 32 migrations, subscription and rewards seeds, test-DB setup | — |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `rewards`, `tremendous` (client, order service, webhook handling; no routes yet) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
@@ -29,7 +29,7 @@ flowchart TB
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks<br/>proxy.ts: rate limit /api/*]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events]
+      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · rewards · tremendous]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
     end
@@ -45,6 +45,7 @@ flowchart TB
   CORE --> DB
   DB -- SQL --> PG[(PostgreSQL)]
   CORE -- emails.send · idempotency key --> RESEND[Resend]
+  CORE -- fetch · orders, approvals, balance --> TREM[Tremendous]
   API --> REDISPKG
   REDISPKG -- RESP --> REDIS[(Redis)]
 ```
@@ -121,6 +122,8 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/profile` | `validateProfileUpdate`, `updateProfile` (one transaction, database writes only), `clerkNameUpdate`, `validateTracking`, `saveTracking`, `toggleAlerts` |
 | `@laneta/core/email` | `sendSignupEmails` (never throws; optional `waitMs` cutoff, later emails reported `"pending"`), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed, only while the row is still `queued`, so a status the Resend webhook recorded first is kept; retries network, timeout, 5xx and rate-limit failures: 3 attempts of 5s max, ~1s/~3s backoff, same row and idempotency key), `SIGNUP_EMAIL_WAIT_MS`, `DEFAULT_RETRY`, `sendNewUserAdminNotification` (one attempt, 5s max), `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`, `unsubscribeUser` (token check, `ACTIVE` users only, upserts preferences; `invalid_token` / `not_found` / `unsubscribed`), `UNSUBSCRIBE_PREFERENCES`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
+| `@laneta/core/rewards` | `awardPoints`: **the only writer of earned points**. Per-user `pg_advisory_xact_lock`, then in one transaction: user `ACTIVE`, task active, dedup key, `maxPerUser`, `cooldownHours`, `PointTransaction`, `UserPoints.totalPoints` increment, unlock of every active station reached; returns `null` when skipped (a `dedupKey` unique violation is a skip; any other error throws). Also `getTasksForUser`, `getUserTransactions`, `getUserTotalPoints`, `getUserProgress`, `claimStation` (atomic, under the points lock, unlocks a reached station first), `getReferralStats`, `applyReferral` (once per user via `User.referralAppliedAt`; refuses a code that differs from another user's real code in `referredBy`), `applySignupReferral` (the signup `referredBy` code, once), `creditGeniusConversion` and `extractClickId` (Genius postbacks), `claimSocialFollow`, `submitPost` (per-user advisory lock `post-submission:<userId>`), `getLatestPostSubmission`, validation, and `format*` / `toPoints` (Decimal → number) |
+| `@laneta/core/tremendous` | Gift-card payouts for claimed stations. `createOrderForClaim` (order row `creating` under a lock, `POST /orders` with our `external_id`, answer saved; a failure leaves it `creating` and the retry reuses the id), `approveSend`, `rejectClaim` (station back to `available`; only a `claimed` station, only a `pending_approval` or `delivery_failed` order), `syncOrderStatus`, `markDeliveredManually`, `getBalance` (60 s cache), `ensureSufficientBalance` (amount + 5%, balance must be MXN), `findStuckOrders`, `decorateOrder`, `updateAdminNotes`. **`applyOrderStatus` is the only writer of an order's status**: it locks the order, checks `canTransition` (final states never change, no moves backwards) and updates the order and its station in one transaction (`delivered` fulfils the station; `canceled` / `order_failed` free it and detach the order); returns `changed` so callers send sockets and emails once. Webhooks: `verifyWebhookSignature` (`sha256=` HMAC, constant time), `handleWebhookEvent` (matched by order id, reward id or external id), `recordAndProcessWebhook` (event stored first; a storage error is thrown; an unfinished event is processed again when retried), `replayWebhookEvent`. Client: `fetch`, 15 s timeout, 3 attempts on network, 429 and 5xx, no bodies in logs. Amounts: 1 point = 1 MXN, rounded up to whole pesos, 1 to `TREMENDOUS_MAX_AMOUNT`. Not wired to any route, socket, email or cron yet |
 
 ### @laneta/redis
 
@@ -180,7 +183,9 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
-| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Genius (affiliate network) | In use (`/api/webhooks/genius/*`) | Postbacks for Caliente signups and first deposits award points |
+| Tremendous | Core only (`@laneta/core/tremendous`); no route, webhook endpoint or cron yet | Reward payouts: orders, approvals, balance, webhooks |
+| Sportsbooks / sports service, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -200,6 +205,12 @@ Every query by email must filter on `status`.
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
+| `TREMENDOUS_API_KEY`, `TREMENDOUS_FUNDING_SOURCE_ID`, `TREMENDOUS_CAMPAIGN_ID` | core (api) | Required to call Tremendous; a missing one is a 500 naming it |
+| `TREMENDOUS_BASE_URL` | core (api) | Tremendous API; defaults to the sandbox, but must be set when `NODE_ENV=production` |
+| `TREMENDOUS_WEBHOOK_SECRET` | core (api) | Signing secret of the Tremendous webhook; required (no skipped check) |
+| `TREMENDOUS_ENABLED` | core (api, worker) | Admin payout actions and the stuck-order sweep run only when exactly `true` |
+| `TREMENDOUS_DELIVERY_METHOD`, `TREMENDOUS_MAX_AMOUNT`, `TREMENDOUS_LOW_BALANCE_CENTS` | core | Optional: `EMAIL`, 10000 whole MXN, 100000 cents |
+| `GENIUS_POSTBACK_SECRET` | api | Required by `/api/webhooks/genius/*` (the `secret` query parameter); same value as laneta-server |
 | `REDIS_URL` | api, redis | Redis for rate limits, the cache and webhook dedup; optional |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `TEST_REDIS_URL` | redis (tests) | Test Redis; must use DB 15 |
@@ -226,7 +237,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withErrors` | Not started |
-| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards (points, stations, referrals and social tasks are in the code; admin rewards are not), tremendous (the core is in the code; the webhook and admin routes and the stuck-order cron are not), reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
