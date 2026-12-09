@@ -1,4 +1,4 @@
-# Rewards points core: the points writer, stations, referrals, social tasks, 11 player routes and Genius postbacks
+# Rewards points core: the points writer, stations, referrals, social tasks, 11 player routes, Genius postbacks and 14 admin routes
 
 | | |
 |---|---|
@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `9d15efe` Merge origin/main into rewards-points-core |
-| **Tests** | db 2, redis 38, core 398, api 296 (2026-12-09) |
+| **Last logged commit** | `977a796` rewards-points-core: architecture and MIGRATION.md - admin rewards, email_reply off, feedback description |
+| **Tests** | db 2, redis 38, core 433, api 305 (2026-12-09) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -34,9 +34,9 @@ Old code (legacy map plus reading the files):
 7. A referral code saved at signup is applied once by the Clerk webhook; Genius postbacks award the Caliente signup and first-deposit tasks once per user.
 
 ## Non-goals
-- Admin rewards, `awardBonusPoints`, `revokePoints`, Tremendous payouts, and admin review of social follow claims and post submissions (with the points awarded on approval).
+- Tremendous payouts (11 admin routes, webhook, order service, delivered email; on the `tremendous` branch) and the stuck-order schedule (worker).
+- `revokePoints` and `fulfillStation`: laneta-server exported them but nothing called them.
 - The `rewards:points_earned` socket event (worker) and PostHog `reward_points_earned`.
-- Applying the signup referral code inside the Clerk webhook: the player app already sends it to `/apply-referral`; the webhook route is being changed by #24 and #26.
 
 ## Anti-goals
 - Points awarded twice for one dedup key, past `maxPerUser`, or inside a cooldown. Tested, including in parallel.
@@ -98,6 +98,17 @@ Old code (legacy map plus reading the files):
 - `telegram-join` calls `awardPoints` (task `telegram_join`, dedup key `telegram_join:<userId>`, username in metadata). The seeded task is inactive, so it answers 409 until turned on.
 - Follow claims and post submissions write no points; an admin verifies or approves them later (admin rewards).
 
+### Admin rewards (`packages/core/src/rewards/admin.ts`, `apps/api/app/api/admin/rewards/`)
+- 14 routes, admin or superadmin only (`withRole`; no internal API key: laneta-server answered 401 for it). `lib/rewards-admin.ts` wraps each with the role check and a logged 500.
+- Tasks: list (inactive too, `_count.transactions`); `PATCH` updates only the fields sent.
+- Stations: list with `stats` (one grouped count); create 201; update; delete refused while any claim is `claimed` or `fulfilled` (409 `Cannot delete station with N existing claims`), the check and delete in one transaction with the station row locked.
+- Claims: list by status (default `claimed`), station, user, `claimedAt` range, sort and pages (≤ 200), with station, user and the raw Tremendous order.
+- Social claims: `verified` awards `social_follow` (dedup `social_follow:<userId>:<platform>`, description `Followed on <platform>`) through `awardPointsInTx`, in the same transaction as the status change.
+- Post submissions: only a still-`pending` row is reviewed (conditional update); `approved` awards `upload_post` (dedup `upload_post:<userId>`, the URLs in metadata, `Post about Laneta approved`).
+- Bonus: `awardBonusPoints` writes a `bonus` transaction (`metadata.awardedBy`), raises the total and unlocks stations, under `lockUserPoints`; only for an `ACTIVE` user.
+- Stats and users: as laneta-server, points as numbers.
+- Audit: every write calls a `RewardsAudit` hook inside its transaction, with laneta-server's action names (`rewards.task.update`, `rewards.station.create|update|delete`, `rewards.social_claim.<status>`, `rewards.post_submission.<status>`, `rewards.bonus`). The API passes a no-op until admin-core (#33) merges; then `recordAdminAction(tx, adminActor(req, auth), action)`.
+
 ### Changes from laneta-server
 - Awards and claims are race-free; a dedup collision is a skip.
 - Deleted users earn nothing.
@@ -109,6 +120,9 @@ Old code (legacy map plus reading the files):
 - Claiming a station the user's points reach but with no `UserStation` row unlocks it (laneta-server answered `Station not unlocked yet` while `/progress` showed it available).
 - Feedback `rating` must be 1–5 (was unchecked).
 - Seeds create, never overwrite.
+- Feedback awards are described "Submitted feedback", as laneta-server wrote them (fixed 2026-12-09; it showed the task name).
+- The `email_reply` task is off (data migration): it was earned through inbound email, which was dropped, so nothing can award it.
+- Admin rewards: bad input is 400 with the field's name, unknown ids 404, a duplicate station `pointsRequired` 409 (laneta-server answered 500 or stored NaN); a follow review's status and award commit together; two post reviews at once can't both succeed; bonus refused for an unknown or deleted user; list pages capped at 200 and bad paging falls back to defaults; an unknown social-claims status means `pending`. (Approved by the user 2026-12-09.)
 - Signup referral: applied by the webhook with retries on database errors (laneta-server applied it fire-and-forget and lost it on an error); also when `/me` created the row first.
 - Genius: `GENIUS_POSTBACK_SECRET` is required (laneta-server skipped the check when it wasn't set, so anyone could award points) and compared in constant time; a deleted user's click id doesn't match. (Approved by the user 2026-12-09.)
 - `social-follow`: a parallel duplicate gets 409 (was 500). `upload-post`: check and insert under a per-user lock (parallel requests could create two). `telegram-join`: a non-string `username` is 400 (was 500). New limits: username at most 100 characters, each URL at most 2048. (Approved by the user 2026-12-08.)
@@ -116,8 +130,9 @@ Old code (legacy map plus reading the files):
 ## Ops, in order
 1. `pnpm --filter @laneta/db db:deploy` (adds `User.referralAppliedAt`).
 2. `pnpm --filter @laneta/db db:seed` once per environment (creates missing tasks and stations; existing rows untouched).
-3. To make `telegram-join` award points, set the `telegram_join` task active (it is seeded inactive).
-4. Set `GENIUS_POSTBACK_SECRET` on the API to laneta-server's value before Genius postbacks move to the new API (unset: they answer 500). Then point Genius at `/api/webhooks/genius/signup` and `/fd` on the new host, with the same query.
+3. To make `telegram-join` award points, set the `telegram_join` task active (it is seeded inactive): now possible with `PATCH /api/admin/rewards/tasks/:id { isActive: true }`.
+4. `db:deploy` also runs `20261209130000_deactivate_email_reply_task`, which turns `email_reply` off in every environment.
+5. Set `GENIUS_POSTBACK_SECRET` on the API to laneta-server's value before Genius postbacks move to the new API (unset: they answer 500). Then point Genius at `/api/webhooks/genius/signup` and `/fd` on the new host, with the same query.
 
 ## Calls made by Claude
 - Deleted (non-`ACTIVE`) users are skipped by `awardPoints` (2026-12-07).
@@ -127,9 +142,18 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 - Social tasks left out of this branch for a later one (2026-12-07). Undone by the user on 2026-12-09: they were built on `rewards-social` and merged in, for one review.
 - Genius: the oldest `ACTIVE` user wins when two share a click id (laneta-server took any); the secret is hashed before comparing so its length doesn't leak (2026-12-09).
+- Admin rewards: the new 400/404/409 messages; the audit hook (no-op until #33); claims `?format=csv` left for #33's CSV helper; a separate `lib/rewards-admin.ts` so it doesn't conflict with admin-core's `lib/admin.ts`; points accepted as numbers or numeric strings, rounded to 2 decimals, at most 1,000,000 (2026-12-09).
 - Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+### 2026-12-09: admin rewards, email_reply off, feedback description
+- **Why:** the parity check against laneta-server found these missing from #32. **Asked by:** the user ("transfer all the missing parts", then "go ahead with your recommendations": admin routes now with an audit hook, turn `email_reply` off with a migration).
+- **Changed:** 14 `/api/admin/rewards` routes (new Admin rewards design section); `email_reply` turned off (migration + seed); feedback description "Submitted feedback"; stale notes fixed (apply-referral route comment, `MIGRATION.md` rewards row). Non-goals, Ops, Changes and Calls updated.
+- **Commits:** `8c0827f` rewards-points-core: feedback description 'Submitted feedback' as in laneta-server; order-independent Genius test; `325f401` rewards-points-core: turn off the email_reply task (nothing can award it); `d4123af` rewards-points-core: admin rewards - tasks, stations, claims list, social claims, post submissions, bonus, stats, users; `977a796` rewards-points-core: architecture and MIGRATION.md - admin rewards, email_reply off, feedback description
+- **Files:** `packages/core/src/rewards/admin.ts`, `admin-validation.ts` (+ tests), `apps/api/lib/rewards-admin.ts`, `apps/api/app/api/admin/rewards/**` (12 files, 14 handlers, `routes.test.ts`), `packages/db/prisma/migrations/20261209130000_deactivate_email_reply_task`, `packages/db/src/seed/rewards.ts`.
+- **Tests:** core 398 → 433 (+14 admin service against the test database, incl. parallel post reviews; +21 input checks), api 296 → 305 (+9 admin routes: access, each route, error codes). Two tests made order-independent: rows created in the same millisecond tie on `createdAt` (one failed once in a full run).
+- **Checked:** type-check (5 workspaces), all tests (db 2, redis 38, core 433, api 305), build: all pass; core suite run 6 more times alone and 3 times alongside api: all pass.
+
 ### 2026-12-09: main merged in again (remove-daily-stats)
 - **Why:** `remove-daily-stats` merged into `main`, so this branch showed a conflict on GitHub. **Asked by:** the user ("resolve conflicts in #32", while preparing the Tremendous test branch).
 - **Changed:** nothing in this step's code. One conflict, in `docs/architecture/current-architecture.md` (five places): kept both sides. The branch's rewards additions stay; `main`'s removal of `DailyStats` and `TelegramDailyStats` comes in, so the counts are 32 models, 25 enums, 33 migrations (new migration `20261209120000_remove_daily_stats`), and the in-flight row for the admin-core PR uses `main`'s wording (no trends).
@@ -222,6 +246,9 @@ Old code (legacy map plus reading the files):
 | `packages/core/src/rewards/social.ts` | follow claims and post submissions |
 | `packages/core/src/rewards/genius.ts` | Genius click id and conversion award |
 | `apps/api/lib/genius.ts` | shared postback handler (secret, answers) |
+| `packages/core/src/rewards/admin.ts`, `admin-validation.ts` | admin rewards service and input checks |
+| `apps/api/lib/rewards-admin.ts` | admin route wrapper, audit hook |
+| `apps/api/app/api/admin/rewards/**` | the 14 admin routes |
 | `apps/api/app/api/webhooks/genius/{signup,fd}/route.ts` | the two postback routes |
 | `apps/api/app/api/webhooks/clerk/route.ts` | calls `applySignupReferral` |
 | `packages/core/src/rewards/format.ts` | Decimal → number responses |
@@ -261,9 +288,16 @@ Old code (legacy map plus reading the files):
   - `51b9680` 2026-12-09 rewards-points-core: architecture and MIGRATION.md - signup referral in the Clerk webhook, Genius postbacks
   - `d9e760e` 2026-12-09 rewards-points-core: build log - signup referral in the Clerk webhook, Genius postbacks, main merged in (#59)
   - `a607cd4` 2026-12-09 merge: origin/main into rewards-points-core (#61)
+  - `b83640a` 2026-12-09 rewards-points-core: build log - main merged in (#61)
+  - `9d15efe` 2026-12-09 merge: origin/main into rewards-points-core (#60)
+  - `b0464e7` 2026-12-09 rewards-points-core: build log - main merged in (remove-daily-stats)
+  - `8c0827f` 2026-12-09 rewards-points-core: feedback description 'Submitted feedback' as in laneta-server; order-independent Genius test
+  - `325f401` 2026-12-09 rewards-points-core: turn off the email_reply task (nothing can award it)
+  - `d4123af` 2026-12-09 rewards-points-core: admin rewards - tasks, stations, claims list, social claims, post submissions, bonus, stats, users
+  - `977a796` 2026-12-09 rewards-points-core: architecture and MIGRATION.md - admin rewards, email_reply off, feedback description
 
 ## Verification
-- 2026-12-09, with the signup referral and Genius postbacks: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 398, api 296) and `pnpm build` pass.
+- 2026-12-09, with admin rewards: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 433, api 305) and `pnpm build` pass.
 - Race tests (parallel awards, claims, referral applies) pass; the cooldown one fails without the lock.
 - Not checked against the real player app yet (needs a deployed API).
 
@@ -275,4 +309,5 @@ Old code (legacy map plus reading the files):
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
 - `telegram-join` success (200 with points) has no route test: the seeded task is inactive and tests don't change seeded tasks; `awardPoints` itself is tested in core.
 - Genius postbacks still go to laneta-server until the switch-over (Ops 4); not tried with a real Genius postback yet.
+- Admin rewards follow-ups: wire the audit hook to `recordAdminAction` when #33 merges; claims `?format=csv` with #33's CSV helper; Tremendous order display fields and the 11 payout routes (`tremendous` branch, built on an older #32); the `rewards:post_submission_reviewed` socket (worker).
 - Shared-file overlap with open PRs: `packages/core/package.json` (#28), `MIGRATION.md`, the architecture doc and the build-log index.
