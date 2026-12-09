@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | 🟡 draft PR (hold: database question) |
 | **Branch** | `remove-daily-stats` |
-| **PR** | none yet |
+| **PR** | [#60](https://github.com/NivSolomon-Socal/LaNeta/pull/60) → `main` (draft until the database question is answered) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
 | **Last logged commit** | `b148dd6` remove-daily-stats: architecture - models, migration and legacy notes |
@@ -42,6 +42,9 @@ The user removed the daily stats snapshots from the new system. Two tables were 
 - `legacy-architecture.md` keeps the old tables, marked as not migrated (user agreed, 2026-12-09).
 
 ## Changelog
+### 2026-12-09: draft PR #60
+- Opened as a draft, with the hold notice at the top. **Asked by:** the user.
+
 ### 2026-12-09: drop both daily stats tables
 - **Why:** the user removed daily stats from the new system and asked to remove every leftover. **Asked by:** the user.
 - **Changed:** 34 → 32 models; migration `20261209120000_remove_daily_stats` added; docs updated as in Design.
