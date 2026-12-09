@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `hot-game-alerts`, stacked on `worker` (#34, based on `main` at `36ec700`, with `email-queue` merged in).
+**Last updated:** 2026-12-09, branch `worker` (based on `main` at `36ec700`), with `email-queue` and `hot-game-alerts` merged in.
 
 ## Summary
 
@@ -146,7 +146,7 @@ Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100**
 | `queues.ts` | `createQueueConsumers({ consumers, connection, prefix? })` → `start`, `close(timeoutMs)`, `status()`. A `QueueConsumer` is `{ queue, process, concurrency?, limiter?, rateLimitDelay? }`, one BullMQ `Worker` each. Retries follow each job's own `attempts`/`backoff`, set by the producer. `rateLimitDelay(error)` returning ms pauses the whole queue (`Queue#rateLimit`) and retries the job without counting an attempt; it needs `limiter`. Queue names may not contain `:` |
 | `email.ts` | `emailConsumer(deps?)`: the `email` queue (laneta-server's `emailWorker.js`): concurrency 2, at most 4 jobs/s, `processEmailJob` with `finalAttempt` from the job's attempts, 60 s queue pause on a Resend 429 rate limit. `isFinalAttempt(job)` |
 | `hot-game-alerts.ts` | `hotGameAlertsJob(deps?)`: cron `0 9 * * 1,4` (Monday and Thursday 09:00 Mexico City, laneta-server's real schedule), `runOnStart`. `fetchHotGames`: `GET <API_URL>/api/top-events?days=7&odds=false` with `x-api-key: INTERNAL_API_KEY`, 90 s timeout; any failure fails the run. Then `runHotGameAlerts` (`@laneta/core/hot-games`; startup runs never email) and `emitToAdmins("scheduler:completed", { scheduler: "topEvents", success, vendor, stats })` |
-| `registry.ts` | `cronJobs` (`hotGameAlertsJob()`) and `queueConsumers` (`emailConsumer()`). The branch that ports a functionality adds its job here |
+| `registry.ts` | `buildCronJobs(env)` / `cronJobs` (`hotGameAlertsJob()` only when `API_URL` is set; otherwise logged and skipped) and `queueConsumers` (`emailConsumer()`). The branch that ports a functionality adds its job here |
 
 ## Packages
 
@@ -239,7 +239,7 @@ Every query by email must filter on `status`.
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
 | `INTERNAL_API_KEY` | api, worker | `X-API-Key` for internal callers; also skips the general rate limit. The worker sends it to `/api/top-events` |
-| `API_URL` | worker | The API's (internal) base URL, for `GET /api/top-events`; without it the hot-game alert runs fail |
+| `API_URL` | worker | The API's (internal) base URL, for `GET /api/top-events`; without it the hot-game alert job isn't scheduled |
 | `RESEND_API_KEY` | api, worker | Resend; without it signup emails and queued emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api, worker | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
 | `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |

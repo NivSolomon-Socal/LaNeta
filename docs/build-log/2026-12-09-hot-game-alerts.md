@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (no PR until #34 is merged) |
+| **Status** | ✅ merged into `worker` (ships with #34) |
 | **Branch** | `hot-game-alerts` |
-| **PR** | none yet; it will target `main` after #34 (and #10) merge |
+| **PR** | none of its own; merged into `worker` 2026-12-09, reaches `main` with [#34](https://github.com/NivSolomon-Socal/LaNeta/pull/34) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-09 |
-| **Last logged commit** | `955abcf` hot-game-alerts: email new hot games from the worker (Mon/Thu 09:00), read from /api/top-events |
-| **Tests** | core 327, worker 54 (real Redis and the test database), api 254, redis 40, db 2 (2026-12-09) |
+| **Last logged commit** | `5b06a19` hot-game-alerts: schedule the job only when API_URL is set |
+| **Tests** | core 327, worker 57 (real Redis and the test database), api 254, redis 40, db 2 (2026-12-09) |
 | **Depends on** | `worker` (#34, open, now including the email queue); at runtime `GET /api/top-events` from `sports` (#10, open) |
-| **Stacked on** | `worker` (#34) |
+| **Stacked on** | was stacked on `worker` (#34); merged into it 2026-12-09 |
 
 ## Why
 laneta-server's `topEventsScheduler` did two things: picked the hot games with its own AI, and emailed users about the games it had just added (`sendHotGameAlert` → `sendHotGameAlertBurst`). The AI part now lives in the La Neta sports service, which keeps its own list of hot games. The alert part had no home: nothing in the new system emails users about new hot games.
@@ -65,7 +65,7 @@ It needs the worker's cron runner and email queue (only on `worker`, #34) and th
 Deliberate changes from laneta-server: the first run records instead of emailing everything; a restart never emails; no "dead"-segment exclusion yet (segments aren't migrated); dead template branches not ported; links escaped.
 
 ## Ops, in order
-1. Before deploying: on the worker, `API_URL`, `INTERNAL_API_KEY`, `UNSUBSCRIBE_SECRET` (laneta-server's value) and `CLIENT_URL`; `/api/top-events` (#10) live on the API.
+1. Set `API_URL` on the worker only once `/api/top-events` (#10) is live on the API; until then the job isn't scheduled. Also on the worker, `API_URL`, `INTERNAL_API_KEY`, `UNSUBSCRIBE_SECRET` (laneta-server's value) and `CLIENT_URL`; `/api/top-events` (#10) live on the API.
 2. The first worker start records the current list; the first emails go out at the next Monday or Thursday 09:00.
 3. Turn off laneta-server's `topEventsScheduler` in the same release, or users get two emails.
 
@@ -77,6 +77,12 @@ Deliberate changes from laneta-server: the first run records instead of emailing
 - Dead template branches (teams, odds) not ported (2026-12-09).
 
 ## Changelog
+### 2026-12-09: merged into `worker`; scheduled only when `API_URL` is set
+- **Why:** the user chose to ship the alerts with the worker PR (one review, no stacking). Without a guard, #34 reaching `main` before #10 would make the job fail on every run, because `/api/top-events` wouldn't exist yet. **Asked by:** the user.
+- **Changed:** the job was always registered → `buildCronJobs(env)` registers it only when `API_URL` is set (otherwise it logs why and skips it); `INTERNAL_API_KEY` missing with `API_URL` set still fails the run. The branch is merged into `worker` (fast-forward); #34 carries it.
+- **Commits:** `5b06a19` hot-game-alerts: schedule the job only when API_URL is set
+- **Tests:** worker 54 → 57 (registry 3).
+
 ### 2026-12-09: hot-game alerts in the worker
 - **Why:** the alert half of `topEventsScheduler` had no home. **Asked by:** the user (approved the plan and the branch stacked on `worker` #34; chose to merge `email-queue` into `worker` first).
 - **Changed:** nothing alerted users about hot games → a `hot-game-alerts` cron job in the worker, `@laneta/core/hot-games`, the hot-game email; cron jobs receive their trigger.
@@ -99,6 +105,8 @@ Deliberate changes from laneta-server: the first run records instead of emailing
 - Libraries: none added.
 - Commits, oldest first:
   - `955abcf` 2026-12-09 hot-game-alerts: email new hot games from the worker (Mon/Thu 09:00), read from /api/top-events
+  - `2ce260f` 2026-12-09 hot-game-alerts: build log, architecture, MIGRATION row
+  - `5b06a19` 2026-12-09 hot-game-alerts: schedule the job only when API_URL is set
 
 ## Verification
 - Core: calendar-day window and its ends, already-alerted and duplicate games, top 10 by score; first run seeds, startup skips, new games only, nothing new, recorded before a failed send, pruning; the Redis store (marker, scores, pruning, vendors apart); the email against the test database: only subscribed `ACTIVE` users, tags, unsubscribe headers with a valid token, preheader, `EmailLog` rows, subject override, batches, rows marked `failed` when queuing fails, escaping, featured order, Mexico City time.
@@ -107,7 +115,7 @@ Deliberate changes from laneta-server: the first run records instead of emailing
 - Not exercised live: the real email queue and `EmailLog` writes (covered by tests), the Monday/Thursday schedule firing.
 
 ## Open issues & follow-ups
-- No PR until #34 is merged (with a merge commit); then merge `main` in, `/verify`, `/pr-check`, and ask before opening the PR. #10 must be on `main` too, or the job fails every run.
+- Ships with #34. Merge order with #10 doesn't matter: the job stays off until `API_URL` is set.
 - Exclude the "dead" engagement segment when Segments are migrated.
 - Admin endpoints (`/admin/hot-games`, manual trigger) with `admin-core` #33: `runNow("hot-game-alerts")` is ready for them.
 - For the service owner: when its list changes (seen: 00:00 and 12:00 UTC) and whether it will expose a "new games" signal.
