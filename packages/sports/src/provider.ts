@@ -45,4 +45,9 @@ export interface SportsProvider {
   eventMarkets(eventId: string, search?: string): Promise<SportsBody>;
   /** Present when the provider can serve the vendor's raw feed. */
   readonly feed?: SportsFeed;
+  /**
+   * Present when the provider can run the hot-game accumulation now (laneta-server
+   * `POST /api/top-events/populate`). Answers when the run has finished.
+   */
+  populate?(): Promise<SportsBody>;
 }

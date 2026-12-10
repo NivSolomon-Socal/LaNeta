@@ -22,8 +22,9 @@ function setup(answers: Record<string, Answer | (() => Answer)> = {}, vendor = "
     if (value instanceof SportsError) throw value;
     return structuredClone(value);
   });
-  const provider = createSportsServiceProvider({ get }, vendor, { now: () => clock });
-  return { get, provider, tick: (ms: number) => (clock += ms) };
+  const post = vi.fn<SportsServiceClient["post"]>(async () => ok({ populated: true }));
+  const provider = createSportsServiceProvider({ get, post }, vendor, { now: () => clock });
+  return { get, post, provider, tick: (ms: number) => (clock += ms) };
 }
 
 async function caught(promise: Promise<unknown>): Promise<SportsError> {
@@ -245,5 +246,13 @@ describe("not found: the lookups", () => {
     expect(await a.provider.feed!.eventsForSport("BCHS")).toMatchObject({ data: { Sport: { sport_code: "BCHS" } } });
     expect(await caught(b.provider.feed!.eventsForSport("BCHS"))).toMatchObject({ status: 404, message: "Sport not found" });
     expect(b.get).toHaveBeenCalledWith("/api/sports/list", { vendor: "vendor-b" });
+  });
+});
+
+describe("populate", () => {
+  it("POSTs the service's populate endpoint for the vendor, with the long timeout of top events", async () => {
+    const { post, provider } = setup({}, "vendor-b");
+    expect(await provider.populate!()).toEqual(ok({ populated: true }));
+    expect(post).toHaveBeenCalledWith("/api/top-events/populate", { vendor: "vendor-b" }, { timeoutMs: 60_000 });
   });
 });

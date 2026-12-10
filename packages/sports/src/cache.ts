@@ -154,5 +154,6 @@ export function withSportsCache(provider: SportsProvider, { vendor, store, onErr
     },
 
     ...(feed && { feed }),
+    ...(provider.populate && { populate: () => provider.populate!() }),
   };
 }

@@ -29,6 +29,16 @@ describe("createSportsServiceClient", () => {
     expect(new Headers(init?.headers).get("x-api-key")).toBe("k-123");
   });
 
+  it("post sends a POST with the key and maps errors like get", async () => {
+    const ok = client(() => json({ success: true, data: 1 }));
+    expect(await ok.api.post("/api/top-events/populate", { vendor: "vendor-a" })).toEqual({ success: true, data: 1 });
+    const [url, init] = ok.fetch.mock.calls[0]!;
+    expect(url).toBe("https://sports.example/api/top-events/populate?vendor=vendor-a");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("x-api-key")).toBe("k-123");
+    expect(await caught(client(() => json({ success: false }, 403)).api.post("/x"))).toMatchObject({ status: 502 });
+  });
+
   it("escapes query values", async () => {
     const { fetch, api } = client(() => json({ success: true }));
     await api.get("/x", { search: "a&vendor=vendor-b" });

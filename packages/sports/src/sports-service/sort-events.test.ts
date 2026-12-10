@@ -55,6 +55,9 @@ describe("the sports-service provider sorts sport and league events", () => {
         if (path === "/api/sports/FOOT" || path === "/api/sports/FOOT/19157") return unsorted();
         throw new SportsError(404, "Not found");
       },
+      post: async () => {
+        throw new SportsError(404, "Not found");
+      },
     } satisfies SportsServiceClient,
     "vendor-a",
   );
