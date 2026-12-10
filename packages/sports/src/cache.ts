@@ -1,3 +1,4 @@
+import { normalizeTimeZone } from "./timezone";
 import type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from "./provider";
 
 /**
@@ -9,7 +10,7 @@ import type { SportsBody, SportsFeed, SportsProvider, TopEventsOptions } from ".
  * | events for a sport / a league      | yes    | 180 s |
  * | one event's odds of a market type  | yes    | 180 s |
  * | one event's markets                | yes, without `search`; the search filter runs on every answer | 180 s |
- * | top events                         | the whole answer | 900 s |
+ * | top events                         | the whole answer; one provider call per key at a time | 900 s |
  * | sports list, market types, match markets | no | — |
  *
  * - Cached feed answers carry laneta-server's `cache` field: on a hit
@@ -82,7 +83,10 @@ export function feedCacheKey(vendor: string, operation: string, params: Record<s
  * `hotGames` from this answer, so one such call before their run meant no alerts.
  */
 export function topEventsCacheKey(vendor: string, { days, odds, ai, timezone }: TopEventsOptions = {}): string {
-  return `top-events-response:${vendor}:days:${days ?? "7"}:odds:${odds !== "false"}:ai:${ai !== "false"}:tz:${timezone ?? "default"}`;
+  // One zone, one key: any spelling of it must not get an entry of its own (an
+  // unknown zone never gets here; it is a 400 from the route).
+  const zone = timezone ? (normalizeTimeZone(timezone) ?? timezone.toLowerCase()) : "default";
+  return `top-events-response:${vendor}:days:${days ?? "7"}:odds:${odds !== "false"}:ai:${ai !== "false"}:tz:${zone}`;
 }
 
 type Market = { name?: unknown };
@@ -136,15 +140,30 @@ export function withSportsCache(provider: SportsProvider, { vendor, store, onErr
       cachedFeed("event-odds", { eventId, marketType }, () => provider.feed!.eventOdds(eventId, marketType)),
   };
 
+  // Top events take ~30 s to rebuild. While one call per key is running, other
+  // requests for the same key wait for it instead of each calling the provider.
+  // Per process: with several instances each makes one call. A failure reaches
+  // every waiter and is not cached; the next request tries again.
+  const topEventsInFlight = new Map<string, Promise<SportsBody>>();
+
   return {
     // The whole answer for 900 s, returned as stored (no `cache` rewrite), as /api/top-events did.
     async topEvents(options = {}) {
       const key = topEventsCacheKey(vendor, options);
       const hit = await store.getJson<SportsBody>(key);
       if (hit) return hit;
-      const body = await provider.topEvents(options);
-      write(key, body, TOP_EVENTS_CACHE_TTL_SECONDS);
-      return body;
+      let call = topEventsInFlight.get(key);
+      if (!call) {
+        call = provider
+          .topEvents(options)
+          .then((body) => {
+            write(key, body, TOP_EVENTS_CACHE_TTL_SECONDS);
+            return body;
+          })
+          .finally(() => topEventsInFlight.delete(key));
+        topEventsInFlight.set(key, call);
+      }
+      return call;
     },
 
     // Cached without the search; the filter runs on every answer, cached or not.

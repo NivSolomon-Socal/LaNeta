@@ -267,7 +267,102 @@ describe("top events: the whole answer for 900 s, returned as stored", () => {
   });
 });
 
+describe("top events: one provider call per key at a time", () => {
+  /** A provider whose topEvents answers when told to, so requests can pile up behind it. */
+  function slow() {
+    const { store, inner, provider } = setup();
+    const pending: { resolve: (b: SportsBody) => void; reject: (e: unknown) => void }[] = [];
+    inner.topEvents.mockImplementation(() => new Promise<SportsBody>((resolve, reject) => pending.push({ resolve, reject })));
+    return { store, inner, provider, pending };
+  }
+
+  it("requests that arrive during a rebuild wait for it: one call, the same answer for all", async () => {
+    const { store, inner, provider, pending } = slow();
+    const calls = [provider.topEvents({ days: "7" }), provider.topEvents({ days: "7" }), provider.topEvents({ days: "7" })];
+    await flush();
+    expect(inner.topEvents).toHaveBeenCalledTimes(1);
+    const answer = body({ events: [1] }, { hotGames: [] });
+    pending[0]!.resolve(answer);
+    expect(await Promise.all(calls)).toEqual([answer, answer, answer]);
+    await flush();
+    expect(store.writes).toHaveLength(1); // written once, not once per waiter
+  });
+
+  it("the answer is served from the cache afterwards, with no further call", async () => {
+    const { inner, provider, pending } = slow();
+    const first = provider.topEvents();
+    await flush();
+    pending[0]!.resolve(body({}, { hotGames: [] }));
+    await first;
+    await flush();
+    await provider.topEvents();
+    expect(inner.topEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it("a request that arrives once the entry has expired starts one new call", async () => {
+    const { store, inner, provider, pending } = slow();
+    const first = provider.topEvents();
+    await flush();
+    pending[0]!.resolve(body({}, { hotGames: [] }));
+    await first;
+    await flush();
+    store.tick(TOP_EVENTS_CACHE_TTL_SECONDS);
+    const again = [provider.topEvents(), provider.topEvents()];
+    await flush();
+    expect(inner.topEvents).toHaveBeenCalledTimes(2);
+    pending[1]!.resolve(body({}, { hotGames: [] }));
+    await Promise.all(again);
+  });
+
+  it("a failure reaches every waiter, is not cached, and the next request tries again", async () => {
+    const { store, inner, provider, pending } = slow();
+    const calls = [provider.topEvents(), provider.topEvents()].map((c) => c.then(() => "ok", (e: SportsError) => e.status));
+    await flush();
+    pending[0]!.reject(new SportsError(503, "busy"));
+    expect(await Promise.all(calls)).toEqual([503, 503]);
+    await flush();
+    expect(store.writes).toEqual([]);
+    const retry = provider.topEvents();
+    await flush();
+    expect(inner.topEvents).toHaveBeenCalledTimes(2);
+    pending[1]!.resolve(body({}, { hotGames: [] }));
+    await retry;
+  });
+
+  it("different keys don't wait for each other", async () => {
+    const { inner, provider, pending } = slow();
+    const a = provider.topEvents({ days: "3" });
+    const b = provider.topEvents({ days: "5" });
+    await flush();
+    expect(inner.topEvents).toHaveBeenCalledTimes(2);
+    pending.forEach((p) => p.resolve(body({}, { hotGames: [] })));
+    await Promise.all([a, b]);
+  });
+
+  it("another spelling of the same time zone waits for the same call", async () => {
+    const { inner, provider, pending } = slow();
+    const calls = [
+      provider.topEvents({ timezone: "America/Mexico_City" }),
+      provider.topEvents({ timezone: "america/mexico_city" }),
+      provider.topEvents({ timezone: "AMERICA/MEXICO_CITY" }),
+    ];
+    await flush();
+    expect(inner.topEvents).toHaveBeenCalledTimes(1);
+    pending[0]!.resolve(body({}, { hotGames: [] }));
+    await Promise.all(calls);
+  });
+});
+
 describe("topEventsCacheKey", () => {
+  it("every spelling of a time zone is one key", () => {
+    const key = topEventsCacheKey("v", { timezone: "America/Mexico_City" });
+    expect(key).toBe("top-events-response:v:days:7:odds:true:ai:true:tz:America/Mexico_City");
+    for (const spelling of ["america/mexico_city", "AMERICA/MEXICO_CITY", "America/MEXICO_city"]) {
+      expect(topEventsCacheKey("v", { timezone: spelling })).toBe(key);
+    }
+    expect(topEventsCacheKey("v", { timezone: "utc" })).toBe(topEventsCacheKey("v", { timezone: "UTC" }));
+  });
+
   it.each<[Parameters<typeof topEventsCacheKey>[1], string]>([
     [{}, "top-events-response:v:days:7:odds:true:ai:true:tz:default"],
     [{ days: "1", odds: "false" }, "top-events-response:v:days:1:odds:false:ai:true:tz:default"],
