@@ -20,6 +20,8 @@ export type Query = Record<string, string | undefined>;
 
 export interface SportsServiceClient {
   get(path: string, query?: Query, options?: { timeoutMs?: number }): Promise<SportsBody>;
+  /** A POST without a body (the service's operations endpoints). */
+  post(path: string, query?: Query, options?: { timeoutMs?: number }): Promise<SportsBody>;
 }
 
 // The service sends `error` as an object ({ message, source, details }) and, on
@@ -43,38 +45,42 @@ export function createSportsServiceClient(options: SportsServiceClientOptions): 
   const doFetch = options.fetch ?? fetch;
   const defaultTimeout = options.timeoutMs ?? 15_000;
 
+  async function call(method: "GET" | "POST", path: string, query: Query, timeoutMs: number): Promise<SportsBody> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, value);
+    const url = `${base}${path}${params.size ? `?${params}` : ""}`;
+
+    let res: Response;
+    let text: string;
+    try {
+      res = await doFetch(url, {
+        method,
+        headers: { "X-API-Key": options.apiKey, Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      text = await res.text();
+    } catch {
+      throw new SportsError(503, "Sports service is not responding");
+    }
+
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new SportsError(502, "Invalid response from sports service", { upstreamStatus: res.status });
+    }
+
+    if (res.ok && (body as { success?: unknown } | null)?.success === true) return body as SportsBody;
+
+    // The upstream's message and source go to our logs only: they can name a vendor.
+    const { message, source } = readError(body);
+    const [status, publicMessage, extra] = publicError(res);
+    throw new SportsError(status, publicMessage, { source, upstreamStatus: res.status, upstreamMessage: message, ...extra });
+  }
+
   return {
-    async get(path, query = {}, { timeoutMs = defaultTimeout } = {}) {
-      const params = new URLSearchParams();
-      for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, value);
-      const url = `${base}${path}${params.size ? `?${params}` : ""}`;
-
-      let res: Response;
-      let text: string;
-      try {
-        res = await doFetch(url, {
-          headers: { "X-API-Key": options.apiKey, Accept: "application/json" },
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        text = await res.text();
-      } catch {
-        throw new SportsError(503, "Sports service is not responding");
-      }
-
-      let body: unknown;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        throw new SportsError(502, "Invalid response from sports service", { upstreamStatus: res.status });
-      }
-
-      if (res.ok && (body as { success?: unknown } | null)?.success === true) return body as SportsBody;
-
-      // The upstream's message and source go to our logs only: they can name a vendor.
-      const { message, source } = readError(body);
-      const [status, publicMessage, extra] = publicError(res);
-      throw new SportsError(status, publicMessage, { source, upstreamStatus: res.status, upstreamMessage: message, ...extra });
-    },
+    get: (path, query = {}, { timeoutMs = defaultTimeout } = {}) => call("GET", path, query, timeoutMs),
+    post: (path, query = {}, { timeoutMs = defaultTimeout } = {}) => call("POST", path, query, timeoutMs),
   };
 }
 

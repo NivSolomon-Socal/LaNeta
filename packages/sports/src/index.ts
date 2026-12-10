@@ -27,3 +27,8 @@ export {
   type SportsServiceClientOptions,
 } from "./sports-service/client";
 export { createSportsServiceProvider } from "./sports-service/provider";
+// Direct odds-feed provider and the top-events pipeline
+export { createOddsFeedClient, type OddsFeedClient, type OddsFeedClientOptions, type Raw } from "./odds-feed/client";
+export { createOddsFeed } from "./odds-feed/feed";
+export { createOddsFeedProvider, type OddsFeedProviderOptions } from "./odds-feed/provider";
+export * from "./top-events";

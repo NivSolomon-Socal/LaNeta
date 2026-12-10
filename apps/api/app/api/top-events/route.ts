@@ -8,8 +8,9 @@ export const dynamic = "force-dynamic";
  * the vendor's priority leagues plus the AI-picked hot games. `days` is
  * clamped to 1-7 and `odds` / `ai` are on unless "false", as in laneta-server;
  * an unknown `timezone` is a 400 and any spelling of a zone is read as its
- * canonical one (one cache entry per zone). 20 requests a minute per IP, below the general limit. Not ported here:
- * POST /api/top-events/populate, an operations tool on the sports service.
+ * canonical one (one cache entry per zone). 20 requests a minute per IP,
+ * below the general limit. The accumulation is started by
+ * POST /api/top-events/populate.
  */
 const limited = withRateLimit(async (req: Request) => {
   const read = topEventsOptions(req);

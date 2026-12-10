@@ -14,7 +14,7 @@ import { GET as matchMarkets } from "./match-markets/[sportCode]/route";
 import { GET as oddsTypes } from "./odds-types/[sportCode]/route";
 
 type Mocked<T> = { [K in keyof T]-?: ReturnType<typeof vi.fn> };
-type Stub = Mocked<Omit<SportsProvider, "feed">> & { feed?: Mocked<SportsFeed> };
+type Stub = Mocked<Omit<SportsProvider, "feed" | "populate">> & { feed?: Mocked<SportsFeed> };
 
 const BODY = { success: true, data: { Sport: { sport_code: "FOOT" } }, cache: { cached: true, ttl: 95, ttlMinutes: 1, ttlSeconds: 35 } };
 

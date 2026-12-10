@@ -128,6 +128,9 @@ export function createSportsServiceProvider(
     topEvents: ({ days, timezone, odds, ai } = {}) =>
       client.get("/api/top-events", { vendor, days, timezone, odds, ai }, { timeoutMs: TOP_EVENTS_TIMEOUT_MS }),
 
+    // The accumulation runs on the service and can take a while (AI ranking, odds for every pick).
+    populate: () => client.post("/api/top-events/populate", { vendor }, { timeoutMs: TOP_EVENTS_TIMEOUT_MS }),
+
     async eventMarkets(eventId, search) {
       try {
         return await client.get(`/api/sports/event/${seg(eventId)}/markets`, { vendor, search: search || undefined });
