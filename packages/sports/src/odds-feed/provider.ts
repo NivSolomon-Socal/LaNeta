@@ -4,46 +4,25 @@ import { createTopEventsPipeline, type TopEventsPipelineOptions } from "../top-e
 import { createTopEventsRunner, type TopEventsRunner } from "../top-events/runner";
 import type { OddsFeedClient, Raw } from "./client";
 import { allMarketsForEvent, createOddsFeed } from "./feed";
+import type { NeutralEventMarkets } from "../neutral";
+import { leagueKey, relabel, sportName, toNeutralEvent, toNeutralHotGame, teamsOf, toNeutralMarkets } from "./neutral";
+import type { UpcomingEvent } from "../top-events/extract";
+import type { HotGame } from "../top-events/hot-game";
 
 /**
  * A SportsProvider that reads the odds feed itself (laneta-server's own path),
  * for deployments that don't use the La Neta sports service. Raw feed routes come
- * from `createOddsFeed`; top events and event markets are built here.
- *
- * Top events keep laneta-server's field names (`event_id`, `league_name`,
- * `sport_code`, `event_start_time`, `byLeague`, `hotGames`, `_accumulation`) and
- * also carry the sports service's (`id`, `name`, `league`, `sport`, `start_time`)
- * so admin hot games and the worker read either source the same way.
+ * from `createOddsFeed`; top events and event markets are built here and answered
+ * in the neutral format the sports service uses (see ../neutral and ./neutral),
+ * so a vendor can move between the two without any consumer noticing.
  */
-
-const SPORT_NAMES: Record<string, string> = {
-  FOOT: "football",
-  AMFO: "american-football",
-  BASK: "basketball",
-  TENN: "tennis",
-  BASE: "baseball",
-  ESPS: "esports",
-  BOXI: "boxing",
-  POLI: "politics",
-};
-const sportName = (code: string | undefined) => (code ? (SPORT_NAMES[code] ?? code.toLowerCase()) : undefined);
 
 const arr = <T>(value: T | T[] | null | undefined): T[] => (Array.isArray(value) ? value : value == null ? [] : [value]);
 
-type Item = Record<string, unknown>;
-
-/** Adds the sports service's field names next to laneta-server's. */
-const withServiceNames = <T extends Item>(item: T): T & Item => ({
-  id: item.event_id,
-  name: item.event_name ?? item.name,
-  league: item.league_name,
-  sport: sportName(item.sport_code as string | undefined),
-  ...item,
-  start_time: item.event_start_time ?? item.start_time,
-});
-
 export interface OddsFeedProviderOptions extends Omit<TopEventsPipelineOptions, "feed"> {
   client: OddsFeedClient;
+  /** The vendor id, echoed in `vendor` like the sports service does. */
+  vendor?: string;
   /** The scheduler's runner, for `populate`; one is built over the pipeline when omitted. */
   runner?: TopEventsRunner;
 }
@@ -64,44 +43,58 @@ export function createOddsFeedProvider(options: OddsFeedProviderOptions): Sports
         odds: odds !== "false",
         ai: ai !== "false",
       });
+      const raw = body as {
+        total?: number;
+        leaguesSearched?: string;
+        leaguesFailed?: string[];
+        days?: number;
+        events?: UpcomingEvent[];
+        byLeague?: Record<string, UpcomingEvent[]>;
+        hotGames: HotGame[];
+        hotGamesCount: number;
+        _accumulation: unknown;
+        cache: unknown;
+        fallbackUsed: boolean;
+      };
       return {
-        ...body,
-        events: (body as { events?: Item[] }).events?.map(withServiceNames),
-        byLeague: Object.fromEntries(Object.entries((body as { byLeague?: Record<string, Item[]> }).byLeague ?? {}).map(([league, events]) => [league, events.map(withServiceNames)])),
-        hotGames: body.hotGames.map((game) => withServiceNames({ ...game })),
+        success: true,
+        ...(options.vendor && { vendor: options.vendor }),
+        total: raw.total ?? 0,
+        leaguesSearched: relabel(raw.leaguesSearched ?? ""),
+        days: raw.days ?? 0,
+        leaguesFailed: raw.leaguesFailed?.length ?? 0,
+        events: (raw.events ?? []).map(toNeutralEvent),
+        byLeague: Object.fromEntries(Object.entries(raw.byLeague ?? {}).map(([label, events]) => [relabel(label), events.map(toNeutralEvent)])),
+        hotGames: raw.hotGames.map(toNeutralHotGame),
+        hotGamesCount: raw.hotGamesCount,
+        _accumulation: raw._accumulation,
+        cache: raw.cache,
+        fallbackUsed: raw.fallbackUsed,
       } as unknown as SportsBody;
     },
 
-    /** One event with all its markets: `{ data: { event: { id, name, start_time, league, markets[] } } }`. */
+    /** One event with all its markets: `{ data: { event: { id, name, start_time, sport, league, ..., teams[], markets[] } } }`. */
     async eventMarkets(eventId): Promise<SportsBody> {
       const data: Raw = await allMarketsForEvent(client, eventId);
       for (const sbClass of arr<Raw>(data.Sport?.SBClass)) {
         for (const sbType of arr<Raw>(sbClass.SBType)) {
           const ev = arr<Raw>(sbType.Ev)[0];
           if (!ev) continue;
-          return {
-            success: true,
-            data: {
-              event: {
-                id: ev.ev_id ?? eventId,
-                name: ev.des || ev.name,
-                start_time: ev.start_time,
-                sport: sportName(data.Sport.sport_code),
-                league: sbType.name || sbType.des,
-                markets: arr<Raw>(ev.Mkt).map((m) => ({
-                  id: m.mkt_id || m.id,
-                  name: m.name || m.des || "",
-                  type: m.mkt_sort,
-                  selections: arr<Raw>(m.Seln || m.Sel).map((s) => ({
-                    name: s.name || s.des,
-                    price: Number.parseFloat(s.Price?.dec_prc ?? "") || null,
-                    bet_ref: s.Price?.bet_ref ?? null,
-                    ...(s.hcp && { handicap: s.hcp }),
-                  })),
-                })),
-              },
-            },
+          const name: string = ev.des || ev.name || "";
+          const league: string = sbType.name || sbType.des || "";
+          const event: NeutralEventMarkets = {
+            id: String(ev.ev_id ?? eventId),
+            name,
+            start_time: ev.start_time,
+            sport: sportName(data.Sport.sport_code),
+            league,
+            league_key: leagueKey(league),
+            region: null, // not in the feed's event answer
+            is_live: ev.is_live === "Y" || ev.is_live === true || ev.started === "Y", // the feed's in-play flag, when it sends one
+            teams: teamsOf(name),
+            markets: toNeutralMarkets(arr<Raw>(ev.Mkt), data.Sport.sport_code),
           };
+          return { success: true, data: { event } } as unknown as SportsBody;
         }
       }
       throw new SportsError(404, "Event not found");

@@ -13,21 +13,43 @@ const answers = () => ({ "19329": league("19329", "Liga MX", sbEvent("1", "Game 
 function build(complete = ranked("2")) {
   const feed = fakeFeed(answers());
   const store = new TestStore();
-  const provider = createOddsFeedProvider({ client: feed.client as unknown as OddsFeedClient, store, keyPrefix: "sports:vendor-a:", complete, now: () => NOW, onError: () => {} });
+  const provider = createOddsFeedProvider({ client: feed.client as unknown as OddsFeedClient, store, keyPrefix: "sports:vendor-a:", vendor: "vendor-a", complete, now: () => NOW, onError: () => {} });
   return { provider, store, ...feed };
 }
 
 describe("topEvents", () => {
-  it("keeps laneta-server's fields and adds the sports service's names to events and hot games", async () => {
+  it("answers in the sports service's format: its field names, `byLeague` labels with the sport's name, a count of failed leagues", async () => {
     const body = (await build().provider.topEvents({ days: "7", odds: "false" })) as unknown as {
+      vendor: string;
+      leaguesFailed: number;
+      leaguesSearched: string;
       events: Record<string, unknown>[];
       byLeague: Record<string, Record<string, unknown>[]>;
       hotGames: Record<string, unknown>[];
     };
-    expect(body.events[0]).toMatchObject({ event_id: "1", id: "1", name: "Game 1", league: "Liga MX", league_name: "Liga MX", sport: "football", sport_code: "FOOT" });
-    expect(body.byLeague["Liga mx (FOOT)"]![1]).toMatchObject({ id: "2", sport: "football" });
-    expect(body.hotGames[0]).toMatchObject({ event_id: "2", id: "2", name: "Game 2", league: "Liga MX", sport: "football", excitement_score: 90 });
-    expect(body.hotGames[0]!.start_time).toBe(body.hotGames[0]!.event_start_time);
+    expect(body.vendor).toBe("vendor-a");
+    expect(body.events[0]).toEqual({
+      id: "1", name: "Game 1", league: "Liga MX", sport: "football", start_time: body.events[0]!.start_time, league_key: "liga_mx", region: null, priority: 1, is_womens: false,
+    });
+    expect(Object.keys(body.byLeague)).toContain("Liga mx (football)");
+    expect(body.byLeague["Liga mx (football)"]![1]).toMatchObject({ id: "2", sport: "football" });
+    expect(body.leaguesSearched).toContain("Liga mx (football)");
+    expect(body.leaguesSearched).not.toMatch(/\(FOOT\)/);
+    expect(typeof body.leaguesFailed).toBe("number");
+    expect(body.hotGames[0]).toMatchObject({ id: "2", name: "Game 2", league: "Liga MX", sport: "football", excitement_score: 90, odds_available: false, markets: [] });
+  });
+
+  it("has none of laneta-server's field names", async () => {
+    const body = JSON.stringify(await build().provider.topEvents({ days: "7" }));
+    for (const old of ["event_id", "event_name", "league_name", "sport_code", "event_start_time", "_cache"]) expect(body).not.toContain(`"${old}"`);
+  });
+
+  it("hot games carry the main market with decimal odds, as numbers, when the feed has them", async () => {
+    const body = (await build().provider.topEvents({ days: "7" })) as unknown as { hotGames: { odds_available: boolean; markets: { type: string; selections: { odds: number; win_probability: number | null }[] }[] }[] };
+    const game = body.hotGames[0]!;
+    expect(game.odds_available).toBe(true);
+    expect(game.markets[0]!.type).toBe("match_result");
+    expect(game.markets[0]!.selections.every((s) => typeof s.odds === "number" && s.odds > 1)).toBe(true);
   });
 
   it("reads the options like the route does: days clamped 1-7, odds and ai on unless 'false'", async () => {
@@ -62,20 +84,35 @@ describe("eventMarkets", () => {
   const make = (answer: unknown) =>
     createOddsFeedProvider({ client: { request: vi.fn(async () => answer) } as unknown as OddsFeedClient, store: new TestStore(), keyPrefix: "p:" });
 
-  it("one event with all its markets in the neutral shape, prices as numbers", async () => {
+  it("one event with all its markets in the sports service's shape, odds as numbers", async () => {
     const body = await make(eventAnswer).eventMarkets("77");
     expect(body).toEqual({
       success: true,
       data: {
         event: {
-          id: "77", name: "América v Chivas", start_time: "2026-12-13T20:00:00Z", sport: "football", league: "Liga MX",
+          id: "77", name: "América v Chivas", start_time: "2026-12-13T20:00:00Z", sport: "football", league: "Liga MX", league_key: "liga_mx", region: null, is_live: false,
+          teams: [{ id: null, name: "América", short_name: "América" }, { id: null, name: "Chivas", short_name: "Chivas" }],
           markets: [
-            { id: "a", name: "Match Result", type: "MRES", selections: [{ name: "América", price: 1.9, bet_ref: "r1" }, { name: "Draw", price: 3.4, bet_ref: null }] },
-            { id: "b", name: "Total Goals", type: "TOTL", selections: [{ name: "Over 2.5", price: 1.95, bet_ref: null, handicap: "2.5" }] },
+            { id: "a", type: "match_result", name: "Match Result", group: "MRES", order: 0, line: null, selections: [{ id: "r1", name: "América", odds: 1.9, team_id: null }, { id: null, name: "Draw", odds: 3.4, team_id: null }] },
+            { id: "b", type: "other", name: "Total Goals", group: "TOTL", order: 0, line: "2.5", selections: [{ id: null, name: "Over 2.5", odds: 1.95, team_id: null }] },
           ],
         },
       },
     });
+  });
+
+  it("only the sport's main market is a match_result, and only the first of its kind", async () => {
+    const answer = structuredClone(eventAnswer);
+    answer.Sport.SBClass.SBType.Ev.Mkt.push({ mkt_id: "c", name: "Result (boosted)", mkt_sort: "MRES", Seln: [{ name: "x", Price: { dec_prc: "2.00" } }] } as never);
+    const body = (await make(answer).eventMarkets("77")) as unknown as { data: { event: { markets: { id: string; type: string }[] } } };
+    expect(body.data.event.markets.map((m) => [m.id, m.type])).toEqual([["a", "match_result"], ["b", "other"], ["c", "other"]]);
+  });
+
+  it("'Away @ Home' lists the home team first, like the service", async () => {
+    const answer = structuredClone(eventAnswer);
+    answer.Sport.SBClass.SBType.Ev.des = "Knicks @ Hornets";
+    const body = (await make(answer).eventMarkets("77")) as unknown as { data: { event: { teams: { name: string }[] } } };
+    expect(body.data.event.teams.map((t) => t.name)).toEqual(["Hornets", "Knicks"]);
   });
 
   it("works through the cache wrapper's market search", async () => {

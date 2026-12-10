@@ -84,6 +84,7 @@ function sportsRegistry(): SportsRegistry {
           feedVendors.has(vendor) && feedClient
             ? createOddsFeedProvider({
                 client: feedClient,
+                vendor,
                 store: pipelineStateStore(),
                 keyPrefix: `sports:${vendor}:`,
                 complete: modelKey ? createChatCompleter({ apiKey: modelKey }) : undefined,

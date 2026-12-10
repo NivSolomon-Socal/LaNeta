@@ -32,3 +32,4 @@ export { createOddsFeedClient, type OddsFeedClient, type OddsFeedClientOptions, 
 export { createOddsFeed } from "./odds-feed/feed";
 export { createOddsFeedProvider, type OddsFeedProviderOptions } from "./odds-feed/provider";
 export * from "./top-events";
+export { eventMarketsProblems, topEventsProblems, type NeutralEvent, type NeutralEventMarkets, type NeutralHotGame, type NeutralMarket, type NeutralSelection } from "./neutral";
