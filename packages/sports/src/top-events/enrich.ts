@@ -54,7 +54,7 @@ export function extractMainMarkets(odds: Raw, marketType: string): MainMarket[] 
 }
 
 /** Runs `task` over `items`, `limit` at a time, keeping the order. */
-async function mapLimited<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimited<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {

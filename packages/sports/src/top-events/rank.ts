@@ -1,3 +1,4 @@
+import { defaultSleep, isTimeout, isTransientStatus, retryAfterSeconds, retryDelayMs, type RetryOptions } from "../retry";
 import type { UpcomingEvent } from "./extract";
 import type { HotGame } from "./hot-game";
 
@@ -146,19 +147,51 @@ export interface ChatCompleterOptions {
   model?: string;
   /** laneta-server waited up to 60 s for the analysis. */
   timeoutMs?: number;
+  /** Extra attempts after a transient failure (network error, 429, 5xx; not a timeout). Default 1. */
+  retries?: number;
+  /** First wait before a retry (ms). Default 1000. */
+  retryDelayMs?: number;
+  /** Longest wait we accept (ms), also for Retry-After. Default 10000. */
+  maxRetryDelayMs?: number;
   fetch?: typeof fetch;
+  sleep?: RetryOptions["sleep"];
+  random?: RetryOptions["random"];
 }
 
 /** `Complete` over an OpenAI-style chat-completions API (laneta-server used Perplexity "sonar-pro", temperature 0.2, 2500 tokens). */
 export function createChatCompleter(options: ChatCompleterOptions): Complete {
   const doFetch = options.fetch ?? fetch;
+  const retry: RetryOptions = {
+    retries: options.retries ?? 1,
+    baseDelayMs: options.retryDelayMs ?? 1_000,
+    maxDelayMs: options.maxRetryDelayMs ?? 10_000,
+    sleep: options.sleep,
+    random: options.random,
+  };
+  const sleep = retry.sleep ?? defaultSleep;
   return async (messages) => {
-    const res = await doFetch(options.url ?? "https://api.perplexity.ai/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: options.model ?? "sonar-pro", messages, temperature: 0.2, max_tokens: 2500 }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
-    });
+    let res!: Response;
+    for (let attempt = 0; ; attempt++) {
+      let retryAfter: number | null = null;
+      let failure: Error;
+      try {
+        res = await doFetch(options.url ?? "https://api.perplexity.ai/chat/completions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: options.model ?? "sonar-pro", messages, temperature: 0.2, max_tokens: 2500 }),
+          signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+        });
+        if (!(isTransientStatus(res.status) || res.status >= 500)) break;
+        retryAfter = retryAfterSeconds(res);
+        failure = new Error(`Model API answered ${res.status}`);
+      } catch (error) {
+        if (isTimeout(error)) throw error;
+        failure = error instanceof Error ? error : new Error(String(error));
+      }
+      const wait = retryDelayMs(attempt + 1, retry, retryAfter);
+      if (attempt >= retry.retries || wait > retry.maxDelayMs) throw failure;
+      await sleep(wait);
+    }
     if (!res.ok) throw new Error(`Model API answered ${res.status}`);
     const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const content = body.choices?.[0]?.message?.content;

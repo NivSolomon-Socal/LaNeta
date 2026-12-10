@@ -5,11 +5,11 @@
 | **Status** | 🔵 branch only |
 | **Branch** | `top-events` |
 | **Stacked on** | `sports` ([#10](https://github.com/NivSolomon-Socal/LaNeta/pull/10)) |
-| **PR** | none: a stacked branch opens its PR into `main` only after #10 is merged (with a merge commit) |
+| **PR** | [#66](https://github.com/NivSolomon-Socal/LaNeta/pull/66) into `sports` (asked for by the user; GitHub retargets it to `main` when #10 merges with a merge commit) |
 | **Dates** | started 2026-12-10 |
 | **Last updated** | 2026-12-10 |
 | **Last logged commit** | `fe60b10` top-events: POST /api/top-events/populate and feed vendors in the sports config |
-| **Tests** | `@laneta/sports` 219, `@laneta/api` 376 (`pnpm turbo lint test build --force`, 12/12) |
+| **Tests** | `@laneta/sports` 254, `@laneta/api` 450, `@laneta/core` 437 (`pnpm turbo lint test build --force`, 12/12) |
 | **Depends on** | `sports` (#10): `SportsProvider`, the registry, `withSportsCache`, `@laneta/redis` |
 
 ## Why
@@ -64,3 +64,16 @@
 - **Changed:** everything above.
 - **Commits:** `4d11d98`, `fe60b10`.
 - **Checked:** `pnpm turbo lint test build --force` 12/12; sports 219, api 376.
+
+### 2026-12-10: review fixes: sports merged in, retries, feed concurrency
+- **Why:** PR #66 conflicted with `sports` after its cache, rate-limit, email-log and `main` merges; the user asked to resolve it, test, and check rate limiting and retries. **Asked by:** the user.
+- **Changed:**
+  - `origin/sports` merged in (one conflict, `current-architecture.md`).
+  - `retry.ts`: shared helpers. Only transient failures are retried (network error, 429, 502, 503, 504); a timeout never is, because a second 10-60 s wait only makes a slow request slower. Wait: 2^(n-1) x base +-25%, or the upstream's `Retry-After`; if that is longer than the longest accepted wait, no retry and the caller gets it.
+  - Odds feed client: 2 retries (300 ms, then 600 ms, max 3 s). 429 that doesn't clear → our 503 "Odds feed is busy" with `retryAfter` (30 s when the feed gives none), which the routes send as `Retry-After`; 502-504 → 503 "unavailable". 400, 403, 404, 500, 501 and bad bodies are not retried.
+  - Model call (`createChatCompleter`): 1 retry on network error, 429 or 5xx (1 s, `Retry-After` up to 10 s). If it still fails, ranking falls back to the first events as before.
+  - League feeds are fetched 4 at a time (`LEAGUE_CONCURRENCY`; laneta-server fired all 12 at once), odds 3 at a time as before.
+  - Rate limits unchanged: `GET /api/top-events` 20 a minute per IP (from `sports`), `POST /api/top-events/populate` 10 a minute and admin only, one run at a time (409), general 100 a minute in `proxy.ts`.
+- **Not changed:** the sports-service client (`sports` branch) has no retry: a 429/503 there is passed on as our 503 with `Retry-After`.
+- **Checked:** `pnpm turbo lint test build --force` 12/12 (sports 254, core 437, api 450). `core`'s `segments/service.test.ts` ("counts add up") counts every user in the shared test database, so it fails when another test file creates users at the same moment; it passes alone. It comes from `main`'s admin core, not this branch.
+

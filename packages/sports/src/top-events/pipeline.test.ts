@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SportsError } from "../errors";
 import type { Raw } from "../odds-feed/client";
 import type { HotGame } from "./hot-game";
-import { ACCUMULATION_CONFIG, createTopEventsPipeline } from "./pipeline";
+import { ACCUMULATION_CONFIG, createTopEventsPipeline, LEAGUE_CONCURRENCY } from "./pipeline";
 import { fakeFeed, inDays, league, NOW, sbEvent, TestStore } from "./test-helpers";
 
 const PREFIX = "sports:vendor-a:";
@@ -104,6 +104,32 @@ describe("fetchTopEvents", () => {
     const first = calls.filter((c) => c.params.sb_type_id === "19329");
     expect(first).toHaveLength(1);
     expect(store.writes.find((w) => w.key.includes("feed:get_events_for_type"))?.ttl).toBe(180);
+  });
+});
+
+describe("league fetches", () => {
+  it("never run more than LEAGUE_CONCURRENCY at once, but still cover every league", async () => {
+    const { client } = fakeFeed(leagues());
+    let running = 0;
+    let peak = 0;
+    const slow = {
+      async request(operation: string, params: Record<string, string> = {}) {
+        running++;
+        peak = Math.max(peak, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        try {
+          return await client.request(operation, params);
+        } finally {
+          running--;
+        }
+      },
+    };
+    const pipeline = createTopEventsPipeline({ feed: slow, store, keyPrefix: PREFIX, now: () => NOW, onError: vi.fn() });
+    const out = await pipeline.fetchTopEvents(7, false, false);
+    expect(Object.keys(out.byLeague).length).toBeGreaterThan(LEAGUE_CONCURRENCY);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(LEAGUE_CONCURRENCY);
+    expect(out.events.map((e) => e.event_id)).toEqual(["1", "2", "3"]);
   });
 });
 

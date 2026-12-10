@@ -1,7 +1,7 @@
 import type { OddsFeedClient, Raw } from "../odds-feed/client";
 import type { SportsCacheStore } from "../cache";
 import { isWithinDayRange } from "./dates";
-import { enrichHotGamesWithOdds, type FetchOdds } from "./enrich";
+import { enrichHotGamesWithOdds, mapLimited, type FetchOdds } from "./enrich";
 import { extractUpcomingEvents, type UpcomingEvent } from "./extract";
 import type { HotGame } from "./hot-game";
 import { PRIORITY_LEAGUES, type PriorityLeague } from "./leagues";
@@ -19,6 +19,9 @@ import { rankHotGames, type Complete } from "./rank";
  * Not ported: laneta-server's lock against cache stampedes around `fetchTopEvents`
  * (the sports cache wrapper already stores the whole answer for 15 minutes).
  */
+
+/** League feeds fetched at once (laneta-server fired all 12 together, which is what a 429 from the feed punishes). */
+export const LEAGUE_CONCURRENCY = 4;
 
 /** What the scheduler does each run (laneta-server ACCUMULATION_CONFIG). */
 export const ACCUMULATION_CONFIG = {
@@ -127,8 +130,10 @@ export function createTopEventsPipeline(options: TopEventsPipelineOptions) {
       return result;
     }
 
-    const answers = await Promise.all(
-      leagues.map((league) =>
+    const answers = await mapLimited(
+      leagues,
+      LEAGUE_CONCURRENCY,
+      (league) =>
         leagueEvents(league.leagueId).then(
           (data) => ({ league, data }),
           (error) => {
@@ -136,7 +141,6 @@ export function createTopEventsPipeline(options: TopEventsPipelineOptions) {
             return { league, data: null };
           },
         ),
-      ),
     );
 
     const byLeague: Record<string, UpcomingEvent[]> = {};
@@ -190,7 +194,12 @@ export function createTopEventsPipeline(options: TopEventsPipelineOptions) {
     const relevant = leagues.filter((l) => sportCodes.has(l.sportCode));
     if (relevant.length === 0) return [...games];
 
-    const settled = await Promise.allSettled(relevant.map((l) => leagueEvents(l.leagueId).then((d) => extractUpcomingEvents(d, l.sportCode, 7, leagues, now()))));
+    const settled = await mapLimited(relevant, LEAGUE_CONCURRENCY, (l) =>
+      leagueEvents(l.leagueId).then(
+        (d) => ({ status: "fulfilled" as const, value: extractUpcomingEvents(d, l.sportCode, 7, leagues, now()) }),
+        () => ({ status: "rejected" as const }),
+      ),
+    );
     const fresh = new Map<string, UpcomingEvent>();
     for (const r of settled) if (r.status === "fulfilled") for (const e of r.value) fresh.set(normalize(e.name), e);
 
