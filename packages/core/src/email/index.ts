@@ -5,11 +5,4 @@ export { DEFAULT_RETRY, type RetryOptions } from "./retry";
 export type { EmailSender, OutgoingEmail, SendOptions, SendResult } from "./sender";
 export * from "./service";
 export { UNSUBSCRIBE_PREFERENCES, unsubscribeUser, type UnsubscribeResult } from "./unsubscribe-user";
-export {
-  REWARD_DELIVERED_SUBJECT,
-  sendRewardDeliveredEmail,
-  type RewardDeliveredDeps,
-  type RewardDeliveredReward,
-  type RewardDeliveredUser,
-} from "./reward-delivered";
 export { resendSender } from "./sender";

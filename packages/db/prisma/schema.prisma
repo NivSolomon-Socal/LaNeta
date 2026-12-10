@@ -66,9 +66,6 @@ model User {
   clickId               String?
   network               String?
   referredBy            String?
-  // Set once when POST /api/rewards/apply-referral records the referral (referredBy alone is
-  // filled at signup from Clerk metadata without being processed).
-  referralAppliedAt     DateTime?
   emailLogs             EmailLog[]
   auditLogs             AuditLog[]       @relation("AuditLogsPerformed")
   comments              Comment[]

@@ -1,6 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
 import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
-import { applySignupReferral } from "@laneta/core/rewards";
 import {
   deleteUserByClerkId,
   EmailInUseError,
@@ -26,14 +25,10 @@ export const dynamic = "force-dynamic";
  * The response waits for them at most SIGNUP_EMAIL_WAIT_MS; sends and welcome
  * retries still running then finish in the background.
  *
- * The referral code saved at signup (referredBy) is applied once (user.created,
- * and user.updated when it creates the row): the referrer's signupCount and,
- * while the referral task is active, their points. A database error here is a
- * 500, so the delivery is retried (laneta-server lost the referral).
- *
  * Not ported yet (each moves with its own feature): the testimonial email
  * (deferred; QStash replaced by Resend scheduledAt), PostHog
- * identify/capture/alias, and the admin "user:created" socket event.
+ * identify/capture/alias, referral processing, and the admin "user:created"
+ * socket event.
  */
 export async function POST(req: Request): Promise<Response> {
   const signingSecret = process.env.CLERK_WEBHOOK_SECRET;
@@ -74,8 +69,6 @@ export async function POST(req: Request): Promise<Response> {
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
         if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
-        // Also when the row already existed (/me created it first): applying is once only.
-        await applyReferralFromSignup(user.id, event.type);
         break;
       }
       case "user.updated": {
@@ -111,7 +104,6 @@ export async function POST(req: Request): Promise<Response> {
         // the late user.created will find the row and send nothing.
         if (created) {
           await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
-          await applyReferralFromSignup(user.id, event.type);
         }
         break;
       }
@@ -137,15 +129,4 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   return Response.json({ received: true });
-}
-
-/** Applies the signup referral code; an unknown or own code is logged (200), a database error throws (500, retried). */
-async function applyReferralFromSignup(userId: string, eventType: string): Promise<void> {
-  const result = await applySignupReferral(userId);
-  if (result.status === "no_code" || result.status === "already_processed") return;
-  if (result.status === "processed") {
-    console.info(`[clerk-webhook] ${eventType}: referral applied for user ${userId} (${result.pointsAwarded ? "referrer awarded" : "no points: task inactive"})`);
-  } else {
-    console.warn(`[clerk-webhook] ${eventType}: signup referral code for user ${userId} not applied (${result.status})`);
-  }
 }

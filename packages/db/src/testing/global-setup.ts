@@ -1,7 +1,6 @@
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../client";
-import { seedRewards } from "../seed/rewards";
 import { seedSubscriptions } from "../seed/subscriptions";
 import { testDatabaseUrl } from "./test-db-url";
 
@@ -22,7 +21,6 @@ export default async function setup() {
   const db = createPrismaClient(url);
   try {
     await seedSubscriptions(db);
-    await seedRewards(db);
   } finally {
     await db.$disconnect();
   }
