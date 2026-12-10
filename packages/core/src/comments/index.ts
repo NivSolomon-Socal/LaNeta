@@ -30,3 +30,11 @@ export {
   type ModerationOutcome,
   type ModerationVerdict,
 } from "./moderation";
+export {
+  closeModerationQueue,
+  createModerationQueue,
+  queueCommentModeration,
+  setModerationQueue,
+  type ModerationQueueLike,
+  type QueueModerationResult,
+} from "./queue";
