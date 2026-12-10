@@ -21,6 +21,8 @@ export const RATE_LIMITS = {
   sensitive: { name: "sensitive", limit: 10, windowSeconds: 60 },
   /** Expensive endpoints (e.g. regenerating top events). */
   strict: { name: "strict", limit: 2, windowSeconds: 60 * 60 },
+  /** Posting comments and replies, counted per user. */
+  comment: { name: "comment", limit: 10, windowSeconds: 60 * 60 },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 export const TOO_MANY_REQUESTS = "Too many requests, please try again later";
