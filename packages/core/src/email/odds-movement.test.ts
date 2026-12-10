@@ -122,7 +122,8 @@ describe("sendOddsMovementEmail", () => {
     expect(item!.html).toContain("Chivas: $1,800 → $2,100, América: $1,800 → $2,100");
 
     const log = await db.emailLog.findUniqueOrThrow({ where: { id: id! } });
-    expect(log).toMatchObject({ userId: user.id, recipient: user.email, status: "queued", subject: "🎯 Objetivo alcanzado: Chivas" });
+    expect(log).toMatchObject({ userId: user.id, status: "queued", subject: "🎯 Objetivo alcanzado: Chivas" });
+    expect(JSON.stringify(log)).not.toContain(user.email); // no address in the log row
     expect(log.contentJson).toEqual({
       type: "odds_movement_alert",
       movements: [

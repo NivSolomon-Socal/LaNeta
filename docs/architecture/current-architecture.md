@@ -14,7 +14,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 | Piece | In the code | Not started (target) |
 |---|---|---|
 | `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
-| `packages/db` | Prisma schema (32 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
+| `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription seed, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `odds-watchlist` (odds-movement check and email) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider | — |
@@ -156,7 +156,7 @@ No runtime dependencies. Exports from `.`: the `SportsProvider` contract (requir
 |---|---|---|---|
 | events for a sport / league, event odds | yes; answer gets `cache: { cached, ttl, ttlMinutes, ttlSeconds }` | 180 s | `sports:<vendor>:<operation>:<base64 of sorted params>` |
 | event markets | yes, without `search`; the 2+ character name filter runs on every answer | 180 s | same |
-| top events | the whole answer, returned as stored | 900 s | `top-events-response:<vendor>:days:<d>:odds:<bool>:ai:<bool>:tz:<tz>` (`ai` is in the key so an answer without hot games isn't served to a request that wants them) |
+| top events | the whole answer, returned as stored; one provider call per key at a time, other requests wait for it (per process) | 900 s | `top-events-response:<vendor>:days:<d>:odds:<bool>:ai:<bool>:tz:<tz>` (`ai` is in the key so an answer without hot games isn't served to a request that wants them) |
 | sports list, market types, match markets | no | — | — |
 
 Writes are fire and forget; errors are never cached.
@@ -167,11 +167,12 @@ Writes are fire and forget; errors are never cached.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
 - Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (subscription rows, `prisma/seed.ts`), `db:studio`.
-- **32 models, 25 enums, 32 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- **32 models, 25 enums, 33 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
 | `20260922090000_add_user_clickid_index` | Index on `User.clickId` |
+| `20261210100000_remove_email_log_recipient` | Drops `EmailLog.recipient`: the log no longer stores the address (the row has `userId`; the address lives on `User`) |
 | `20261203090000_remove_reports_support` | Drops `Report`, `SupportTicket`, `SupportMessage` and their enums |
 | `20261203120000_add_user_status` | `User.status` (`ACTIVE` / `DELETED`) for soft delete |
 | `20261203130000_points_and_price_to_decimal` | Points `Decimal(12,2)`, price `Decimal(10,2)` |
