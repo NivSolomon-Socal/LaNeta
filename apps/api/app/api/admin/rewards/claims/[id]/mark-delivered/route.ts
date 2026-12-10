@@ -13,11 +13,17 @@ export const dynamic = "force-dynamic";
  * superadmin, 10 a minute. Deliberately NOT behind TREMENDOUS_ENABLED, so
  * orders in flight can be closed while payouts are paused. The player gets no
  * email (the card went another way). Responds `{ success, data: <order> }`.
- * Not ported yet: the audit log entry and the admin socket event.
+ * Audit row `rewards.claim.manual_delivered` (reason, order id). Not ported yet: the admin socket event (worker).
  */
-export const POST = adminRoute("admin/rewards/mark-delivered", { sensitive: true }, async ({ req, adminId, params }) => {
+export const POST = adminRoute("admin/rewards/mark-delivered", { sensitive: true }, async ({ req, adminId, params, audit }) => {
   const body = await readOptionalJson(req);
   if (!body) return jsonError(400, "Invalid JSON");
   const { order } = await markDeliveredManually(claimId(params), adminId, body.reason);
+  await audit({
+    action: "rewards.claim.manual_delivered",
+    targetId: claimId(params),
+    targetType: "UserStation",
+    details: { reason: typeof body.reason === "string" ? body.reason : null, tremendousOrderId: order.tremendousOrderId },
+  });
   return Response.json({ success: true, data: decorateOrder(order) });
 });

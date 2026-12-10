@@ -1,4 +1,5 @@
 import { isTremendousEnabled, TremendousError } from "@laneta/core/tremendous";
+import type { Prisma } from "@laneta/db";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
@@ -16,7 +17,31 @@ export interface AdminCall {
   /** The signed-in admin's id. */
   adminId: string;
   params: Record<string, string | string[]>;
+  /**
+   * Writes the AuditLog row for what the call just did (laneta-server's
+   * logAdminAction). Call it after the Tremendous or database step succeeded. The
+   * step can't be rolled back with the row (the money has moved at Tremendous), so
+   * a failing audit write is logged and never turns a done payout into an error.
+   */
+  audit: (action: TremendousAdminAction) => Promise<void>;
 }
+
+/** One admin audit entry: same shape as `AdminAction` in `@laneta/core/admin` (admin, #68). */
+export interface TremendousAdminAction {
+  action: string;
+  targetId?: string;
+  targetType?: string;
+  details?: Prisma.InputJsonValue;
+}
+
+/**
+ * Where `audit()` writes. A no-op until admin (#68) is on main, which sets it to
+ * `recordAdminAction(prisma, { adminId, ipAddress: auditIp(req) }, action)`.
+ * Tests replace `write` to see the entries.
+ */
+export const tremendousAdminAudit: {
+  write: (req: Request, adminId: string, action: TremendousAdminAction) => Promise<void>;
+} = { write: async () => {} };
 
 interface Options {
   /** Count the call against the sensitive limit (admin actions that change something). */
@@ -75,8 +100,16 @@ export function adminRoute(route: string, options: Options, handler: (call: Admi
       headers = limit.headers;
     }
     if (options.requiresEnabled && !isTremendousEnabled()) return withHeaders(tremendousDisabled(), headers);
+    const adminId = auth.user.id;
+    const audit = async (action: TremendousAdminAction) => {
+      try {
+        await tremendousAdminAudit.write(req, adminId, action);
+      } catch (error) {
+        console.error(`[${route}] audit write failed:`, error);
+      }
+    };
     try {
-      const response = await handler({ req, adminId: auth.user.id, params: await ctx.params });
+      const response = await handler({ req, adminId, params: await ctx.params, audit });
       return withHeaders(response, headers);
     } catch (error) {
       return withHeaders(tremendousErrorResponse(error, route), headers);

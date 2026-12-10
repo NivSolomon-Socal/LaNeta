@@ -142,6 +142,10 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - The retry delays stay 0.5 s and 1 s as in laneta-server (2026-12-09).
 
 ## Changelog
+### 2026-12-10: audit entries for the 7 Tremendous admin writes
+- **Why:** laneta-server's `adminRewards.js` calls `logAdminAction` on each of them; the entries were "not ported yet". Taken from branch `admin-rewards` (its audit commit), which is being retired: the entries live with the routes here, and the AuditLog write comes with `admin` (#68), which merges after this PR and #64. **Asked by:** the user.
+- **Changed:** `lib/tremendous-admin.ts`: `adminRoute` hands each handler `audit(action)`; it calls `tremendousAdminAudit.write`, a no-op until #68 sets it to `recordAdminAction`; a failing write is logged and never fails a payout that went through. Routes: approve-claim (`rewards.claim.approve_claim`: order id, amount, currency), approve-send, reject (reason, order id), notes (`notes_update`: length only), mark-delivered (`manual_delivered`: reason), resync (new status), replay (`rewards.webhook.replay`: event type and id). New `audit.test.ts` (4 tests).
+
 ### 2026-12-09: #62 ready for review
 - **Why:** rebuilt on `main` and checked on its own, on an empty database and merged together with #32. **Asked by:** the user.
 - **Changed:** #62 is no longer a draft. No code change.

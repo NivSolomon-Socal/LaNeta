@@ -54,7 +54,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Admin core (users, stats, audit log) | `routes/admin.js`: 42 routes | todo | | Needs `withRole`. Split it up. Skip the support-ticket routes (and the inbound-email ticket code in `routes/resendWebhook.js`): `SupportTicket` / `SupportMessage` were removed in `db-changes`. |
-| Admin rewards | `routes/adminRewards.js`: 25 routes | todo | | Bonus and revoke go through the same single points writer as player rewards. The 11 Tremendous routes (approve-claim, approve-send, reject, order, notes, mark-delivered, resync, stuck orders, webhook events and replay, balance) are in `tremendous` #62, behind `withRole` and `TREMENDOUS_ENABLED=true`. The audit log entries wait for admin-core (#33). |
+| Admin rewards | `routes/adminRewards.js`: 25 routes | todo | | Bonus and revoke go through the same single points writer as player rewards. The 11 Tremendous routes (approve-claim, approve-send, reject, order, notes, mark-delivered, resync, stuck orders, webhook events and replay, balance) are in `tremendous` #62, behind `withRole` and `TREMENDOUS_ENABLED=true`. Their audit entries are handed to a hook (no-op until `admin` #68 writes them as AuditLog rows). |
 | Campaigns | `routes/adminCampaigns.js`: 28 routes | todo | | Depends on email and segments. `Campaign`, `CampaignStep` and `CampaignRecipient` stay in the schema. |
 | Segments | `routes/adminSegments.js`: 8 routes | todo | | |
 | Email templates | `routes/adminEmailTemplates.js`: 5 routes | todo | | |

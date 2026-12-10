@@ -16,13 +16,19 @@ export const dynamic = "force-dynamic";
  * Changed from laneta-server: a station that isn't `claimed` is refused (a
  * fulfilled one used to be flipped back to available), and a failed delivery
  * can be rejected. Points are not touched, as before.
- * Not ported yet: the audit log entry and the player and admin socket events.
+ * Audit row `rewards.claim.reject` (reason, order id). Not ported yet: the player and admin socket events (worker).
  */
-export const POST = adminRoute("admin/rewards/reject", { sensitive: true, requiresEnabled: true }, async ({ req, adminId, params }) => {
+export const POST = adminRoute("admin/rewards/reject", { sensitive: true, requiresEnabled: true }, async ({ req, adminId, params, audit }) => {
   const body = await readOptionalJson(req);
   if (!body) return jsonError(400, "Invalid JSON");
   const reason = typeof body.reason === "string" ? body.reason : "";
   const result = await rejectClaim(claimId(params), adminId, reason);
+  await audit({
+    action: "rewards.claim.reject",
+    targetId: claimId(params),
+    targetType: "UserStation",
+    details: { reason: reason || "Admin rejection", tremendousOrderId: result.tremendousOrderId },
+  });
   // Points as a JSON number, like the player routes (rewards' formatClaim, #32; kept inline so this builds on main).
   const { userStation } = result;
   const station = { ...userStation.station, pointsRequired: Number(userStation.station.pointsRequired.toFixed(2)) };
