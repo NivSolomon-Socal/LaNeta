@@ -47,14 +47,14 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 | Resend | `POST /api/webhooks/resend` | merged | `ResendWebhook&unsubscribeRoute` #55 (was `resend-webhook` #27) | Email step 2. `@laneta/core/email-events`. Statuses only move forward; first open/click kept; hard bounce (`Permanent`) or complaint turns off all email preferences (laneta-server never caught hard bounces). Unexpected errors 500. New env: `RESEND_WEBHOOK_SECRET`. Redis dedup by `svix-id` (409 while a delivery is still being handled). Deferred: campaign counters + admin sockets (campaigns/worker); dropped: inbound `email.received` (support tickets removed), `contact.unsubscribed` (dead in old code). |
 | QStash | `POST /api/webhooks/qstash` | deferred | `email` | Not migrating: QStash only delayed the testimonial email by 24h; Resend `scheduledAt` replaces it. |
 | Tremendous | `POST /api/webhooks/tremendous` | todo | | Moves with rewards payouts. |
-| Genius | `routes/geniusWebhooks.js`: 2 routes | todo | | |
+| Genius | `routes/geniusWebhooks.js`: 2 routes, `GET /api/webhooks/genius/signup`, `GET /fd` | pr | `revert-rewards-points-core` #64 | Award `caliente_signup` / `caliente_fd` once to the `ACTIVE` user with the postback's click id; same 200 answers. Changed: `GENIUS_POSTBACK_SECRET` is required (laneta-server skipped the check when unset; now 500, nothing awarded) and compared in constant time; a deleted user doesn't match. |
 
 ## Admin API (`routes/admin*.js`, about 115 routes)
 
 | Functionality | Old routes | Status | Branch / PR | Notes |
 |---|---|---|---|---|
 | Admin core (users, stats, audit log) | `routes/admin.js`: 42 routes | todo | | Needs `withRole`. Split it up. Skip the support-ticket routes (and the inbound-email ticket code in `routes/resendWebhook.js`): `SupportTicket` / `SupportMessage` were removed in `db-changes`. |
-| Admin rewards | `routes/adminRewards.js`: 25 routes | todo | | Bonus and revoke go through the same single points writer as player rewards. |
+| Admin rewards | `routes/adminRewards.js`: 25 routes | pr (14 of 25) | `revert-rewards-points-core` #64 (Tremendous routes: `revert-tremendous` #63) | 14 routes under `/api/admin/rewards`: tasks, stations (with stats), claims list, social-claims and post-submissions review (awards through the points writer, in one transaction with the status), bonus (`awardBonusPoints` under the points lock), stats, users. Audit entries through a no-op hook until admin-core #33 merges (then `recordAdminAction`). Changed: bad input 400, unknown ids 404, duplicate station points 409 (all were 500); two post reviews at once can't both succeed; bonus refused for deleted users. Not yet: claims `?format=csv` (#33), order display fields and the 11 payout routes (Tremendous), `rewards:post_submission_reviewed` socket (worker). `revokePoints` and `fulfillStation` aren't ported: nothing called them. |
 | Campaigns | `routes/adminCampaigns.js`: 28 routes | todo | | Depends on email and segments. `Campaign`, `CampaignStep` and `CampaignRecipient` stay in the schema. |
 | Segments | `routes/adminSegments.js`: 8 routes | todo | | |
 | Email templates | `routes/adminEmailTemplates.js`: 5 routes | todo | | |
