@@ -1,6 +1,7 @@
 import { prisma, type Prisma, type PrismaClient, type Role } from "@laneta/db";
 import { deleteUserByClerkId } from "../users/service";
 import { recordAdminAction, type AdminActor } from "./audit";
+import { ENGAGEMENT_SEGMENTS, getEngagementSegment, getSegmentUserIds } from "./engagement";
 import { toCsv, type CsvColumn } from "./csv";
 import { parseAdminPaging, parseBool, parseDateRange, parseList, parseSort } from "./filters";
 
@@ -46,7 +47,7 @@ function nameOrEmailContains(text: string): Prisma.UserWhereInput[] {
  * signupMethod, subscription (free/premium/none), isBanned,
  * onboardingCompleted, hasReferrer, from/to/days (created),
  * lastSignedInFrom/To; sortBy/sortDir; page, limit (1-100).
- * Not ported yet: the engagement `segment` filter (ignored; moves with email engagement).
+ * `segment` (active/cooling/dead, a list ORs them) filters by email engagement.
  */
 export async function listUsers(params: URLSearchParams, db: PrismaClient = prisma) {
   const { page, limit } = parseAdminPaging(params);
@@ -81,6 +82,12 @@ export async function listUsers(params: URLSearchParams, db: PrismaClient = pris
   if (created) and.push({ createdAt: created });
   const signedIn = parseDateRange(params.get("lastSignedInFrom"), params.get("lastSignedInTo"));
   if (signedIn) and.push({ lastSignedInAt: signedIn });
+
+  const segments = parseList(params, "segment", ENGAGEMENT_SEGMENTS);
+  if (segments) {
+    const bySegment = await getSegmentUserIds(db);
+    and.push({ id: { in: segments.flatMap((s) => bySegment[s]) } });
+  }
 
   const where = { AND: and };
   const [users, total] = await Promise.all([
@@ -123,7 +130,7 @@ export const DETAIL_REFERRED_LIMIT = 100;
  * referredUsers: the 100 newest active users whose referredBy is this user's code
  * (laneta-server read referral point transactions, which are empty while the
  * referral task is off, and returned all of them).
- * Not ported yet: the engagement `segment` (null).
+ * `segment`: the user's email engagement segment.
  */
 export async function getUserDetail(userId: string, db: PrismaClient = prisma) {
   const user = await db.user.findFirst({
@@ -213,7 +220,7 @@ export async function getUserDetail(userId: string, db: PrismaClient = prisma) {
   return {
     ...user,
     userPoints: user.userPoints && { totalPoints: Number(user.userPoints.totalPoints.toFixed(2)) },
-    segment: null,
+    segment: await getEngagementSegment(userId, db),
     referredByUser: referrer?.user ?? null,
     referredUsers: referred.map((u) => ({ ...u, points: null, referredAt: u.createdAt })),
   };

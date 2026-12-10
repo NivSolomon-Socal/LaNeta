@@ -1,15 +1,17 @@
 import { prisma, type PrismaClient } from "@laneta/db";
+import { getRealtimeAdminGateway } from "../admin-ops/gateway";
 
 const ACTIVE = { status: "ACTIVE" } as const;
 const DAY = 86_400_000;
 
 /**
  * GET /api/admin/stats: the same metrics as laneta-server, over active users.
- * Not ported yet: onlineUsers is 0 until Socket.io runs in the worker.
+ * onlineUsers comes from the realtime gateway (0 until the worker registers one).
  */
 export async function getAdminStats(db: PrismaClient = prisma) {
   const now = Date.now();
-  const [total, last7, last30, onboarded, alertsEnabled, roles, subscriptions, recentUsers] = await Promise.all([
+  const [online, total, last7, last30, onboarded, alertsEnabled, roles, subscriptions, recentUsers] = await Promise.all([
+    getRealtimeAdminGateway().getOnlineUsers(),
     db.user.count({ where: ACTIVE }),
     db.user.count({ where: { ...ACTIVE, createdAt: { gte: new Date(now - 7 * DAY) } } }),
     db.user.count({ where: { ...ACTIVE, createdAt: { gte: new Date(now - 30 * DAY) } } }),
@@ -34,7 +36,7 @@ export async function getAdminStats(db: PrismaClient = prisma) {
     totalUsers: total,
     newUsersLast7Days: last7,
     newUsersLast30Days: last30,
-    onlineUsers: 0,
+    onlineUsers: online.length,
     onboardingCompleted: onboarded,
     alertsEnabled,
     usersByRole,

@@ -202,7 +202,7 @@ describe("users", () => {
     await signIn("admin");
     const target = await createTestUser();
     const res = await user.GET(req(`/admin/users/${target.id}`), ctx(target.id));
-    expect(await res.json()).toMatchObject({ id: target.id, segment: null, referredByUser: null, referredUsers: [] });
+    expect(await res.json()).toMatchObject({ id: target.id, segment: "active", referredByUser: null, referredUsers: [] });
 
     await testDb.user.update({ where: { id: target.id }, data: { status: "DELETED" } });
     const gone = await user.GET(req(`/admin/users/${target.id}`), ctx(target.id));

@@ -96,6 +96,14 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Admin actions counted in their own `admin:<id>` bucket, not the `user:<id>` one `PATCH /api/user/me` uses (2026-12-08).
 
 ## Changelog
+### 2026-12-10: the rest of the admin API (email, templates, segments, campaigns, moderation, ops)
+- **Why:** the user asked for the admin service to match laneta-server's admin, and to implement the missing logic directly on this branch (no separate branches). **Asked by:** the user.
+- **Changed:** +62 routes, 9 → 71 admin routes (rewards 25 and hot games 2 are on #32, #62 and #10). Email (4) + engagement segments, email templates (5), segments (8), campaigns (28), comment moderation and banned words (10), watchlist stats/items, online users, broadcast and system health (5). Core modules `admin` (engagement, email-ops), `email-templates`, `segments`, `campaigns`, `comments-admin`, `admin-ops`. The engagement `segment` is now live in users list and detail. `GET /stats` `onlineUsers` comes from the realtime gateway (0 until the worker).
+- **Deviations from laneta-server:** segment path collision fixed (see MIGRATION.md); known conditions get 400/404/409 instead of a blanket 500; banned-word changes are audited; soft-deleted users excluded from audiences and lists; `/email/test` limited to the two ported templates; error bodies carry `success:false`.
+- **Deferred to the worker (#34):** campaign delivery (dispatcher), scheduler cron, Resend-webhook counters, realtime gateway, scheduler health.
+- **Tests:** core 298 → 408, api 272 → 322. `pnpm lint`, `pnpm test`, `pnpm build` ✅.
+- **Files:** `apps/api/app/api/admin/**`, `apps/api/lib/{admin-outcome,email-template-cache,system-health}.ts`, `packages/core/src/{admin,email-templates,segments,campaigns,comments-admin,admin-ops}`, `packages/core/package.json`, `MIGRATION.md`, architecture doc.
+
 ### 2026-12-09: trends route removed with DailyStats
 - **Why:** the user removed the daily stats snapshot and the `DailyStats` table from the new system (dropped on `remove-daily-stats`). The route only read that table, and would stop compiling once the model is gone. **Asked by:** the user.
 - **Changed:** `GET /api/admin/stats/trends` (`{ days, snapshots }`) → removed, so it falls through to the 404. `getStatsTrends` removed from `@laneta/core/admin`. 10 → 9 admin routes. The admin app's trends chart has no backend.

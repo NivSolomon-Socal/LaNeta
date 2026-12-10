@@ -13,9 +13,9 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin core (`/api/admin/users*`, `stats`, `audit-log`, `search`); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, watchlist, comments, support, other admin routes (rewards, campaigns, segments, email templates, comments moderation, email/notifications/system), other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, admin (`/api/admin/users*`, `stats`, `audit-log`, `search`, `email*`, `email-templates*`, `segments*`, `campaigns*`, `comments*`, `banned-words*`, `watchlist/*`, `notifications/*`, `system/health`); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, watchlist, comments, support, admin rewards, hot games, support/reports (removed), other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `admin` | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `admin`, `email-templates`, `segments`, `campaigns`, `comments-admin`, `admin-ops` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
@@ -108,7 +108,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent. Deliveries are deduplicated by `svix-id` in Redis (`lib/webhook-dedup.ts`: claimed as `processing` for 5 min, `done` for 24h once handled, released on a 500). A repeat of a handled delivery answers 200 `skipped: "duplicate"`; a repeat while the first attempt is still running answers 409 so Resend retries later; without Redis every delivery is handled | `email-events` |
 
 | `GET /api/admin/users` | admin, superadmin, API key | Active users with laneta-server's filters (search, role, signupMethod, subscription, isBanned, onboardingCompleted, hasReferrer, created and last-signed-in ranges), sort, paging (limit 1–100), `?format=csv` of the page | `admin` |
-| `GET /api/admin/users/:id` | admin+ | Profile, preferences, subscription, 20 latest email logs, up to 100 watchlist items, referral code, points (number), `referredByUser`, the 100 newest `referredUsers` (by `referredBy`); `segment: null`. 404 for deleted users | `admin` |
+| `GET /api/admin/users/:id` | admin+ | Profile, preferences, subscription, 20 latest email logs, up to 100 watchlist items, referral code, points (number), `referredByUser`, the 100 newest `referredUsers` (by `referredBy`); `segment` (active/cooling/dead). 404 for deleted users | `admin` |
 | `PATCH /api/admin/users/:id/role` | superadmin | `{ role }`; not your own (except to superadmin); **the last superadmin can't be demoted** (serialized with an advisory lock). Sensitive rate limit (10 a minute per admin, shared with delete, in its own `admin:<id>` bucket apart from the admin's `PATCH /api/user/me`; API key not counted) | `admin` |
 | `PATCH /api/admin/users/:id/ban` | admin+ | `{ isBanned }`; not yourself; admins can't be banned but can be unbanned. Applies on the user's next request (403 in `withAuth`) | `admin` |
 | `PATCH /api/admin/users/:id/preferences` | admin+ | Boolean `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`; creates a missing preferences row | `admin` |
@@ -118,6 +118,21 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/admin/search` | admin+ | `?q=` (2+ characters): 5 newest active users by email or name | `admin` |
 
 Admin routes keep laneta-server's response style: plain objects (`{ success: true }` only for ban and delete) and its error strings. Every admin change writes an `AuditLog` row (admin id or null for the API key, action, target, details, client IP from `X-Real-IP`, set by Railway's edge; `X-Forwarded-For`, whose first entries the client writes, is only a non-production fallback, last entry) in the same transaction (`lib/admin.ts` builds the actor; `withAdminRateLimit` applies the sensitive limit under `admin:<id>`, so it never shares a bucket with the same person's `user:<id>` player limits).
+
+### Admin: email, templates, segments, campaigns, moderation, ops (added on `admin-core`, 2026-12-10)
+
+All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system health: superadmin); changes use `withAdminRateLimit` and write their `AuditLog` row in the change's transaction.
+
+| Routes | Core module | Notes |
+|---|---|---|
+| `POST /email/suppress`, `POST /email/test`, `GET /email/stats`, `GET /email/logs` (CSV) | `admin` (`engagement.ts`, `email-ops.ts`) | Engagement segment (active/cooling/dead) from `EmailLog`, active users only. Test send: `welcome`, `admin_notification` |
+| `GET/PUT/DELETE /email-templates/:type`, `GET /email-templates`, `POST /email-templates/:type/reset` | `email-templates` | Overrides cached in-process + Redis `email_template:<type>`, cleared after commit |
+| `/segments` (8 routes + engagement counts and lists) | `segments` | `GET /segments` = engagement counts, `?type=custom` = saved segments; `GET /segments/:id` = engagement list or saved segment |
+| `/campaigns` (28 routes: campaigns, steps, preview/test/send/schedule/cancel, recipients, stats) | `campaigns` | Delivery via `CampaignDispatcher` (no-op until the worker registers one); test sends via Resend |
+| `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; banned-word cache shared with the future player comments code |
+| `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway` (no-op default); scheduler and email queue reported as unknown |
+
+Deferred to the worker: campaign delivery and scheduler, `recordRecipientResult` from the Resend webhook, realtime gateway (online users, broadcast, `audit:action`), scheduler health.
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`).
 

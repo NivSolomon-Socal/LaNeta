@@ -5,7 +5,7 @@ import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/admin/stats — admins. Not ported yet: onlineUsers is 0 until sockets run in the worker. */
+/** GET /api/admin/stats — admins. onlineUsers comes from the realtime gateway: 0 until the worker registers one. */
 export const GET = withRole(
   ADMIN_ROLES,
   async () => {

@@ -113,7 +113,7 @@ describe("getUserDetail", () => {
     await db.user.update({ where: { id: deletedInvitee.id }, data: { status: "DELETED" } });
 
     const detail = await getUserDetail(referrer.id, db);
-    expect(detail).toMatchObject({ id: referrer.id, segment: null, userPoints: { totalPoints: 12.5 }, referralCode: { code } });
+    expect(detail).toMatchObject({ id: referrer.id, segment: "active", userPoints: { totalPoints: 12.5 }, referralCode: { code } });
     expect(detail!.referredUsers.map((u) => u.id)).toEqual([invitee.id]);
 
     const inviteeDetail = await getUserDetail(invitee.id, db);
