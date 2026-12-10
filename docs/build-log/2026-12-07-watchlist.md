@@ -32,8 +32,9 @@ The player app's `WatchlistContext` calls `laneta-server`'s `/api/watchlist` to 
 
 ## Non-goals
 - PostHog events `watchlist_item_added`, `watchlist_item_removed` and `watchlist_target_odds_updated`. They move with analytics.
-- The odds-movement checks and emails (`oddsWatchlistScheduler`). They move to `apps/worker` with the email queue.
-- The admin watchlist counts. They move with admin core.
+- The odds-movement checks and emails (`oddsWatchlistScheduler`). Ported on the `worker` branch (#34, `odds-jobs`), which reads `WatchlistItem` rows.
+- The admin watchlist stats and items routes. They are admin routes in laneta-server (`routes/admin.js`); ported on the `admin` branch (#68).
+- The Telegram `/watchlist` command and toggle. They use a separate table (`TelegramWatchlistItem`) and move with `apps/telegram-bot`.
 
 ## Anti-goals
 - A user reading, changing or deleting another user's watchlist items.
@@ -182,7 +183,7 @@ Commits:
 `/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08, last at `ddd457f`): type-check and build clean, db 2, redis 38, core 308, api 271 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
 
 ## Open issues & follow-ups
-- PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
+- PostHog events wait for the analytics work. The odds scheduler is on `worker` (#34), the admin routes on `admin` (#68) and the Telegram watchlist moves with the bot (see Non-goals). Nothing else is missing from this branch (checked 2026-12-10).
 - Postman runs send real signup emails when `RESEND_API_KEY` is set (since `email` merged): run without the key, or skip `+clerk_test` addresses. Waiting for the user's choice.
 - The 10-item limit counts events that already started, as in laneta-server. Counting only upcoming events would be a behaviour change; the user decides.
 - No maximum length on `eventName`, `sportCode`, `selectionName` (as in laneta-server).
