@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
-import type { AdminActor } from "@laneta/core/admin";
+import { recordAdminAction, type AdminAction, type AdminActor } from "@laneta/core/admin";
+import type { Prisma, PrismaClient } from "@laneta/db";
 import type { AuthContext } from "./auth";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "./rate-limit";
 
@@ -15,6 +16,19 @@ export function adminActor(req: Request, auth: AuthContext): AdminActor {
     adminId: auth.kind === "user" ? auth.user.id : null,
     ipAddress: auditIp(req),
   };
+}
+
+/**
+ * Writes AuditLog rows for one signed-in admin's request, in `db` (pass the
+ * change's transaction so both commit together). For the admin routes whose
+ * wrappers live outside this file: the rewards routes (`lib/rewards-admin.ts`
+ * `rewardsAudit`) and the Tremendous payout routes (`lib/tremendous-admin.ts`
+ * `tremendousAdminAudit.write`), which hand laneta-server's logAdminAction
+ * entries to a no-op hook until this is wired in.
+ */
+export function adminAuditWriter(req: Request, adminId: string) {
+  const actor: AdminActor = { adminId, ipAddress: auditIp(req) };
+  return (db: PrismaClient | Prisma.TransactionClient, action: AdminAction) => recordAdminAction(db, actor, action);
 }
 
 const MAX_IP_LENGTH = 64;

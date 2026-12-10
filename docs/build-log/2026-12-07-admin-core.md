@@ -96,6 +96,14 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Admin actions counted in their own `admin:<id>` bucket, not the `user:<id>` one `PATCH /api/user/me` uses (2026-12-08).
 
 ## Changelog
+### 2026-12-10: audit writer for the admin rewards routes (from `admin-rewards`)
+- **Why:** laneta-server writes an audit row (`logAdminAction`) on all 14 admin rewards writes. Branch `admin-rewards` held that work and is being retired. Merge order is #63 → #64 → #68: the entries now live with the routes (#64 already passes them to `rewardsAudit`; #63 passes its 7 to `tremendousAdminAudit.write`), both no-op hooks, and this branch owns the writer. **Asked by:** the user.
+- **Changed:** `@laneta/core/admin` exports `recordAdminAction` and `AdminAction`. `lib/admin.ts` `adminAuditWriter(req, adminId)` returns `(db, action) => recordAdminAction(db, { adminId, ipAddress: auditIp(req) }, action)`. New `lib/admin-audit.test.ts` (2 tests: the row, and no row when the transaction rolls back).
+- **To do when `main` (with #63 and #64) is merged into this branch, before #68 merges** (3 small edits, then `/verify`):
+  1. `lib/rewards-admin.ts` `rewardsAudit(req, admin)` → `return adminAuditWriter(req, admin.id);` (drop `noopRewardsAudit`).
+  2. `lib/tremendous-admin.ts`: `tremendousAdminAudit.write = (req, adminId, action) => adminAuditWriter(req, adminId)(prisma, action)`, and the sensitive limit key `user:<id>` → `adminRateLimitKey(id)` (one `admin:<id>` bucket for all admin actions).
+  3. Port the AuditLog-row checks: `apps/api/app/api/admin/rewards/audit.test.ts` (#63's version captures entries through the hook; assert the rows instead, plus rewards station/task/bonus rows and the shared bucket). Reference: commit `a62e5ee` (the retired `admin-rewards` branch).
+
 ### 2026-12-10: the rest of the admin API (email, templates, segments, campaigns, moderation, ops)
 - **Why:** the user asked for the admin service to match laneta-server's admin, and to implement the missing logic directly on this branch (no separate branches). **Asked by:** the user.
 - **Changed:** +62 routes, 9 → 71 admin routes (rewards 25 and hot games 2 are on #32, #62 and #10). Email (4) + engagement segments, email templates (5), segments (8), campaigns (28), comment moderation and banned words (10), watchlist stats/items, online users, broadcast and system health (5). Core modules `admin` (engagement, email-ops), `email-templates`, `segments`, `campaigns`, `comments-admin`, `admin-ops`. The engagement `segment` is now live in users list and detail. `GET /stats` `onlineUsers` comes from the realtime gateway (0 until the worker).
