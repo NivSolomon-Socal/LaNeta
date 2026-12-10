@@ -131,8 +131,9 @@ All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system h
 | `/campaigns` (28 routes: campaigns, steps, preview/test/send/schedule/cancel, recipients, stats) | `campaigns` | Delivery via `CampaignDispatcher` (no-op until the worker registers one); test sends via Resend |
 | `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; banned-word cache shared with the future player comments code |
 | `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway` (no-op default); scheduler and email queue reported as unknown |
+| `GET /hot-games` (search, sport, page, limit), `POST /hot-games/trigger` (sensitive limit, audited `hot_games.trigger`) | `admin-ops` (`hot-games.ts`) | `HotGamesAdminGateway` (no-op default: empty list, scheduler unknown, trigger answers 503 and writes no audit row) until `sports` and the worker register the top-events job; 409 when it is already running |
 
-Deferred to the worker: campaign delivery and scheduler, `recordRecipientResult` from the Resend webhook, realtime gateway (online users, broadcast, `audit:action`), scheduler health.
+Deferred to the worker: campaign delivery and scheduler, the hot-games gateway (accumulated games and the top-events scheduler), `recordRecipientResult` from the Resend webhook, realtime gateway (online users, broadcast, `audit:action`), scheduler health.
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, the `audit:action` admin socket event, the admin engagement `segment` (filter ignored, detail `null`).
 
