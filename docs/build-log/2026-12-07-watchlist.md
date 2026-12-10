@@ -1,0 +1,189 @@
+# Watchlist: players watch selections and set target odds
+
+| | |
+|---|---|
+| **Status** | 🟡 PR open |
+| **Branch** | `watchlist` |
+| **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
+| **Dates** | started 2026-12-07 |
+| **Last updated** | 2026-12-08 |
+| **Last logged commit** | `a242128` watchlist: expired-item cleanup skips a selection re-added in the meantime |
+| **Tests** | db 2, redis 38, core 308, api 271 (2026-12-08, with `main` at `ddd457f` merged in) |
+| **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
+
+## Why
+The player app's `WatchlistContext` calls `laneta-server`'s `/api/watchlist` to watch an outcome (a "selection") of an upcoming event and optionally set target odds. The monorepo had no watchlist routes. The model was already in the schema, and nothing on `main` blocked the port. That made it the smallest unblocked player API piece (picked with `/next`).
+
+## What we verified (2026-12-07)
+- `laneta-server/routes/watchlist.js`, mounted at `/api/watchlist` in `server.js`. It has 4 routes behind `requireAuthentication` + `attachUser`. Its only side effects are PostHog events.
+- `laneta-client-main/src/services/watchlist.ts` sends `{ eventId, eventName, sportCode, selectionName, currentOdds, targetOdds?, startTime }`. It encodes `selectionName` with `encodeURIComponent` once and reads `success`, `items`, `finished`, `item`, `error`.
+- Old bugs found in the code:
+  - The 10-item limit is checked before the upsert, so a user at 10 can't update a selection they already watch.
+  - Count-then-write lets concurrent adds pass the limit.
+  - Express decodes the path, and the route calls `decodeURIComponent` again. A name with `%` breaks or causes a 500.
+- Next.js 16 decodes each dynamic segment once (`decodeURIComponent` in `next/dist/shared/lib/router/utils/route-matcher.js`).
+- Other readers of `WatchlistItem`: `services/scheduler/oddsWatchlistScheduler.js` and counts in `routes/admin.js`. Neither is ported here.
+
+## Goals
+1. The same 4 endpoints, statuses, error strings and response shapes as laneta-server, so the client works unchanged.
+2. A user never has more than 10 watched selections, even with concurrent requests.
+3. A user at the limit can still update a selection they already watch.
+4. Adding a watched selection again also refreshes its `eventName` and `startTime` (asked by the user).
+
+## Non-goals
+- PostHog events `watchlist_item_added`, `watchlist_item_removed` and `watchlist_target_odds_updated`. They move with analytics.
+- The odds-movement checks and emails (`oddsWatchlistScheduler`). They move to `apps/worker` with the email queue.
+- The admin watchlist counts. They move with admin core.
+
+## Anti-goals
+- A user reading, changing or deleting another user's watchlist items.
+- A soft-deleted or banned user changing a watchlist.
+
+## Design
+### API
+All routes use `withAuth({ allowMissingUser: true })`. Every route returns these auth errors:
+
+| Case | Status | Body |
+|---|---|---|
+| No token | 401 | |
+| Signed in with Clerk, no database row | 404 | `User not found` |
+| Soft-deleted user | 401 | |
+| Banned user | 403 | |
+
+The internal API key isn't accepted.
+
+| Method | Path | Success | Errors |
+|---|---|---|---|
+| GET | `/api/watchlist` | 200 `{ success, items, finished }` | 500 `Failed to fetch watchlist` |
+| POST | `/api/watchlist` | 201 `{ success, item }` | 400 `Missing required fields`, `currentOdds must be a number greater than 1`, `targetOdds must be a number greater than 1`, `startTime must be a valid date`, `Watchlist limit reached (max 10)`, `Request body must be JSON`; 500 `Failed to add to watchlist` |
+| PATCH | `/api/watchlist/:eventId/:selectionName` | 200 `{ success, updated }`; `updated` is 0 when the selection isn't watched | 400 `targetOdds must be a number greater than 1 or null`, `Request body must be JSON`; 500 `Failed to update watchlist item` |
+| DELETE | `/api/watchlist/:eventId/:selectionName` | 200 `{ success: true }`, also when the selection isn't watched | 500 `Failed to remove from watchlist` |
+
+**How GET splits the list:**
+- `items`: the event hasn't started yet. Soonest first.
+- `finished`: the event started in the last 24 hours.
+- Older items are deleted in the background. A failure there is only logged. The delete only removes rows that are still older than 24 hours, so a selection the user re-adds in the meantime (same row, new `startTime`) is kept.
+
+**How POST validates:**
+- The checks run in laneta-server's order: missing fields, then `currentOdds`, then `targetOdds`, then `startTime`.
+- Missing means a falsy value, as before.
+- `eventName`, `sportCode` and `selectionName` must now be strings. Before, other types reached Prisma and caused a 500.
+- `eventId` can be a string or a number. It's stored as text.
+- `startTime` can be an ISO string or epoch milliseconds.
+
+### Core (`@laneta/core/watchlist`)
+- `validation.ts`: zod schemas, `validateAddToWatchlist` and `validateTargetOdds`.
+- `service.ts`: `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist`, `updateTargetOdds`, `removeFromWatchlist` and `MAX_WATCHLIST_ITEMS = 10`. Every query filters on `userId`.
+- `addToWatchlist` runs in one transaction:
+  1. Locks the user's row with `SELECT … FOR UPDATE`, which also requires `status = 'ACTIVE'`.
+  2. Checks the limit, but only when the selection is new.
+  3. Upserts on `[userId, eventId, selectionName]`. An update sets `eventName`, `initialOdds`, `targetOdds` and `startTime`. `sportCode` keeps its first value.
+
+### Data
+No schema change. It uses `WatchlistItem` as it was migrated in `db`, with odds as `Float`.
+
+### Deliberate changes from laneta-server
+1. The limit only stops new selections.
+2. Concurrent adds are serialized, so the limit holds.
+3. Adding a selection again refreshes `eventName` and `startTime`.
+4. Selection names are decoded once.
+
+The user approved all 4 on 2026-12-07.
+
+## Calls made by Claude
+- On a re-add, `sportCode` isn't updated. An event doesn't change sport. (2026-12-07)
+- A body that isn't JSON gets 400 `Request body must be JSON`, the same as onboarding. Express used to read it as `{}`. (2026-12-07)
+- Non-string names get `Missing required fields` instead of laneta-server's 500. (2026-12-07)
+- The expired-item cleanup on GET stays fire-and-forget. The API is a long-running Node server on Railway, so it finishes after the response. (2026-12-07)
+
+## Changelog
+
+### 2026-12-08: main merged in again (#7 user-profile)
+- **Why:** `user-profile` (#7) merged into `main` and PR #28 had a conflict. **Asked by:** the user.
+- **Merge:** `origin/main` at `ddd457f` merged in. One conflict, in `docs/architecture/current-architecture.md` (both sides added routes and a core module): kept `main`'s profile routes and `profile` module and added the watchlist ones back. `packages/core/package.json` exports (`./profile` and `./watchlist`) merged without a conflict.
+- **Commits:** `ec62e20` Merge origin/main into watchlist
+- **Tests:** db 2, redis 38, core 308, api 271; type-check clean; build lists both watchlist routes.
+
+### 2026-12-08: main merged in; expired-item cleanup fixed
+- **Why:** bring the branch up to date with `main` (email, Resend webhook and unsubscribe, Clerk webhook order, stacked-branch workflow), then a review for potential issues. **Asked by:** the user.
+- **Merge:** `origin/main` at `f739990` merged in. Conflicts, all both-sides additions, resolved by keeping both: `packages/core/package.json` exports (`./email`, `./email-events`, `./watchlist`), the build-log index (watchlist is now row 25) and `docs/architecture/current-architecture.md` (watchlist routes, package and deferred items added to `main`'s text; watchlist no longer listed as in flight on this branch's copy).
+- **Fixed:** GET's background cleanup deleted expired items by id only. If the user re-added an expired selection between the read and the delete, the upsert kept the row id and set a new `startTime`, and the cleanup then deleted the freshly watched selection. This race only exists since re-adding refreshes `startTime` (a deliberate change on this branch). `deleteWatchlistItems(userId, ids, now?)` now also requires `startTime` to be at least 24 hours before `now`.
+- **Commits:** `3e8d8d3` Merge origin/main into watchlist, `a242128` watchlist: expired-item cleanup skips a selection re-added in the meantime
+- **Files:** `packages/core/src/watchlist/service.ts`, `packages/core/src/watchlist/service.test.ts` (new test: an expired item re-added before the cleanup is kept), plus the merge's conflict files above.
+- **Tests:** db 2, redis 38, core 232 (+1), api 227. The new test fails without the fix.
+- **Found, not changed (waiting for the user):** Postman runs now send real emails, because `GET /api/user/me` sends the signup emails since `email` merged (a welcome email to a `+clerk_test@example.com` address that bounces, and the team notification) when `RESEND_API_KEY` is set; the 10-item limit also counts events that already started (as in laneta-server); text fields have no maximum length (as in laneta-server). Newman wasn't re-run after the merge (no local Postman environment with the Clerk secrets).
+
+### 2026-12-07: k6 load test removed
+- **Why:** the user decided to drop the k6 load tests; before deployment a flexible load test that covers many services will be built instead. **Asked by:** the user.
+- **Changed:** removed `apps/api/load-tests/watchlist.k6.js` and the `load:watchlist` script. The load-tests README and `apps/api/package.json` are back to `main`'s version, so this step no longer touches them. The Postman collection stays. The fix branch for the shared k6 helper (`load-tests-fix`) was closed and deleted.
+- **Commits:** `c7b73a0` watchlist: remove the k6 load test
+- **Files:** `apps/api/load-tests/watchlist.k6.js` (deleted), `apps/api/load-tests/README.md` and `apps/api/package.json` (back to `main`), `docs/architecture/current-architecture.md`.
+- **Tests:** unchanged (db 2, core 153, api 101).
+- **Checked:** `git diff origin/main` shows no change to `apps/api/load-tests` or `apps/api/package.json` on this branch.
+
+### 2026-12-07: Postman collection and k6 load test
+- **Why:** the API checks offered after the PR was opened. **Asked by:** the user.
+- **Changed:** added the checks only; no API code changed. Both found no bug in the watchlist.
+  - **Postman** (`generate-watchlist.mjs` → `watchlist.postman_collection.json`, 85 requests in 6 folders): Setup, Auth, Happy path, Validation, Limit of 10, Teardown and deleted user. It creates one Clerk test user per run and deletes it at the end (peak 99 of the 100 users the dev instance allows). A banned user isn't covered here, because Postman can't set the flag; the route tests cover it.
+  - **k6** (`watchlist.k6.js`, `pnpm load:watchlist`): a `lifecycle` scenario (one user per VU) and a `limit` scenario where users who watch 9 selections send 4 adds at the same moment. It fails if any user ends with more than 10 selections or if one add doesn't win exactly once per user.
+- **Found:** the shared `userCreatedPayload` in `apps/api/load-tests/lib/webhook.js` has no email verification, so the webhook answers 200 and creates no user (it only creates users with a verified primary email). The new test uses its own payload with a verified email. The onboarding load test calls the same helper and is probably affected too; not changed here.
+- **Commits:** `6ecb6a5` watchlist: Postman collection and k6 load test
+- **Files:** `e2e/postman/generate-watchlist.mjs`, `e2e/postman/watchlist.postman_collection.json`, `apps/api/load-tests/watchlist.k6.js`, `apps/api/load-tests/README.md` (a watchlist section), `apps/api/package.json` (`load:watchlist`).
+- **Tests:** unchanged (db 2, core 153, api 101).
+- **Checked:** Newman against the local API: 85 requests, 104 assertions, 0 failed, in all 6 folders. k6 `smoke` against a production build: 970 requests, 0% failed, 860 of 860 checks, 5 of 5 limit races with exactly one winner; add p95 9.5 ms, list 4.7 ms, patch 3.9 ms, delete 3.3 ms, race 25 ms. The database had no test users or watchlist items afterwards. `load` and `spike` were not run.
+
+### 2026-12-07: manual test
+- **Why:** hands-on check requested by the user. **Asked by:** the user.
+- **Changed:** nothing in the repo. With the API behind ngrok and a real Clerk token, add, add again, list, patch (a name with `%`), delete, and the 400 and 401 cases behaved as designed.
+
+### 2026-12-07: PR opened
+- **Why:** the branch passed verify and pr-check. **Asked by:** the user.
+- **Changed:** opened [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) against `main`.
+
+### 2026-12-07: architecture doc and tracker
+- **Why:** `/migrate` Phase 4. **Asked by:** the user (the approved plan).
+- **Changed:** `docs/architecture/current-architecture.md` now lists the 4 watchlist routes, `@laneta/core/watchlist`, the deferred watchlist pieces and open PRs #26 and #27. The `MIGRATION.md` watchlist row is now `branch`.
+- **Commits:** `1f22049` watchlist: architecture - watchlist routes and @laneta/core/watchlist; `09f00a8` watchlist: MIGRATION.md - watchlist on branch
+- **Tests:** unchanged (docs only).
+
+### 2026-12-07: first version
+- **Why:** port the watchlist from laneta-server. **Asked by:** the user (via `/next`, then the approved plan).
+- **Changed:** added the 4 routes and `@laneta/core/watchlist`, with the 4 deliberate changes above.
+- **Commits:** `0c14549` watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName
+- **Files:**
+  - `packages/core/src/watchlist/*`: validation and service.
+  - `packages/core/package.json`: the `./watchlist` export.
+  - `apps/api/app/api/watchlist/route.ts`: GET and POST.
+  - `apps/api/app/api/watchlist/[eventId]/[selectionName]/route.ts`: PATCH and DELETE.
+- **Tests:** core 122 → 153 (+31: validation, the limit, concurrent adds, the time split, per-user isolation). api 84 → 101 (+17: statuses, error strings, auth, the time split and cleanup, names with spaces and `%`).
+- **Checked:** `/verify` passed: install, prisma generate, type-check (4 workspaces), tests (db 2, core 153, api 101), build (both routes in the output). `/pr-check` passed: independent of other PRs, base `main`.
+
+## Implementation
+| Path | Role |
+|---|---|
+| `packages/core/src/watchlist/validation.ts` | zod validation with laneta-server's error strings and order |
+| `packages/core/src/watchlist/service.ts` | DB work; the locked transaction for adds |
+| `packages/core/src/watchlist/index.ts` | Public API |
+| `apps/api/app/api/watchlist/route.ts` | GET and POST |
+| `apps/api/app/api/watchlist/[eventId]/[selectionName]/route.ts` | PATCH and DELETE |
+
+No new dependencies.
+
+Commits:
+- `0c14549` 2026-12-07 watchlist: GET/POST /api/watchlist, PATCH/DELETE /api/watchlist/:eventId/:selectionName
+- `dc0466a` 2026-12-07 watchlist: build log
+- `1f22049` 2026-12-07 watchlist: architecture - watchlist routes and @laneta/core/watchlist
+- `09f00a8` 2026-12-07 watchlist: MIGRATION.md - watchlist on branch
+- `6ecb6a5` 2026-12-07 watchlist: Postman collection and k6 load test
+- `c7b73a0` 2026-12-07 watchlist: remove the k6 load test
+- `a242128` 2026-12-08 watchlist: expired-item cleanup skips a selection re-added in the meantime
+
+## Verification
+`/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08, last at `ddd457f`): type-check and build clean, db 2, redis 38, core 308, api 271 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
+
+## Open issues & follow-ups
+- PostHog events, the odds scheduler and the admin counts are deferred (see Non-goals).
+- Postman runs send real signup emails when `RESEND_API_KEY` is set (since `email` merged): run without the key, or skip `+clerk_test` addresses. Waiting for the user's choice.
+- The 10-item limit counts events that already started, as in laneta-server. Counting only upcoming events would be a behaviour change; the user decides.
+- No maximum length on `eventName`, `sportCode`, `selectionName` (as in laneta-server).
+- Newman not re-run since `main` was merged in.

@@ -23,25 +23,15 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 13 | 2026-12-02 | [Build log format](2026-12-02-build-log-format.md) | ✅ merged | #17 | 2026-12-02 | Design-doc layout for new step files: why, goals / non-goals / anti-goals, approaches, design, ops, calls made by Claude |
 | 14 | 2026-12-03 | [DB changes](2026-12-03-db-changes.md) | ✅ merged | #18 | 2026-12-03 | Removes admin reports, support tickets (campaigns stay); user status (`DELETED`); exact decimals for points and price; real user foreign keys; case-insensitive unique email |
 | 15 | 2026-12-06 | [User soft delete](2026-12-06-user-soft-delete.md) | ✅ merged | #21 | 2026-12-06 | `user.deleted` keeps the row as `DELETED` with its details, deletes everything the user owns, resets onboarding |
-| 16 | 2026-12-06 | [Build log changelog](2026-12-06-build-log-changelog.md) | ✅ merged | #22 | 2026-12-06 | Step files track every change (Changelog, last logged commit, full commit list); `/build-log sync`; this timeline; the hook flags unlogged commits |
-| 17 | 2026-12-06 | [Build log trigger](2026-12-06-build-log-trigger.md) | ✅ merged | #23 | 2026-12-06 | A Stop hook makes Claude create or update a feature's build log before ending its turn |
-| 18 | 2026-12-06 | [Architecture docs](2026-12-06-architecture-docs.md) | ✅ merged | #25 | 2026-12-06 | Target and current architecture in `docs/architecture/`; `/architecture` skill and a Stop hook keep the current doc updated after each feature |
-| 19 | 2026-12-06 | [Clerk webhook order](2026-12-06-clerk-webhook-order.md) | ✅ merged | #24 | 2026-12-08 | `user.created` and `user.updated` use Clerk's current user, so late or retried events can't overwrite newer data, and a `user.updated` before a failed `user.created` creates the row (and sends the signup emails); brief Clerk errors (429 with Retry-After, 5xx, network) retried in every Clerk call |
-| 20 | 2026-12-07 | [Remove load tests](2026-12-07-remove-load-tests.md) | ✅ merged | #31 (load-test fix #29 closed) | 2026-12-07 | Removes the k6 load tests; a flexible load test covering many services comes before deployment |
-| 21 | 2026-12-07 | [Email](2026-12-07-email.md) | ✅ merged | #26 | 2026-12-08 | Welcome email and new-signup notification through Resend (`@laneta/core/email`), 3s response limit and welcome retries; QStash dropped, testimonial deferred |
-| 22 | 2026-12-07 | [Resend webhook](2026-12-07-ResendWebhook&unsubscribeRoute.md) | ✅ merged | #55 (was #27, closed by the branch rename) | 2026-12-08 | `POST /api/webhooks/resend`: delivery events update `EmailLog` (statuses only forward, first open/click); hard bounces and complaints turn off email; Redis dedup by `svix-id` |
-| 23 | 2026-12-07 | [Watchlist](2026-12-07-watchlist.md) | 🟡 PR open | #28 | 2026-12-08 | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName`; step file on the `watchlist` branch |
-| 24 | 2026-12-07 | [Errors](2026-12-07-errors.md) | 🟡 PR open | #30 | 2026-12-08 | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths; step file on the `errors` branch |
-| 25 | 2026-12-07 | [Rewards points core](2026-12-07-rewards-points-core.md) | 🟡 PR open | #32 | 2026-12-08 | Single points writer, stations, referrals, 7 `/api/rewards` routes; step file on the `rewards-points-core` branch |
-| 26 | 2026-12-07 | [Admin core](2026-12-07-admin-core.md) | 🟡 PR open | #33 | 2026-12-08 | Admin users, role, ban, preferences, soft delete, stats, trends, audit log, search; step file on the `admin-core` branch |
-| 27 | 2026-12-07 | [Worker](2026-12-07-worker.md) | 🟡 PR open | #34 | 2026-12-08 | `apps/worker`: Socket.io server, realtime publisher, socket event types, cron and queue runners; step file on the `worker` branch |
-| 28 | 2026-12-08 | [Workflow: stacked branches](2026-12-08-workflow-stacking.md) | ✅ merged | #53 | 2026-12-08 | A branch may be stacked on another open PR's branch when it needs its code and the user approves; PR into `main` after the base merges (merge commit) |
-| 29 | 2026-12-08 | [Unsubscribe route](2026-12-08-unsubscribeRoute.md) | ✅ merged | #55, with the Resend webhook (was #54, closed) | 2026-12-08 | Email step 3: `POST /api/unsubscribe` with laneta-server's signed links; deleted users 404, missing preferences row created; merged into `ResendWebhook&unsubscribeRoute` |
-| 28 | 2026-12-09 | [Remove daily stats](2026-12-09-remove-daily-stats.md) | 🟡 draft PR (hold) | #60 | 2026-12-09 | Drops `DailyStats` and `TelegramDailyStats` (migration `20261209120000_remove_daily_stats`); hold until it's known whether the database is shared with laneta-server |
-| 30 | 2026-12-08 | [Email queue](2026-12-08-email-queue.md) | 🟡 PR open | #56 → `worker` (stacked on #34) | 2026-12-08 | BullMQ `email` queue in `@laneta/core`, consumer in `apps/worker`; step file on the `email-queue` branch |
-| 31 | 2026-12-08 | [Comments](2026-12-08-comments.md) | 🟡 PR open | #57 | 2026-12-08 | 7 comment routes, 396-entry whole-word banned-word filter, likes, reports, replies; step file on the `comments` branch |
-| 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
-| 33 | 2026-12-09 | [Onboarding Postman collection](2026-12-09-onboarding-postman.md) | 🔵 branch only | none | 2026-12-09 | Onboarding Newman collection in the repo, generated; new Clerk user per reset (soft delete); expectations match `main` (default amount, ignored time zones) |
+**Last updated:** 2026-12-09, branch `watchlist` (based on `main`).
+
+## Summary
+
+| Piece | In the code | Not started (target) |
+|---|---|---|
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, comments, support, all admin routes, other webhooks; `withErrors` |
+| `packages/db` | Prisma schema (33 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
+| `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `watchlist` | everything else |
 
 ## Timeline
 
