@@ -10,6 +10,7 @@
     "./rewards": "./src/rewards/index.ts",
     "./email": "./src/email/index.ts",
     "./email-events": "./src/email-events/index.ts",
+    "./tremendous": "./src/tremendous/index.ts",
     "./admin": "./src/admin/index.ts",
     "./email-templates": "./src/email-templates/index.ts",
     "./campaigns": "./src/campaigns/index.ts",
