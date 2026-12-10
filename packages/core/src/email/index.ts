@@ -12,3 +12,4 @@ export {
   type RewardDeliveredReward,
   type RewardDeliveredUser,
 } from "./reward-delivered";
+export { resendSender } from "./sender";
