@@ -14,9 +14,15 @@ export const dynamic = "force-dynamic";
  *
  * Responds `{ success, data: <order> }`, the order as laneta-server sent it plus
  * the redeem link, cost and dashboard link. An order that already exists is returned as it is.
- * Not ported yet: the audit log entry (comes with admin-core) and the admin socket event.
+ * Audit row `rewards.claim.approve_claim` (order id, amount, currency). Not ported yet: the admin socket event (worker).
  */
-export const POST = adminRoute("admin/rewards/approve-claim", { sensitive: true, requiresEnabled: true }, async ({ adminId, params }) => {
+export const POST = adminRoute("admin/rewards/approve-claim", { sensitive: true, requiresEnabled: true }, async ({ adminId, params, audit }) => {
   const { order } = await createOrderForClaim(claimId(params), adminId);
+  await audit({
+    action: "rewards.claim.approve_claim",
+    targetId: claimId(params),
+    targetType: "UserStation",
+    details: { tremendousOrderId: order.tremendousOrderId, amount: order.amount?.toString() ?? null, currency: order.currency ?? null },
+  });
   return Response.json({ success: true, data: decorateOrder(order) });
 });

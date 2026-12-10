@@ -1,5 +1,7 @@
 import type { Role } from "@laneta/db";
-import { noopRewardsAudit, type RewardsAudit } from "@laneta/core/rewards";
+import { recordAdminAction } from "@laneta/core/admin";
+import type { RewardsAudit } from "@laneta/core/rewards";
+import { auditIp } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 
@@ -10,11 +12,12 @@ type AdminUser = { id: string };
 type RouteContext = { params: Promise<Record<string, string | string[] | undefined>> };
 
 /**
- * The admin audit entry for each write. A no-op until admin-core (#33) is on
- * main; then: (tx, action) => recordAdminAction(tx, adminActor(req, auth), action).
+ * The admin audit entry for each write: an AuditLog row in the write's own
+ * transaction (admin id, client IP), so a change and its entry commit together.
  */
-export function rewardsAudit(_req: Request, _admin: AdminUser): RewardsAudit {
-  return noopRewardsAudit;
+export function rewardsAudit(req: Request, admin: AdminUser): RewardsAudit {
+  const actor = { adminId: admin.id, ipAddress: auditIp(req) };
+  return (tx, action) => recordAdminAction(tx, actor, action);
 }
 
 /**

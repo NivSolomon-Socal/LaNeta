@@ -11,10 +11,16 @@ export const dynamic = "force-dynamic";
  *
  * Changed from laneta-server: replaying an event that already took effect
  * changes nothing and sends nothing; the old replay re-sent the email.
- * Not ported yet: the audit log entry and the admin socket event.
+ * Audit row `rewards.webhook.replay` (event type and id). Not ported yet: the admin socket event (worker).
  */
-export const POST = adminRoute("admin/rewards/replay", { sensitive: true, requiresEnabled: true }, async ({ params }) => {
+export const POST = adminRoute("admin/rewards/replay", { sensitive: true, requiresEnabled: true }, async ({ params, audit }) => {
   const result = await replayWebhookEvent(claimId(params));
   if (result.handled.status === "applied") await notifyOrderChange(result.handled.outcome);
+  await audit({
+    action: "rewards.webhook.replay",
+    targetId: claimId(params),
+    targetType: "TremendousWebhookEvent",
+    details: { eventType: result.event.eventType, eventId: result.event.eventId },
+  });
   return Response.json({ success: true, data: result.event });
 });

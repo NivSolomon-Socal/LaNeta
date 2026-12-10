@@ -1,4 +1,7 @@
+import { recordAdminAction, type AdminAction } from "@laneta/core/admin";
 import { isTremendousEnabled, TremendousError } from "@laneta/core/tremendous";
+import { prisma } from "@laneta/db";
+import { adminRateLimitKey, auditIp } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
@@ -6,7 +9,8 @@ import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
 /**
  * Shared wrapper for the Tremendous admin routes under /api/admin/rewards
  * (laneta-server routes/adminRewards.js): admin or superadmin, optionally the
- * "sensitive" limit (10 a minute, counted per admin) and the TREMENDOUS_ENABLED
+ * "sensitive" limit (10 a minute, counted per admin in the `admin:<id>` bucket shared with
+ * the other admin actions) and the TREMENDOUS_ENABLED
  * switch, and one place that turns errors into `{ success: false, error }`.
  */
 export const ADMIN_ROLES = ["admin", "superadmin"] as const;
@@ -16,6 +20,13 @@ export interface AdminCall {
   /** The signed-in admin's id. */
   adminId: string;
   params: Record<string, string | string[]>;
+  /**
+   * Writes the AuditLog row for what the call just did. Call it after the
+   * Tremendous or database step succeeded. The step can't be rolled back with the
+   * row (the money has moved at Tremendous), so a failing audit write is logged and
+   * never turns a done payout into an error.
+   */
+  audit: (action: AdminAction) => Promise<void>;
 }
 
 interface Options {
@@ -70,13 +81,21 @@ export function adminRoute(route: string, options: Options, handler: (call: Admi
     if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
     let headers: Record<string, string> = {};
     if (options.sensitive) {
-      const limit = await checkRateLimit(req, RATE_LIMITS.sensitive, `user:${auth.user.id}`);
+      const limit = await checkRateLimit(req, RATE_LIMITS.sensitive, adminRateLimitKey(auth.user.id));
       if (limit.blocked) return limit.blocked;
       headers = limit.headers;
     }
     if (options.requiresEnabled && !isTremendousEnabled()) return withHeaders(tremendousDisabled(), headers);
     try {
-      const response = await handler({ req, adminId: auth.user.id, params: await ctx.params });
+      const actor = { adminId: auth.user.id, ipAddress: auditIp(req) };
+      const audit = async (action: AdminAction) => {
+        try {
+          await recordAdminAction(prisma, actor, action);
+        } catch (error) {
+          console.error(`[${route}] audit write failed:`, error);
+        }
+      };
+      const response = await handler({ req, adminId: auth.user.id, params: await ctx.params, audit });
       return withHeaders(response, headers);
     } catch (error) {
       return withHeaders(tremendousErrorResponse(error, route), headers);

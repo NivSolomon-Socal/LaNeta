@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-10, branch `tremendous` (merged with `main` after #33 and #32).
+**Last updated:** 2026-12-10, branch `admin-rewards` (based on `main` at `ef7f8c3`).
 
 ## Summary
 
@@ -110,7 +110,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent. Deliveries are deduplicated by `svix-id` in Redis (`lib/webhook-dedup.ts`: claimed as `processing` for 5 min, `done` for 24h once handled, released on a 500). A repeat of a handled delivery answers 200 `skipped: "duplicate"`; a repeat while the first attempt is still running answers 409 so Resend retries later; without Redis every delivery is handled | `email-events` |
 | `POST /api/webhooks/tremendous` | Signed webhook (`Tremendous-Webhook-Signature: sha256=<HMAC-SHA256 of the raw body>`, `TREMENDOUS_WEBHOOK_SECRET`, constant-time) | Order and reward events (real shape: `{ uuid, event, payload: { meta, resource }, created_utc }`, the order under `payload.meta`): the event is stored in `TremendousWebhookEvent` and applied **before** answering; statuses only move forward; an unknown order or an untracked event changes nothing; the player gets the delivered email once. 500 no secret, 401 `invalid signature`, 400 `malformed body`, 500 `Webhook handling failed` (storage or handler error, so Tremendous retries), 200 `{ received: true }` or `skipped: "duplicate"`. Not rate limited. The admin socket event waits for `apps/worker` | `tremendous` |
 
-Tremendous admin routes (`apps/api/app/api/admin/rewards/`, wrapper `lib/tremendous-admin.ts`), all `admin` or `superadmin` through `withRole`. *Limited* = the `sensitive` policy (10 a minute per admin); *gated* = 503 `tremendous_disabled` unless `TREMENDOUS_ENABLED` is exactly `true`. Errors: a `TremendousError` keeps its status (`{ success: false, error, details? }`), anything else is 500 `Internal server error`. `:id` is the claim (a `UserStation`). The audit log entry and the socket events are not ported yet (admin-core, `apps/worker`).
+Tremendous admin routes (`apps/api/app/api/admin/rewards/`, wrapper `lib/tremendous-admin.ts`), all `admin` or `superadmin` through `withRole`. *Limited* = the `sensitive` policy (10 a minute per admin, in the shared `admin:<id>` bucket); every successful action writes its `AuditLog` row after the Tremendous or database step (`audit` in `lib/tremendous-admin.ts`; a failing audit write is logged, never turns a done payout into an error); *gated* = 503 `tremendous_disabled` unless `TREMENDOUS_ENABLED` is exactly `true`. Errors: a `TremendousError` keeps its status (`{ success: false, error, details? }`), anything else is 500 `Internal server error`. `:id` is the claim (a `UserStation`). The audit log entry and the socket events are not ported yet (admin-core, `apps/worker`).
 
 | Route | Limited | Gated | Does | Core |
 |---|---|---|---|---|
@@ -150,7 +150,7 @@ Tremendous admin routes (`apps/api/app/api/admin/rewards/`, wrapper `lib/tremend
 
 Points are `Decimal(12,2)` in the database and JSON numbers in every response (`toPoints`).
 
-Admin rewards (`/api/admin/rewards`, `lib/rewards-admin.ts`): admin or superadmin only (401 / 403; no internal API key, as in laneta-server). Every write records an audit entry through a hook shaped like admin-core's `recordAdminAction`, a no-op until #33 is on `main`.
+Admin rewards (`/api/admin/rewards`, `lib/rewards-admin.ts`): admin or superadmin only (401 / 403; no internal API key, as in laneta-server). Every write records an `AuditLog` row through `recordAdminAction` (`rewardsAudit` in `lib/rewards-admin.ts`), inside the write's own transaction, with laneta-server's action names.
 
 | Route | What it does | Core |
 |---|---|---|

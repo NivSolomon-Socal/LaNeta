@@ -11,12 +11,18 @@ export const dynamic = "force-dynamic";
  *
  * Changed from laneta-server: a delivered order found here now fulfils the
  * station and emails the player, like the webhook (the old sync only wrote the status).
- * Not ported yet: the audit log entry and the admin socket event.
+ * Audit row `rewards.claim.resync` (order id, new status). Not ported yet: the admin socket event (worker).
  */
-export const POST = adminRoute("admin/rewards/resync", { sensitive: true, requiresEnabled: true }, async ({ params }) => {
+export const POST = adminRoute("admin/rewards/resync", { sensitive: true, requiresEnabled: true }, async ({ params, audit }) => {
   const order = await getOrderForClaim(claimId(params));
   if (!order) throw new TremendousError("No Tremendous order for this claim", 404);
   const outcome = await syncOrderStatus(order.tremendousOrderId);
   if (outcome) await notifyOrderChange(outcome);
+  await audit({
+    action: "rewards.claim.resync",
+    targetId: claimId(params),
+    targetType: "UserStation",
+    details: { tremendousOrderId: order.tremendousOrderId, newStatus: (outcome?.order ?? order).status },
+  });
   return Response.json({ success: true, data: outcome ? decorateOrder(outcome.order) : order });
 });
