@@ -4,6 +4,9 @@
 //   npx newman@6 run e2e/postman/sports.postman_collection.json \
 //     -e e2e/postman/laneta.postman_environment.example.json [--env-var baseUrl=http://localhost:4001]
 // The sports routes are public: no token or secret is needed.
+// The "Populate" folder: its first three requests are safe and always run. The two that really run the
+// accumulation on the service are opt-in, because they change its state: add
+//   --env-var runPopulate=true --env-var internalApiKey=<INTERNAL_API_KEY>
 // The "Cache and order" folder expects the cache on: set REDIS_URL in apps/api/.env.local and run Redis.
 //
 // It runs against the real sports service, so nothing here names a vendor, sport, league or event:
@@ -46,6 +49,13 @@ var lib = {
       if (message instanceof RegExp) pm.expect(body.error).to.match(message);
       else pm.expect(body.error).to.eql(message);
     });
+  },
+  // Opt-in requests (they change the service's state): skipped unless asked for.
+  optIn: function () {
+    if (pm.variables.get("runPopulate") !== "true" || !pm.variables.get("internalApiKey")) {
+      console.warn("skipped: set runPopulate=true and internalApiKey to run it");
+      pm.execution.skipRequest();
+    }
   },
   rawFeed: function () {
     lib.ok();
@@ -91,14 +101,14 @@ var lib = {
 const L = 'eval(pm.collectionVariables.get("lib"));';
 const api = (p) => `{{baseUrl}}${p}`;
 
-function req(name, path, { pre = "", test = "", method = "GET" } = {}) {
+function req(name, path, { pre = "", test = "", method = "GET", headers = [] } = {}) {
   return {
     name,
     event: [
       { listen: "prerequest", script: { exec: (L + "\n" + pre).split("\n") } },
       { listen: "test", script: { exec: (L + "\n" + test).split("\n") } },
     ],
-    request: { method, url: api(path), header: [] },
+    request: { method, url: api(path), header: headers },
   };
 }
 
@@ -453,13 +463,57 @@ pm.test("identical to the first answer", function () { pm.expect(lib.json()).to.
     ],
   },
   {
+    name: "Populate (POST /api/top-events/populate)",
+    item: [
+      req("Without a key or token → 401", "/api/top-events/populate", {
+        method: "POST",
+        test: `pm.test("401 with our error format", function () {
+  pm.response.to.have.status(401);
+  pm.expect(pm.response.json().success).to.eql(false);
+});
+pm.test("nothing ran: no accumulation result in the body", function () { pm.expect(pm.response.json()).to.not.have.property("hotGamesCount"); });`,
+      }),
+      req("With a wrong X-API-Key → 401", "/api/top-events/populate", {
+        method: "POST",
+        headers: [{ key: "X-API-Key", value: "not-the-key" }],
+        test: `pm.test("401 with our error format", function () {
+  pm.response.to.have.status(401);
+  pm.expect(pm.response.json().success).to.eql(false);
+});`,
+      }),
+      req("GET /api/top-events/populate → 405", "/api/top-events/populate", {
+        test: 'pm.test("405", function () { pm.response.to.have.status(405); });',
+      }),
+      req("POST with the internal key → runs the accumulation (opt-in, changes state)", "/api/top-events/populate", {
+        method: "POST",
+        headers: [{ key: "X-API-Key", value: "{{internalApiKey}}" }],
+        pre: "lib.optIn();",
+        test: `lib.ok();
+var body = lib.json();
+pm.test("answers with the run's result", function () {
+  if ("hotGamesCount" in body) pm.expect(body.hotGamesCount).to.be.a("number");
+  pm.expect(body).to.satisfy(function (b) { return "message" in b || "scheduler" in b || "_accumulation" in b; });
+});
+pm.test("no vendor or upstream message leaks", function () { pm.expect(JSON.stringify(body)).to.not.match(/upstreamMessage|stack/i); });`,
+      }),
+      req("…then top events still has unique hot games (opt-in)", "/api/top-events?days=7", {
+        pre: "lib.optIn();",
+        test: `var body = lib.topEvents();
+pm.test("no hot game twice", function () {
+  var ids = body.hotGames.map(function (g) { return String(g.id); });
+  pm.expect(new Set(ids).size).to.eql(ids.length);
+});`,
+      }),
+    ],
+  },
+  {
     name: "Methods",
     item: [
       req("POST /api/sports/list → 405", "/api/sports/list", {
         method: "POST",
         test: 'pm.test("405", function () { pm.response.to.have.status(405); });',
       }),
-      req("POST /api/top-events → 405 (populate is not ported)", "/api/top-events", {
+      req("POST /api/top-events → 405 (only /populate takes a POST)", "/api/top-events", {
         method: "POST",
         test: 'pm.test("405", function () { pm.response.to.have.status(405); });',
       }),

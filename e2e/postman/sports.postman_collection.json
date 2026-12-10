@@ -7,7 +7,7 @@
   "variable": [
     {
       "key": "lib",
-      "value": "\nvar lib = {\n  // The raw feed is XML turned into JSON: a list of one comes back as an object.\n  arr: function (x) { return Array.isArray(x) ? x : x == null ? [] : [x]; },\n  v: function (name) { return pm.collectionVariables.get(name); },\n  set: function (name, value) { pm.collectionVariables.set(name, value); },\n  json: function () { return pm.response.json(); },\n  needs: function () {\n    for (var i = 0; i < arguments.length; i++) {\n      if (!pm.collectionVariables.get(arguments[i])) {\n        console.warn(\"skipped: \" + arguments[i] + \" not found earlier in the run\");\n        pm.execution.skipRequest();\n        return;\n      }\n    }\n  },\n  ok: function () {\n    pm.test(\"200 with success: true\", function () {\n      pm.response.to.have.status(200);\n      pm.expect(pm.response.json().success).to.eql(true);\n    });\n  },\n  // Our error format exactly: { success: false, error } and nothing from upstream.\n  error: function (status, message) {\n    pm.test(status + \" \" + (message instanceof RegExp ? message : JSON.stringify(message)), function () {\n      pm.response.to.have.status(status);\n      var body = pm.response.json();\n      pm.expect(Object.keys(body).sort()).to.eql([\"error\", \"success\"]);\n      pm.expect(body.success).to.eql(false);\n      if (message instanceof RegExp) pm.expect(body.error).to.match(message);\n      else pm.expect(body.error).to.eql(message);\n    });\n  },\n  rawFeed: function () {\n    lib.ok();\n    pm.test(\"raw feed: data is an object\", function () { pm.expect(lib.json().data).to.be.an(\"object\"); });\n  },\n  neutralEvent: function (eventId) {\n    lib.ok();\n    var event = lib.json().data && lib.json().data.event;\n    pm.test(\"neutral event shape\", function () {\n      pm.expect(event).to.be.an(\"object\");\n      pm.expect(String(event.id)).to.eql(String(eventId));\n      pm.expect(event).to.include.all.keys(\"id\", \"name\", \"start_time\", \"sport\", \"league\", \"teams\", \"markets\");\n      pm.expect(event.markets).to.be.an(\"array\");\n    });\n    pm.test(\"every market has selections with decimal odds\", function () {\n      event.markets.forEach(function (m) {\n        pm.expect(m).to.include.all.keys(\"id\", \"type\", \"name\", \"selections\");\n        m.selections.forEach(function (s) {\n          pm.expect(s).to.include.all.keys(\"id\", \"name\", \"odds\");\n          if (s.odds !== null) pm.expect(s.odds).to.be.a(\"number\").and.to.be.above(1);\n        });\n      });\n    });\n    return event;\n  },\n  topEvents: function () {\n    lib.ok();\n    var body = lib.json();\n    pm.test(\"top events shape\", function () {\n      pm.expect(body).to.include.all.keys(\"vendor\", \"total\", \"days\", \"events\", \"byLeague\", \"hotGames\", \"leaguesSearched\", \"leaguesFailed\");\n      pm.expect(body.events).to.be.an(\"array\");\n      pm.expect(body.hotGames).to.be.an(\"array\");\n      pm.expect(body.byLeague).to.be.an(\"object\");\n      pm.expect(body.total).to.eql(body.events.length);\n    });\n    pm.test(\"every event has id, name, start_time, league\", function () {\n      body.events.forEach(function (e) { pm.expect(e).to.include.all.keys(\"id\", \"name\", \"start_time\", \"league\"); });\n    });\n    return body;\n  }\n};"
+      "value": "\nvar lib = {\n  // The raw feed is XML turned into JSON: a list of one comes back as an object.\n  arr: function (x) { return Array.isArray(x) ? x : x == null ? [] : [x]; },\n  v: function (name) { return pm.collectionVariables.get(name); },\n  set: function (name, value) { pm.collectionVariables.set(name, value); },\n  json: function () { return pm.response.json(); },\n  needs: function () {\n    for (var i = 0; i < arguments.length; i++) {\n      if (!pm.collectionVariables.get(arguments[i])) {\n        console.warn(\"skipped: \" + arguments[i] + \" not found earlier in the run\");\n        pm.execution.skipRequest();\n        return;\n      }\n    }\n  },\n  ok: function () {\n    pm.test(\"200 with success: true\", function () {\n      pm.response.to.have.status(200);\n      pm.expect(pm.response.json().success).to.eql(true);\n    });\n  },\n  // Our error format exactly: { success: false, error } and nothing from upstream.\n  error: function (status, message) {\n    pm.test(status + \" \" + (message instanceof RegExp ? message : JSON.stringify(message)), function () {\n      pm.response.to.have.status(status);\n      var body = pm.response.json();\n      pm.expect(Object.keys(body).sort()).to.eql([\"error\", \"success\"]);\n      pm.expect(body.success).to.eql(false);\n      if (message instanceof RegExp) pm.expect(body.error).to.match(message);\n      else pm.expect(body.error).to.eql(message);\n    });\n  },\n  // Opt-in requests (they change the service's state): skipped unless asked for.\n  optIn: function () {\n    if (pm.variables.get(\"runPopulate\") !== \"true\" || !pm.variables.get(\"internalApiKey\")) {\n      console.warn(\"skipped: set runPopulate=true and internalApiKey to run it\");\n      pm.execution.skipRequest();\n    }\n  },\n  rawFeed: function () {\n    lib.ok();\n    pm.test(\"raw feed: data is an object\", function () { pm.expect(lib.json().data).to.be.an(\"object\"); });\n  },\n  neutralEvent: function (eventId) {\n    lib.ok();\n    var event = lib.json().data && lib.json().data.event;\n    pm.test(\"neutral event shape\", function () {\n      pm.expect(event).to.be.an(\"object\");\n      pm.expect(String(event.id)).to.eql(String(eventId));\n      pm.expect(event).to.include.all.keys(\"id\", \"name\", \"start_time\", \"sport\", \"league\", \"teams\", \"markets\");\n      pm.expect(event.markets).to.be.an(\"array\");\n    });\n    pm.test(\"every market has selections with decimal odds\", function () {\n      event.markets.forEach(function (m) {\n        pm.expect(m).to.include.all.keys(\"id\", \"type\", \"name\", \"selections\");\n        m.selections.forEach(function (s) {\n          pm.expect(s).to.include.all.keys(\"id\", \"name\", \"odds\");\n          if (s.odds !== null) pm.expect(s.odds).to.be.a(\"number\").and.to.be.above(1);\n        });\n      });\n    });\n    return event;\n  },\n  topEvents: function () {\n    lib.ok();\n    var body = lib.json();\n    pm.test(\"top events shape\", function () {\n      pm.expect(body).to.include.all.keys(\"vendor\", \"total\", \"days\", \"events\", \"byLeague\", \"hotGames\", \"leaguesSearched\", \"leaguesFailed\");\n      pm.expect(body.events).to.be.an(\"array\");\n      pm.expect(body.hotGames).to.be.an(\"array\");\n      pm.expect(body.byLeague).to.be.an(\"object\");\n      pm.expect(body.total).to.eql(body.events.length);\n    });\n    pm.test(\"every event has id, name, start_time, league\", function () {\n      body.events.forEach(function (e) { pm.expect(e).to.include.all.keys(\"id\", \"name\", \"start_time\", \"league\"); });\n    });\n    return body;\n  }\n};"
     }
   ],
   "item": [
@@ -2234,6 +2234,178 @@
       ]
     },
     {
+      "name": "Populate (POST /api/top-events/populate)",
+      "item": [
+        {
+          "name": "Without a key or token → 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"401 with our error format\", function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().success).to.eql(false);",
+                  "});",
+                  "pm.test(\"nothing ran: no accumulation result in the body\", function () { pm.expect(pm.response.json()).to.not.have.property(\"hotGamesCount\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/top-events/populate",
+            "header": []
+          }
+        },
+        {
+          "name": "With a wrong X-API-Key → 401",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"401 with our error format\", function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().success).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/top-events/populate",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "not-the-key"
+              }
+            ]
+          }
+        },
+        {
+          "name": "GET /api/top-events/populate → 405",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  ""
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"405\", function () { pm.response.to.have.status(405); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/top-events/populate",
+            "header": []
+          }
+        },
+        {
+          "name": "POST with the internal key → runs the accumulation (opt-in, changes state)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.optIn();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.ok();",
+                  "var body = lib.json();",
+                  "pm.test(\"answers with the run's result\", function () {",
+                  "  if (\"hotGamesCount\" in body) pm.expect(body.hotGamesCount).to.be.a(\"number\");",
+                  "  pm.expect(body).to.satisfy(function (b) { return \"message\" in b || \"scheduler\" in b || \"_accumulation\" in b; });",
+                  "});",
+                  "pm.test(\"no vendor or upstream message leaks\", function () { pm.expect(JSON.stringify(body)).to.not.match(/upstreamMessage|stack/i); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/top-events/populate",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{internalApiKey}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "…then top events still has unique hot games (opt-in)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "lib.optIn();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "var body = lib.topEvents();",
+                  "pm.test(\"no hot game twice\", function () {",
+                  "  var ids = body.hotGames.map(function (g) { return String(g.id); });",
+                  "  pm.expect(new Set(ids).size).to.eql(ids.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/top-events?days=7",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
       "name": "Methods",
       "item": [
         {
@@ -2265,7 +2437,7 @@
           }
         },
         {
-          "name": "POST /api/top-events → 405 (populate is not ported)",
+          "name": "POST /api/top-events → 405 (only /populate takes a POST)",
           "event": [
             {
               "listen": "prerequest",
