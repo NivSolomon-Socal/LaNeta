@@ -7,16 +7,17 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `remove-daily-stats` (based on `main` at `ddd457f`).
+**Last updated:** 2026-12-10, branch `sports` (#10, with `top-events` #66 merged in at `f24f0a1`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | sports, top events, rewards, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
-| `packages/db` | Prisma schema (32 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events) | everything else |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, watchlist, comments, support, other admin routes, other webhooks; `withErrors` |
+| `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription seed, test-DB setup | — |
+| `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `odds-watchlist` (odds-movement check and email) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
+| `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL, Redis | — |
@@ -26,12 +27,13 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks<br/>proxy.ts: rate limit /api/*]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: rate limit /api/*]
     end
     subgraph packages
       CORE[@laneta/core<br/>users · onboarding · profile · email · email-events]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
+      SPORTSPKG[@laneta/sports<br/>provider contract · vendor registry]
     end
   end
 
@@ -47,6 +49,8 @@ flowchart TB
   CORE -- emails.send · idempotency key --> RESEND[Resend]
   API --> REDISPKG
   REDISPKG -- RESP --> REDIS[(Redis)]
+  API --> SPORTSPKG
+  SPORTSPKG -- HTTPS · X-API-Key · ?vendor= --> SPORTSSVC[La Neta sports service]
 ```
 
 ## Tooling
@@ -64,7 +68,7 @@ flowchart TB
 
 ## apps/api
 
-Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@clerk/backend` 3.34, `svix` 2.11 (Resend webhook signatures).
+Next.js **16.4.6**, React 19, route handlers under `app/api/`. Dev and start on port **4000**. `reactStrictMode`, `poweredByHeader: false`. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@laneta/sports`, `@clerk/backend` 3.34, `svix` 2.11 (Resend webhook signatures).
 
 ### Route wrappers (`lib/auth.ts`)
 
@@ -105,6 +109,14 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `POST /api/unsubscribe` | Public, signed link token (`UNSUBSCRIBE_SECRET`) | The link in every email's footer (via the client's `/unsubscribe` page). Body `{ uid, token }`; token = laneta-server's hex HMAC-SHA256 of the user id. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` (`oddsAlerts` stays, as before); creates the preferences row if missing. 400 missing / non-string fields or non-JSON body, 403 invalid token, 404 unknown or `DELETED` user, 200 `{ success: true }`, 500 on errors (incl. no secret). General rate limit applies | `email` |
 | `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync, from the user Clerk has now (not the payload); a `user.updated` that finds no row creates it. Whichever event creates the row sends the signup emails (welcome + team notification), waiting at most 3s (`SIGNUP_EMAIL_WAIT_MS`) before answering; what is still sending finishes in the background. An email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users`, `email` |
 | `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent. Deliveries are deduplicated by `svix-id` in Redis (`lib/webhook-dedup.ts`: claimed as `processing` for 5 min, `done` for 24h once handled, released on a 500). A repeat of a handled delivery answers 200 `skipped: "duplicate"`; a repeat while the first attempt is still running answers 409 so Resend retries later; without Redis every delivery is handled | `email-events` |
+| `GET /api/admin/hot-games?search=&sport=&page=&limit=&vendor=` | `admin` / `superadmin` role, or `X-API-Key` | The sports service's hot games, filtered, sorted by score and paged, with `metadata`, `sports` and the service's accumulation info (`lib/admin-hot-games.ts`) | — |
+| `POST /api/admin/hot-games/trigger` | `admin` / `superadmin` role, or `X-API-Key`; 10 per minute | Starts a hot-game alert run through `setHotGameAlertTrigger` (`lib/hot-game-alert-trigger.ts`): 409 while running, `hot_games.trigger` in `AuditLog`. **501 until `apps/worker` registers a trigger** | `AuditLog` |
+| `GET /api/top-events?vendor=&days=&timezone=&odds=&ai=` | Public | Upcoming events for the vendor's priority leagues plus AI-picked hot games (neutral format). `days` clamped to 1-7; unknown `timezone` 400, any spelling of a zone read as its canonical one; 20 a minute per IP | — (`@laneta/sports`) |
+| `POST /api/top-events/populate?vendor=` | `admin` / `superadmin` role, or `X-API-Key`; 10 a minute | Runs the hot-game accumulation now and answers when it has finished (`scheduler`, `hotGamesCount`, `_accumulation`); 409 while a run is going; 501 for a vendor whose provider can't. laneta-server only rate-limited it | — (`@laneta/sports`) |
+| `GET /api/sports/event/:eventId/markets?vendor=&search=` | Public | An event's markets (neutral format) | — (`@laneta/sports`) |
+| `GET /api/sports/list`, `/:sportCode`, `/:sportCode/:leagueId`, `/market-types/:sportCode` (alias `/odds-types/:sportCode`), `/match-markets/:sportCode?marketType=`, `/event/:eventId/odds?marketType=` | Public | The vendor's raw feed. 404 for an unknown sport, league, event or market type; 200 with `SBClass: []` for a sport with no events; 501 if the provider has no raw feed | — (`@laneta/sports`) |
+
+Sports routes (`lib/sports.ts`): `?vendor=` is optional and case-insensitive (default `SPORTS_DEFAULT_VENDOR`, else the first configured vendor; unknown 400). `?mktSort=` still works as the old name of `?marketType=`. Path and query values are validated before they reach upstream URLs. Upstream 401/403 → 502; 429, timeout or unreachable → 503 with `Retry-After`; missing config → 503. With `REDIS_URL` set, answers are cached with laneta-server's rules (see `@laneta/sports`); events for a sport or league come back soonest first.
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event.
 
@@ -121,6 +133,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/profile` | `validateProfileUpdate`, `updateProfile` (one transaction, database writes only), `clerkNameUpdate`, `validateTracking`, `saveTracking`, `toggleAlerts` |
 | `@laneta/core/email` | `sendSignupEmails` (never throws; optional `waitMs` cutoff, later emails reported `"pending"`), `sendWelcomeEmail` (writes `EmailLog` queued → sent / failed, only while the row is still `queued`, so a status the Resend webhook recorded first is kept; retries network, timeout, 5xx and rate-limit failures: 3 attempts of 5s max, ~1s/~3s backoff, same row and idempotency key), `SIGNUP_EMAIL_WAIT_MS`, `DEFAULT_RETRY`, `sendNewUserAdminNotification` (one attempt, 5s max), `EmailSender` (Resend by default, replaceable in tests), `EmailSendError`, `EmailConfigError`, `unsubscribeUser` (token check, `ACTIVE` users only, upserts preferences; `invalid_token` / `not_found` / `unsubscribed`), `UNSUBSCRIBE_PREFERENCES`. Internal: laneta-server's templates and layout, `EmailTemplate` subject overrides, HMAC unsubscribe tokens (same as laneta-server). Idempotency keys `welcome:<userId>`, `admin_new_user:<userId>` |
 | `@laneta/core/email-events` | `applyResendEmailEvent` (zod-checked payload → `applied` / `skipped` / `ignored`; conditional writes, safe to repeat) |
+| `@laneta/core/odds-watchlist` | Watchlist odds-movement alerts (laneta-server `oddsWatchlistScheduler`, `sendOddsMovementEmail`). `checkOddsWatchlist(deps)`: watched games not started (5000 at most, `ACTIVE` users); per event, 3 at a time, `fetchOdds(eventId, marketType)` (market type by sport, MRES by default), a snapshot stored, compared with the previous one; notifies when a price moves by 0.15 or more (absolute decimal odds, with float tolerance) or crosses the user's target (the target message wins), unless `oddsAlerts` is off; offline users get one email with all their movements (`sendEmail`); snapshots over 24 h and watched games over 24 h past their start are deleted. `notify`, `fetchOdds` and `sendEmail` are injected: the cron job, the socket and the email queue are in `apps/worker`, not wired yet. `extractSelections` reads the raw feed shape. `sendOddsMovementEmail(user, movements, { enqueue })`: `resolveSubject("odds_movement_alert")`, a `queued` `EmailLog`, one queued email with unsubscribe headers (row `failed` if queuing throws); `oddsMovementAlertContent`, `oddsToAmount` (what a $1,000 stake returns) |
 
 ### @laneta/redis
 
@@ -134,17 +147,35 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 
 Tests run against a real local Redis in DB 15 and refuse any other DB.
 
+### @laneta/sports
+
+No runtime dependencies. Exports from `.`: the `SportsProvider` contract (required `topEvents` and `eventMarkets` in a neutral format, optional raw `feed`), `createSportsRegistry` and `parseVendors` (configured vendor ids → providers, each built once), `SportsError`, `SportsConfigError`, and the first provider, the La Neta sports service (`createSportsServiceClient`, `createSportsServiceProvider`: `X-API-Key` and `?vendor=` on every call, 15 s timeout, 60 s for top events; sport and league events sorted soonest first). No vendor names in code.
+
+**Odds-feed provider and top-events pipeline** (`odds-feed/`, `top-events/`; one runtime dependency, `xml2js`). For vendors in `SPORTS_FEED_VENDORS` the provider reads the XML odds feed itself, as laneta-server did, instead of the sports service: `createOddsFeedClient` (`GET <SPORTS_FEED_URL>/odds_feed?key=<operation>`, 10 s, XML to JSON with laneta-server's parser options), `createOddsFeed` (the six raw-feed routes; unknown sport, league or event is a 404, a real sport with no events an empty sport), `createOddsFeedProvider` (`topEvents`, `eventMarkets`, `populate`). The pipeline is laneta-server's `services/topEvents/*` with the feed, the model and the store injected: priority leagues and per-sport market types, `extractUpcomingEvents` (window, priority, women's filter), `rankHotGames` (model call injected; `createChatCompleter` for an OpenAI-style API, default "sonar-pro", 60 s; any failure falls back to the first events), `enrichHotGamesWithOdds` (3 at a time), `createTopEventsPipeline` (`fetchTopEvents`, `refreshEventIds`, accumulated games in `<prefix>hot-games:accumulated` for 7 days, `runAccumulation`: 3-7 days ahead, 10 picks a run, `buildTopEventsResponse`) and `createTopEventsRunner` (one run at a time, last result). The cron (`ACCUMULATION_CRON`: Monday and Thursday 09:00 Mexico City) is for `apps/worker`. Top events and event markets from this provider are answered in the sports service's format (`neutral.ts`: events `id, name, league, sport, start_time, league_key, region, priority, is_womens`; hot games with `odds_available` and `markets`; markets `id, type, name, group, order, line, selections[{ id, name, odds, team_id }]`; `leaguesFailed` is a count; `byLeague` labels name the sport), checked by `topEventsProblems` / `eventMarketsProblems` against real service responses kept as fixtures in `odds-feed/__fixtures__`. laneta-server's own names (`event_id`, `league_name`, `sport_code`, `event_start_time`) are not in the output. Not in the feed, so derived or null: `region`, `team_id` and `is_live` (best effort), `teams` (split from the event name), `league_key` (slug of the league name), market `order`/`line`. Outgoing calls: the feed client retries a network error, 429, 502, 503 or 504 twice (300 ms, 600 ms, or the feed's `Retry-After` up to 3 s; never a timeout, 400, 403, 404 or 500); a 429 that doesn't clear is our 503 with `Retry-After`. The model call retries once (1 s, `Retry-After` up to 10 s) before ranking falls back to the first events. League feeds run 4 at a time, odds 3.
+
+`withSportsCache(provider, { vendor, store })` caches with laneta-server's rules; `apps/api/lib/sports.ts` uses it with `RedisCache` when `REDIS_URL` is set (no cache otherwise). The store is any object with `getJson` / `setJson` / `ttl`.
+
+| Operation | Cached | TTL | Key |
+|---|---|---|---|
+| events for a sport / league, event odds | yes; answer gets `cache: { cached, ttl, ttlMinutes, ttlSeconds }` | 180 s | `sports:<vendor>:<operation>:<base64 of sorted params>` |
+| event markets | yes, without `search`; the 2+ character name filter runs on every answer | 180 s | same |
+| top events | the whole answer, returned as stored; one provider call per key at a time, other requests wait for it (per process) | 900 s | `top-events-response:<vendor>:days:<d>:odds:<bool>:ai:<bool>:tz:<tz>` (the zone in its canonical spelling, so every spelling shares one entry) (`ai` is in the key so an answer without hot games isn't served to a request that wants them) |
+| sports list, market types, match markets | no | — | — |
+
+Writes are fire and forget; errors are never cached.
+
 ### @laneta/db
 
 - Prisma **7.10.1**, generator `prisma-client` → `src/generated/prisma`, preview feature `partialIndexes`, provider `postgresql`.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
 - Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (subscription rows, `prisma/seed.ts`), `db:studio`.
-- **32 models, 25 enums, 32 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- **32 models, 25 enums, 33 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
 | `20260922090000_add_user_clickid_index` | Index on `User.clickId` |
+| `20261210100000_remove_email_log_recipient` | Drops `EmailLog.recipient`: the log no longer stores the address (the row has `userId`; the address lives on `User`) |
 | `20261203090000_remove_reports_support` | Drops `Report`, `SupportTicket`, `SupportMessage` and their enums |
 | `20261203120000_add_user_status` | `User.status` (`ACTIVE` / `DELETED`) for soft delete |
 | `20261203130000_points_and_price_to_decimal` | Points `Decimal(12,2)`, price `Decimal(10,2)` |
@@ -171,7 +202,7 @@ Every query by email must filter on `status`.
 | Store | Status | Used by |
 |---|---|---|
 | PostgreSQL | In use (local `laneta_dev` / `laneta_test`) | `@laneta/db` |
-| Redis | In use when `REDIS_URL` is set; optional (the API works without it) | `@laneta/redis`: rate limits, cache; Resend webhook dedup (`webhook:svix:<id>`) |
+| Redis | In use when `REDIS_URL` is set; optional (the API works without it) | `@laneta/redis`: rate limits, cache; Resend webhook dedup (`webhook:svix:<id>`); sports answers (`sports:*`, `top-events-response:*`) |
 
 ## External services
 
@@ -180,7 +211,9 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
-| Sportsbooks / sports service, Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
+| Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
+| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -200,9 +233,12 @@ Every query by email must filter on `status`.
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
-| `REDIS_URL` | api, redis | Redis for rate limits, the cache and webhook dedup; optional |
+| `REDIS_URL` | api, redis | Redis for rate limits, the cache (incl. sports answers) and webhook dedup; optional |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `TEST_REDIS_URL` | redis (tests) | Test Redis; must use DB 15 |
+| `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; the key is server-side only. Not needed when every vendor is in `SPORTS_FEED_VENDORS` |
+| `SPORTS_FEED_VENDORS`, `SPORTS_FEED_URL`, `PERPLEXITY_API_KEY` | api | Optional: vendors read from the odds feed directly, its URL, and the key for ranking hot games (without it, the first events by priority) |
+| `SPORTS_VENDORS`, `SPORTS_DEFAULT_VENDOR` | api | Comma-separated vendor ids offered; the default for requests without `?vendor=` |
 
 ## Deployment and CI
 
@@ -214,7 +250,6 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 
 | PR | Branch | Adds |
 |---|---|---|
-| #10 | `sports` | `@laneta/sports` (provider contract, vendor registry, sports-service client), `/api/sports/*`, `GET /api/top-events` |
 | #28 | `watchlist` | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName` |
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
 | #32 | `rewards-points-core` | Single points writer, stations, referrals, 7 `/api/rewards` routes |
@@ -226,7 +261,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withErrors` | Not started |
-| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters begin in `sports` #10 as `@laneta/sports`) |
+| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters (begin in `sports` #10 as `@laneta/sports`), support, notifications/audit | Not started |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |

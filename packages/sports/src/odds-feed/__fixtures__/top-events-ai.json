@@ -1,0 +1,242 @@
+{
+ "success": true,
+ "vendor": "vendor-a",
+ "total": 6,
+ "leaguesSearched": "Liga mx (football), NFL (american_football), NBA (basketball)",
+ "days": 7,
+ "leaguesFailed": 3,
+ "events": [
+  {
+   "id": "34406241",
+   "name": "Cruz Azul v Guadalajara Chivas",
+   "start_time": "2026-12-11T02:00:00Z",
+   "sport": "football",
+   "league": "Liga MX",
+   "league_key": "liga_mx",
+   "region": null,
+   "priority": 1,
+   "is_womens": false
+  },
+  {
+   "id": "34406226",
+   "name": "Guadalajara Chivas v Cruz Azul",
+   "start_time": "2026-12-14T02:07:00Z",
+   "sport": "football",
+   "league": "Liga MX",
+   "league_key": "liga_mx",
+   "region": null,
+   "priority": 1,
+   "is_womens": false
+  },
+  {
+   "id": "34322966",
+   "name": "Minnesota Vikings @ New England Patriots",
+   "start_time": "2026-12-11T01:15:00Z",
+   "sport": "american_football",
+   "league": "NFL",
+   "league_key": "nfl",
+   "region": null,
+   "priority": 3,
+   "is_womens": false
+  },
+  {
+   "id": "34322963",
+   "name": "Denver Broncos @ New York Jets",
+   "start_time": "2026-12-13T18:00:00Z",
+   "sport": "american_football",
+   "league": "NFL",
+   "league_key": "nfl",
+   "region": null,
+   "priority": 3,
+   "is_womens": false
+  },
+  {
+   "id": "34409295",
+   "name": "New York Knicks @ Charlotte Hornets",
+   "start_time": "2026-12-11T00:00:00Z",
+   "sport": "basketball",
+   "league": "NBA",
+   "league_key": "nba",
+   "region": null,
+   "priority": 8,
+   "is_womens": false
+  },
+  {
+   "id": "34409296",
+   "name": "Indiana Pacers @ Washington Wizards",
+   "start_time": "2026-12-11T00:00:00Z",
+   "sport": "basketball",
+   "league": "NBA",
+   "league_key": "nba",
+   "region": null,
+   "priority": 8,
+   "is_womens": false
+  }
+ ],
+ "byLeague": {
+  "Liga mx (football)": [
+   {
+    "id": "34406241",
+    "name": "Cruz Azul v Guadalajara Chivas",
+    "start_time": "2026-12-11T02:00:00Z",
+    "sport": "football",
+    "league": "Liga MX",
+    "league_key": "liga_mx",
+    "region": null,
+    "priority": 1,
+    "is_womens": false
+   },
+   {
+    "id": "34406226",
+    "name": "Guadalajara Chivas v Cruz Azul",
+    "start_time": "2026-12-14T02:07:00Z",
+    "sport": "football",
+    "league": "Liga MX",
+    "league_key": "liga_mx",
+    "region": null,
+    "priority": 1,
+    "is_womens": false
+   }
+  ],
+  "NFL (american_football)": [
+   {
+    "id": "34322966",
+    "name": "Minnesota Vikings @ New England Patriots",
+    "start_time": "2026-12-11T01:15:00Z",
+    "sport": "american_football",
+    "league": "NFL",
+    "league_key": "nfl",
+    "region": null,
+    "priority": 3,
+    "is_womens": false
+   },
+   {
+    "id": "34322963",
+    "name": "Denver Broncos @ New York Jets",
+    "start_time": "2026-12-13T18:00:00Z",
+    "sport": "american_football",
+    "league": "NFL",
+    "league_key": "nfl",
+    "region": null,
+    "priority": 3,
+    "is_womens": false
+   }
+  ],
+  "NBA (basketball)": [
+   {
+    "id": "34409295",
+    "name": "New York Knicks @ Charlotte Hornets",
+    "start_time": "2026-12-11T00:00:00Z",
+    "sport": "basketball",
+    "league": "NBA",
+    "league_key": "nba",
+    "region": null,
+    "priority": 8,
+    "is_womens": false
+   },
+   {
+    "id": "34409296",
+    "name": "Indiana Pacers @ Washington Wizards",
+    "start_time": "2026-12-11T00:00:00Z",
+    "sport": "basketball",
+    "league": "NBA",
+    "league_key": "nba",
+    "region": null,
+    "priority": 8,
+    "is_womens": false
+   }
+  ]
+ },
+ "hotGames": [
+  {
+   "id": "34406241",
+   "name": "Cruz Azul v Guadalajara Chivas",
+   "start_time": "2026-12-10T21:00:00Z",
+   "sport": "football",
+   "league": "Liga MX",
+   "league_key": "liga_mx",
+   "region": null,
+   "rank": 1,
+   "excitement_score": 99,
+   "reason": "This is the first leg of the Liga MX Apertura 2026 final, the first final meeting between these clubs in the short-tournament era. Cruz Azul finished second wit",
+   "selected_at": "2026-12-07T12:00:10.345Z",
+   "odds_available": true,
+   "markets": [
+    {
+     "id": "972454259",
+     "type": "match_result",
+     "name": "Full Time Result",
+     "selections": [
+      {
+       "id": "MzEzMzMxNDYyNToxMjIvMTAwOjow",
+       "name": "Cruz Azul",
+       "odds": 2.22,
+       "win_probability": 45.05
+      },
+      {
+       "id": "MzEzMzMxNDYyNDoyMy8xMDo6MA",
+       "name": "Draw",
+       "odds": 3.3,
+       "win_probability": 30.3
+      },
+      {
+       "id": "MzEzMzMxNDYyMzo5LzQ6OjA",
+       "name": "Guadalajara Chivas",
+       "odds": 3.25,
+       "win_probability": 30.77
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "34322966",
+   "name": "Minnesota Vikings @ New England Patriots",
+   "start_time": "2026-12-11T01:15:00Z",
+   "sport": "american_football",
+   "league": "NFL",
+   "league_key": "nfl",
+   "region": null,
+   "rank": 2,
+   "excitement_score": 76,
+   "reason": "Minnesota enter at 8-3, third in the NFC North and tied with Detroit, while New England are 6-5, making this a significant playoff-position matchup. Market data",
+   "selected_at": "2026-12-05T00:00:05.553Z",
+   "odds_available": true,
+   "markets": [
+    {
+     "id": "969172482",
+     "type": "match_result",
+     "name": "Money Line",
+     "selections": [
+      {
+       "id": "MzEyMzA5NDQzNDo0My8xMDA6OjA",
+       "name": "Minnesota Vikings",
+       "odds": 1.43,
+       "win_probability": 69.93
+      },
+      {
+       "id": "MzEyMzA5NDQzMzoxOTgvMTAwOjow",
+       "name": "New England Patriots",
+       "odds": 2.98,
+       "win_probability": 33.56
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "hotGamesCount": 2,
+ "_accumulation": {
+  "lastUpdated": "2026-12-09T12:00:05.197Z",
+  "earliestGame": "2026-12-10T21:00:00Z",
+  "latestGame": "2026-12-15T01:15:00Z",
+  "message": "49 games accumulated, selected 2+ days before event"
+ },
+ "cache": {
+  "cached": false,
+  "ttl": 0,
+  "ttlHours": 0,
+  "ttlMinutes": 0
+ },
+ "fallbackUsed": false
+}

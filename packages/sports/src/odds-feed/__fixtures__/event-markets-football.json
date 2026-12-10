@@ -1,0 +1,136 @@
+{
+ "success": true,
+ "vendor": "vendor-a",
+ "data": {
+  "event": {
+   "id": "34406241",
+   "name": "Cruz Azul v Guadalajara Chivas",
+   "start_time": "2026-12-11T02:00:00Z",
+   "sport": "football",
+   "league": "Liga MX",
+   "league_key": "liga_mx",
+   "region": "Mexico",
+   "is_live": false,
+   "teams": [
+    {
+     "id": "850",
+     "name": "Cruz Azul",
+     "short_name": "Cruz Azul"
+    },
+    {
+     "id": "378",
+     "name": "Guadalajara Chivas",
+     "short_name": "Guadalajara Chivas"
+    }
+   ],
+   "markets": [
+    {
+     "id": "972454259",
+     "type": "match_result",
+     "name": "Full Time Result",
+     "group": "MRES",
+     "order": 10,
+     "line": null,
+     "selections": [
+      {
+       "id": "MzEzMzMxNDYyNToxMjIvMTAwOjow",
+       "name": "Cruz Azul",
+       "odds": 2.22,
+       "team_id": "850"
+      },
+      {
+       "id": "MzEzMzMxNDYyNDoyMy8xMDo6MA",
+       "name": "Draw",
+       "odds": 3.3,
+       "team_id": null
+      },
+      {
+       "id": "MzEzMzMxNDYyMzo5LzQ6OjA",
+       "name": "Guadalajara Chivas",
+       "odds": 3.25,
+       "team_id": "378"
+      }
+     ]
+    },
+    {
+     "id": "972461846",
+     "type": "other",
+     "name": "Over/Under Total Goals",
+     "group": "HCTG",
+     "order": 360,
+     "line": "+2.5",
+     "selections": [
+      {
+       "id": "MzEzMzM0MjI4NjoxMS8xMDoxMDow",
+       "name": "Over",
+       "odds": 2.1,
+       "team_id": null
+      },
+      {
+       "id": "MzEzMzM0MjI4Nzo3LzEwOjEwOjA",
+       "name": "Under",
+       "odds": 1.7,
+       "team_id": null
+      }
+     ]
+    },
+    {
+     "id": "972461844",
+     "type": "other",
+     "name": "Over/Under Total Goals",
+     "group": "HCTG",
+     "order": 360,
+     "line": "+0.5",
+     "selections": [
+      {
+       "id": "MzEzMzM0MjI4MjoxLzE0OjI6MA",
+       "name": "Over",
+       "odds": 1.071,
+       "team_id": null
+      },
+      {
+       "id": "MzEzMzM0MjI4Mzo3LzE6Mjow",
+       "name": "Under",
+       "odds": 8,
+       "team_id": null
+      }
+     ]
+    },
+    {
+     "id": "972454372",
+     "type": "other",
+     "name": "Resultado Final (Tiempo Regular) - Momios mejorados",
+     "group": "MR12",
+     "order": 12,
+     "line": null,
+     "selections": [
+      {
+       "id": "MzEzMzMxNTA1MToxMjYvMTAwOjow",
+       "name": "Cruz Azul",
+       "odds": 2.26,
+       "team_id": "850"
+      },
+      {
+       "id": "MzEzMzMxNTA1MjoxMi81Ojow",
+       "name": "Draw",
+       "odds": 3.4,
+       "team_id": null
+      },
+      {
+       "id": "MzEzMzMxNTA1MzoxMi81Ojow",
+       "name": "Guadalajara Chivas",
+       "odds": 3.4,
+       "team_id": "378"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "cache": {
+  "cached": false,
+  "ttl": 180,
+  "ttlMinutes": 3,
+  "ttlSeconds": 0
+ }
+}

@@ -19,6 +19,11 @@ export const RATE_LIMITS = {
   general: { name: "general", limit: 100, windowSeconds: 60 },
   /** Profile changes and admin actions. */
   sensitive: { name: "sensitive", limit: 10, windowSeconds: 60 },
+  /**
+   * GET /api/top-events: a cold answer takes ~30 s and every option combination
+   * is its own cache entry, so it counts below the general limit.
+   */
+  topEvents: { name: "top-events", limit: 20, windowSeconds: 60 },
   /** Expensive endpoints (e.g. regenerating top events). */
   strict: { name: "strict", limit: 2, windowSeconds: 60 * 60 },
 } as const satisfies Record<string, RateLimitPolicy>;

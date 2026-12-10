@@ -1,0 +1,22 @@
+{
+  "name": "@laneta/sports",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/xml2js": "^0.4.14",
+    "typescript": "6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "xml2js": "^0.6.2"
+  }
+}

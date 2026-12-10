@@ -204,7 +204,6 @@ model EmailLog {
   campaignStep      CampaignStep? @relation(fields: [campaignStepId], references: [id], onDelete: SetNull)
   campaignRecipient CampaignRecipient?
   subject           String
-  recipient         String
   status            EmailStatus   @default(queued)
   resendMessageId   String?
   errorMessage      String?
