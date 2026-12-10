@@ -7,17 +7,17 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-09, branch `sports` (based on `main` at `fcaec38`).
+**Last updated:** 2026-12-10, branch `top-events` (stacked on `sports`, #10).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, watchlist, comments, support, all admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 32 migrations, subscription seed, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `odds-watchlist` (odds-movement check and email) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
-| `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider | — |
+| `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL, Redis | — |
@@ -112,6 +112,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/admin/hot-games?search=&sport=&page=&limit=&vendor=` | `admin` / `superadmin` role, or `X-API-Key` | The sports service's hot games, filtered, sorted by score and paged, with `metadata`, `sports` and the service's accumulation info (`lib/admin-hot-games.ts`) | — |
 | `POST /api/admin/hot-games/trigger` | `admin` / `superadmin` role, or `X-API-Key`; 10 per minute | Starts a hot-game alert run through `setHotGameAlertTrigger` (`lib/hot-game-alert-trigger.ts`): 409 while running, `hot_games.trigger` in `AuditLog`. **501 until `apps/worker` registers a trigger** | `AuditLog` |
 | `GET /api/top-events?vendor=&days=&timezone=&odds=&ai=` | Public | Upcoming events for the vendor's priority leagues plus AI-picked hot games (neutral format). `days` clamped to 1-7; unknown `timezone` 400 | — (`@laneta/sports`) |
+| `POST /api/top-events/populate?vendor=` | `admin` / `superadmin` role, or `X-API-Key`; 10 a minute | Runs the hot-game accumulation now and answers when it has finished (`scheduler`, `hotGamesCount`, `_accumulation`); 409 while a run is going; 501 for a vendor whose provider can't. laneta-server only rate-limited it | — (`@laneta/sports`) |
 | `GET /api/sports/event/:eventId/markets?vendor=&search=` | Public | An event's markets (neutral format) | — (`@laneta/sports`) |
 | `GET /api/sports/list`, `/:sportCode`, `/:sportCode/:leagueId`, `/market-types/:sportCode` (alias `/odds-types/:sportCode`), `/match-markets/:sportCode?marketType=`, `/event/:eventId/odds?marketType=` | Public | The vendor's raw feed. 404 for an unknown sport, league, event or market type; 200 with `SBClass: []` for a sport with no events; 501 if the provider has no raw feed | — (`@laneta/sports`) |
 
@@ -149,6 +150,8 @@ Tests run against a real local Redis in DB 15 and refuse any other DB.
 ### @laneta/sports
 
 No runtime dependencies. Exports from `.`: the `SportsProvider` contract (required `topEvents` and `eventMarkets` in a neutral format, optional raw `feed`), `createSportsRegistry` and `parseVendors` (configured vendor ids → providers, each built once), `SportsError`, `SportsConfigError`, and the first provider, the La Neta sports service (`createSportsServiceClient`, `createSportsServiceProvider`: `X-API-Key` and `?vendor=` on every call, 15 s timeout, 60 s for top events; sport and league events sorted soonest first). No vendor names in code.
+
+**Odds-feed provider and top-events pipeline** (`odds-feed/`, `top-events/`; one runtime dependency, `xml2js`). For vendors in `SPORTS_FEED_VENDORS` the provider reads the XML odds feed itself, as laneta-server did, instead of the sports service: `createOddsFeedClient` (`GET <SPORTS_FEED_URL>/odds_feed?key=<operation>`, 10 s, XML to JSON with laneta-server's parser options), `createOddsFeed` (the six raw-feed routes; unknown sport, league or event is a 404, a real sport with no events an empty sport), `createOddsFeedProvider` (`topEvents`, `eventMarkets`, `populate`). The pipeline is laneta-server's `services/topEvents/*` with the feed, the model and the store injected: priority leagues and per-sport market types, `extractUpcomingEvents` (window, priority, women's filter), `rankHotGames` (model call injected; `createChatCompleter` for an OpenAI-style API, default "sonar-pro", 60 s; any failure falls back to the first events), `enrichHotGamesWithOdds` (3 at a time), `createTopEventsPipeline` (`fetchTopEvents`, `refreshEventIds`, accumulated games in `<prefix>hot-games:accumulated` for 7 days, `runAccumulation`: 3-7 days ahead, 10 picks a run, `buildTopEventsResponse`) and `createTopEventsRunner` (one run at a time, last result). The cron (`ACCUMULATION_CRON`: Monday and Thursday 09:00 Mexico City) is for `apps/worker`. Top events from this provider carry laneta-server's field names plus the sports service's (`id`, `name`, `league`, `sport`, `start_time`).
 
 `withSportsCache(provider, { vendor, store })` caches with laneta-server's rules; `apps/api/lib/sports.ts` uses it with `RedisCache` when `REDIS_URL` is set (no cache otherwise). The store is any object with `getJson` / `setJson` / `ttl`.
 
@@ -208,6 +211,7 @@ Every query by email must filter on `status`.
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
 | La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
+| Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
 | Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
@@ -231,7 +235,8 @@ Every query by email must filter on `status`.
 | `REDIS_URL` | api, redis | Redis for rate limits, the cache (incl. sports answers) and webhook dedup; optional |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `TEST_REDIS_URL` | redis (tests) | Test Redis; must use DB 15 |
-| `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; the key is server-side only |
+| `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; the key is server-side only. Not needed when every vendor is in `SPORTS_FEED_VENDORS` |
+| `SPORTS_FEED_VENDORS`, `SPORTS_FEED_URL`, `PERPLEXITY_API_KEY` | api | Optional: vendors read from the odds feed directly, its URL, and the key for ranking hot games (without it, the first events by priority) |
 | `SPORTS_VENDORS`, `SPORTS_DEFAULT_VENDOR` | api | Comma-separated vendor ids offered; the default for requests without `?vendor=` |
 
 ## Deployment and CI
