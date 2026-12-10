@@ -245,7 +245,6 @@ export async function sendOddsMovementEmail(
     data: {
       userId: user.id,
       subject,
-      recipient: user.email,
       status: "queued",
       contentJson: {
         type: "odds_movement_alert",

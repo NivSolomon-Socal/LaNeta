@@ -1,6 +1,7 @@
 import { createSportsRegistry, SportsError, type SportsFeed, type SportsProvider } from "@laneta/sports";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryCache } from "@laneta/redis";
+import { MemoryCache, MemoryRateLimiter } from "@laneta/redis";
+import { setRateLimiter } from "@/lib/rate-limit";
 import { setSportsCacheStore, setSportsRegistry } from "@/lib/sports";
 import { GET as topEvents } from "../top-events/route";
 import { GET as eventsForLeague } from "./[sportCode]/[leagueId]/route";
@@ -22,6 +23,7 @@ const BODY = { success: true, data: { Sport: { sport_code: "FOOT" } }, cache: { 
 let stubs: Record<"vendor-a" | "vendor-b", Stub>;
 let api: Stub & { feed: Mocked<SportsFeed> };
 beforeEach(() => {
+  setRateLimiter(new MemoryRateLimiter()); // /api/top-events is rate limited: every test starts at zero
   const ok = () => vi.fn(async () => structuredClone(BODY));
   const feed = () => ({ sports: ok(), eventsForSport: ok(), eventsForLeague: ok(), marketTypes: ok(), matchMarkets: ok(), eventOdds: ok() });
   api = { topEvents: ok(), eventMarkets: ok(), feed: feed() };
@@ -33,7 +35,10 @@ beforeEach(() => {
     }),
   );
 });
-afterEach(() => setSportsRegistry(undefined));
+afterEach(() => {
+  setSportsRegistry(undefined);
+  setRateLimiter(undefined);
+});
 
 const allMocks = () => Object.values(stubs).flatMap((s) => [s.topEvents, s.eventMarkets, ...Object.values(s.feed ?? {})]);
 
@@ -193,6 +198,9 @@ describe("GET /api/top-events options (read like laneta-server)", () => {
     ["days not a number ignored", "?days=abc", {}],
     ["odds / ai on unless \"false\"", "?odds=1&ai=yes", { odds: "true", ai: "true" }],
     ["UTC", "?timezone=UTC", { timezone: "UTC" }],
+    ["time zone in lower case, read as its canonical spelling", "?timezone=america/mexico_city", { timezone: "America/Mexico_City" }],
+    ["time zone in upper case", "?timezone=EUROPE/MADRID", { timezone: "Europe/Madrid" }],
+    ["utc in lower case", "?timezone=utc", { timezone: "UTC" }],
   ])("%s", async (_name, query, options) => {
     const res = await topEvents(req(`/api/top-events${query}`));
     expect(res.status).toBe(200);
@@ -458,5 +466,30 @@ describe("cache wiring (laneta-server's cache rules, through the env-built regis
     expect(result.data.event.markets).toEqual([{ name: "Match Result" }]);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(String(fetch.mock.calls[0]![0])).toBe("https://sports.example/api/sports/event/1/markets?vendor=vendor-a");
+  });
+});
+
+describe("GET /api/top-events: rate limit and time zone spellings", () => {
+  const from = (ip: string, query = "") => new Request(`http://localhost/api/top-events${query}`, { headers: { "x-real-ip": ip } });
+
+  it("every spelling of a zone reaches the provider as one value, so the cache sees one key", async () => {
+    for (const zone of ["America/Mexico_City", "america/mexico_city", "AMERICA/MEXICO_CITY"]) await topEvents(from("203.0.113.1", `?timezone=${zone}`));
+    expect(api.topEvents.mock.calls.map((c) => (c[0] as { timezone: string }).timezone)).toEqual(Array(3).fill("America/Mexico_City"));
+  });
+
+  it("20 requests a minute per IP, then 429 with Retry-After; other IPs are not affected", async () => {
+    for (let i = 0; i < 20; i++) expect((await topEvents(from("203.0.113.2"))).status).toBe(200);
+    const blocked = await topEvents(from("203.0.113.2"));
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
+    expect(api.topEvents).toHaveBeenCalledTimes(20);
+    expect((await topEvents(from("203.0.113.3"))).status).toBe(200);
+  });
+
+  it("a blocked request doesn't reach the provider, whatever time zone it asks for", async () => {
+    for (let i = 0; i < 20; i++) await topEvents(from("203.0.113.4"));
+    api.topEvents.mockClear();
+    expect((await topEvents(from("203.0.113.4", "?timezone=Asia/Tokyo"))).status).toBe(429);
+    expect(api.topEvents).not.toHaveBeenCalled();
   });
 });

@@ -14,6 +14,7 @@ import {
   type SportsProvider,
   type SportsRegistry,
   type TopEventsOptions,
+  normalizeTimeZone,
   withSportsCache,
 } from "@laneta/sports";
 
@@ -154,15 +155,6 @@ export function optionalQuery(req: Request, name: string, maxLength = 64): strin
   return value ? value.slice(0, maxLength) : undefined;
 }
 
-function validTimeZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Options for /api/top-events, read like laneta-server did: `days` is clamped
  * to 1-7 (ignored when not a number), and `odds` / `ai` are on unless "false".
@@ -178,10 +170,10 @@ export function topEventsOptions(req: Request): { options: TopEventsOptions } | 
 
   const timezone = query.get("timezone")?.trim();
   if (timezone) {
-    if (timezone.length > 64 || !validTimeZone(timezone)) {
-      return { response: error(400, "Invalid timezone: must be an IANA time zone, e.g. America/Mexico_City") };
-    }
-    options.timezone = timezone;
+    // The canonical spelling, so every spelling of a zone shares one cache entry.
+    const zone = timezone.length > 64 ? null : normalizeTimeZone(timezone);
+    if (!zone) return { response: error(400, "Invalid timezone: must be an IANA time zone, e.g. America/Mexico_City") };
+    options.timezone = zone;
   }
 
   for (const name of ["odds", "ai"] as const) {
