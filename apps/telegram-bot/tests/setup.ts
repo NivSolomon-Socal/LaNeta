@@ -1,0 +1,13 @@
+process.env.NODE_ENV = "test";
+process.env.TELEGRAM_BOT_TOKEN ||= "test:token";
+process.env.TELEGRAM_WEBHOOK_PATH_SECRET ||= "test-path-secret";
+process.env.TELEGRAM_WEBHOOK_HEADER_SECRET ||= "test-header-secret";
+process.env.BOT_PUBLIC_URL ||= "http://localhost:3003";
+process.env.BOT_AREA_SECRET ||= "test-area-secret-long-enough";
+process.env.CALIENTE_AFFILIATE_URL ||= "https://caliente.example";
+process.env.WINNER_TRACKING_URL ||= "https://winner.example";
+process.env.LANETA_API_URL ||= "http://api.example";
+process.env.ORGANIC_URL ||= "https://organic.example/go";
+process.env.LOG_LEVEL ||= "error";
+process.env.PORT ||= "3003";
+process.env.BOT_MODE ||= "longpoll";

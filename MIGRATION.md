@@ -73,7 +73,7 @@ Progress of moving the 4 old repos (`../La Neta- Old/`) into this monorepo. `/mi
 
 | Functionality | Old repo | Status | Branch / PR | Notes |
 |---|---|---|---|---|
-| Telegram bot | `laneta-server/telegram-bot` | todo | | `apps/telegram-bot`, Node. |
+| Telegram bot | `laneta-server/telegram-bot` | branch | `telegram-bot` | `apps/telegram-bot`, Node. All the old commands and callbacks, middleware, long polling and webhook, `/healthz`, `rotate-webhook`. Events, hot games and odds are read from the API over HTTP (`/api/top-events`, `/api/sports/event/:id/markets`), so it works once `sports` #10 is merged and deployed; merging it needs no code from #10. Winner's odds and affiliate URLs are ported as pure code. Daily stats are not ported (removed). |
 | Player app | `laneta-client-main` | todo | | `apps/client` |
 | Landing pages | `laneta-lp-dev` | todo | | Route group inside `apps/client`. |
 | Admin back office | `laneta-admin-main` | todo | | `apps/admin` |
