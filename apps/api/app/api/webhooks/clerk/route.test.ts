@@ -101,6 +101,22 @@ vi.mock("@laneta/core/users", async (importOriginal) => {
   };
 });
 
+// Real rewards service; a test can make the next signup referral fail (database down).
+const failReferral = vi.hoisted(() => ({ next: false }));
+vi.mock("@laneta/core/rewards", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@laneta/core/rewards")>();
+  return {
+    ...actual,
+    applySignupReferral: (...args: Parameters<typeof actual.applySignupReferral>) => {
+      if (failReferral.next) {
+        failReferral.next = false;
+        return Promise.reject(new Error("database unavailable"));
+      }
+      return actual.applySignupReferral(...args);
+    },
+  };
+});
+
 // A real signing secret, so these tests exercise Clerk's actual signature check.
 const SECRET = `whsec_${randomBytes(24).toString("base64")}`;
 
@@ -642,5 +658,72 @@ describe("POST /api/webhooks/clerk — events", () => {
   it("acknowledges event types it doesn't handle", async () => {
     const res = await POST(signedRequest({ type: "session.created", data: { id: "sess_1", object: "session" } }));
     expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /api/webhooks/clerk — signup referral", () => {
+  async function referrerCode() {
+    const referrer = await createTestUser();
+    const code = `R${randomBytes(4).toString("hex").toUpperCase()}`.slice(0, 8);
+    await testDb.referralCode.create({ data: { userId: referrer.id, code } });
+    return code;
+  }
+
+  it("user.created applies the saved code once; a retried delivery doesn't count it again", async () => {
+    const code = await referrerCode();
+    const clerkId = newClerkId();
+    setClerkUser(clerkId, { unsafeMetadata: { referralCode: code } });
+
+    expect((await POST(signedRequest({ type: "user.created", data: userData(clerkId) }))).status).toBe(200);
+    expect((await POST(signedRequest({ type: "user.created", data: userData(clerkId) }))).status).toBe(200);
+
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(user.referredBy).toBe(code);
+    expect(user.referralAppliedAt).not.toBeNull();
+    expect((await testDb.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
+  });
+
+  it("user.created applies it when /me created the row first", async () => {
+    const code = await referrerCode();
+    const clerkId = newClerkId();
+    setClerkUser(clerkId, { unsafeMetadata: { referralCode: code } });
+    const existing = await createTestUser({ clerkId });
+    await testDb.user.update({ where: { id: existing.id }, data: { referredBy: code } });
+
+    expect((await POST(signedRequest({ type: "user.created", data: userData(clerkId) }))).status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).referralAppliedAt).not.toBeNull();
+  });
+
+  it("user.updated that creates the row applies it", async () => {
+    const code = await referrerCode();
+    const clerkId = newClerkId();
+    setClerkUser(clerkId, { unsafeMetadata: { referralCode: code } });
+
+    expect((await POST(signedRequest({ type: "user.updated", data: userData(clerkId) }))).status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).referralAppliedAt).not.toBeNull();
+    expect((await testDb.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
+  });
+
+  it("an unknown code is logged, 200, nothing recorded", async () => {
+    const clerkId = newClerkId();
+    setClerkUser(clerkId, { unsafeMetadata: { referralCode: "NOSUCH12" } });
+    const res = await POST(signedRequest({ type: "user.created", data: userData(clerkId) }));
+    expect(res.status).toBe(200);
+    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).referralAppliedAt).toBeNull();
+  });
+
+  it("a database error is a 500; the retry applies it without repeating the emails", async () => {
+    const code = await referrerCode();
+    const clerkId = newClerkId();
+    setClerkUser(clerkId, { unsafeMetadata: { referralCode: code } });
+
+    failReferral.next = true;
+    expect((await POST(signedRequest({ type: "user.created", data: userData(clerkId) }))).status).toBe(500);
+    expect((await testDb.user.findUniqueOrThrow({ where: { clerkId } })).referralAppliedAt).toBeNull();
+
+    expect((await POST(signedRequest({ type: "user.created", data: userData(clerkId) }))).status).toBe(200);
+    const user = await testDb.user.findUniqueOrThrow({ where: { clerkId } });
+    expect(user.referralAppliedAt).not.toBeNull();
+    expect(outbox.sent.filter((e) => e.idempotencyKey === `welcome:${user.id}`)).toHaveLength(1);
   });
 });

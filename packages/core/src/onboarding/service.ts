@@ -1,4 +1,5 @@
 import { prisma, type PrismaClient } from "@laneta/db";
+import { awardReferrerInTx } from "../rewards/referrals";
 import { AUTH_USER_SELECT, type AuthUser } from "../users/select";
 import type { OnboardingInput } from "./validation";
 
@@ -13,7 +14,12 @@ export type CompleteOnboardingResult =
  * The "not completed yet" check is part of the same write, so two simultaneous
  * submissions can't both succeed (laneta-server checked first, then wrote).
  *
- * The transaction holds only the two writes; the user is read back after it
+ * A user who applied a referral code (User.referralAppliedAt) pays their
+ * referrer in the same transaction (awardReferrerInTx: once, only while the
+ * referral task is active). A skipped award never fails the onboarding; a
+ * database error fails both, and the retry does both.
+ *
+ * The transaction holds only the writes; the user is read back after it
  * commits, so the row lock is released as early as possible.
  *
  * Only ACTIVE users are claimed: a deleted user never gets onboarding completed,
@@ -53,6 +59,9 @@ export async function completeOnboarding(
       update: preferences,
       create: { userId, ...preferences },
     });
+
+    // A referee who applied a referral code pays their referrer now; commits with the onboarding.
+    await awardReferrerInTx(tx, userId);
 
     return true;
   });
