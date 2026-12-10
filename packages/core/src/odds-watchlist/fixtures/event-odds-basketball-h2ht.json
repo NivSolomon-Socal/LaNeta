@@ -1,0 +1,234 @@
+{
+  "_fixture": "GET /api/sports/event/34409295/odds?vendor=caliente&mktSort=H2HT on 2026-12-09 (NBA), trimmed to the first 3 of 297 markets. The H2HT Money Line is first.",
+  "success": true,
+  "data": {
+    "xmlns": "http://www.geneity.co.uk/genbet/ContentAPI",
+    "status": "OK",
+    "timezone": "UTC",
+    "msg_stamp": "NzM0NjQ4NzIwNDoxMDE3OmVu",
+    "version": "1.0",
+    "request": "get_all_markets_for_event",
+    "Sport": {
+      "sport_code": "BASK",
+      "name": "Basketball",
+      "disporder": "4",
+      "SBClass": {
+        "sb_class_id": "12442",
+        "disporder": "-5100",
+        "name": "USA",
+        "SBType": {
+          "sb_type_id": "19172",
+          "name": "NBA",
+          "disporder": "-11111",
+          "Ev": {
+            "inplay_allowed": "Y",
+            "status": "A",
+            "name": "New York Knicks @ Charlotte Hornets",
+            "start_time": "2026-12-11T00:00:00",
+            "virtual": "N",
+            "ev_timezone": "Europe/London",
+            "home_away_key": "american",
+            "inplay_now": "N",
+            "mkt_count": "297",
+            "ev_id": "34409295",
+            "disporder": "-11111",
+            "EvDetail": {
+              "bg_match_id": "14746277",
+              "statscore_id": "6924197",
+              "br_match_id": "77265462"
+            },
+            "Streams": {
+              "Stream": [
+                {
+                  "status": "A",
+                  "platform": "DESKTOP",
+                  "display_from": "2026-12-10 23:57:00",
+                  "stream_data": "av:stream:34830031",
+                  "provider": "BETRADAR_AV"
+                },
+                {
+                  "status": "A",
+                  "platform": "MOBILE",
+                  "display_from": "2026-12-10 23:57:00",
+                  "stream_data": "av:stream:34830031",
+                  "provider": "BETRADAR_AV"
+                }
+              ]
+            },
+            "Teams": {
+              "Team": [
+                {
+                  "team_id": "163230",
+                  "team_order": "0",
+                  "name": "Charlotte Hornets",
+                  "short_name": "Charlotte Hornets"
+                },
+                {
+                  "team_id": "148047",
+                  "team_order": "1",
+                  "name": "New York Knicks",
+                  "short_name": "New York Knicks"
+                }
+              ]
+            },
+            "Mkt": [
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Money Line",
+                "mkt_id": "972536117",
+                "inplay_avail": "Y",
+                "disporder": "-9998",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "H2HT",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Head to head",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "New York Knicks",
+                    "seln_id": "3133593413",
+                    "team_id": "148047",
+                    "disporder": "-1",
+                    "seln_sort": "P2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.47",
+                      "bet_ref": "MzEzMzU5MzQxMzo0Ny8xMDA6OjA",
+                      "frac_prc": "47/100",
+                      "us_prc": "-213",
+                      "last_change": "2026-12-09T12:29:20"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Charlotte Hornets",
+                    "seln_id": "3133593412",
+                    "team_id": "163230",
+                    "disporder": "2",
+                    "seln_sort": "P1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.74",
+                      "bet_ref": "MzEzMzU5MzQxMjoxNzQvMTAwOjow",
+                      "frac_prc": "174/100",
+                      "us_prc": "+174",
+                      "last_change": "2026-12-09T12:29:20"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Handicap",
+                "handicap": "+5.5",
+                "mkt_id": "973492105",
+                "inplay_avail": "N",
+                "disporder": "-9901",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "HCOT",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Handicap (inc OT)",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "New York Knicks",
+                    "handicap": "-5.5",
+                    "seln_id": "3136667776",
+                    "team_id": "148047",
+                    "disporder": "1",
+                    "seln_sort": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.87",
+                      "bet_ref": "MzEzNjY2Nzc3Njo4Ny8xMDA6MjI6MA",
+                      "frac_prc": "87/100",
+                      "us_prc": "-115",
+                      "last_change": "2026-12-09T07:38:40"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Charlotte Hornets",
+                    "handicap": "+5.5",
+                    "seln_id": "3136667775",
+                    "team_id": "163230",
+                    "disporder": "2",
+                    "seln_sort": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.95",
+                      "bet_ref": "MzEzNjY2Nzc3NToxOS8yMDoyMjow",
+                      "frac_prc": "19/20",
+                      "us_prc": "-106",
+                      "last_change": "2026-12-09T07:38:40"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Alternative Handicap",
+                "handicap": "+6",
+                "mkt_id": "973492130",
+                "inplay_avail": "Y",
+                "disporder": "-9900",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "FHOT",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Alternative Handicap (inc OT)",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "New York Knicks",
+                    "handicap": "-6",
+                    "seln_id": "3136667842",
+                    "team_id": "148047",
+                    "disporder": "1",
+                    "seln_sort": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.86",
+                      "bet_ref": "MzEzNjY2Nzg0Mjo4Ni8xMDA6MjQ6MA",
+                      "frac_prc": "86/100",
+                      "us_prc": "-117",
+                      "last_change": "2026-12-09T07:38:45"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Charlotte Hornets",
+                    "handicap": "+6",
+                    "seln_id": "3136667841",
+                    "team_id": "163230",
+                    "disporder": "2",
+                    "seln_sort": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.83",
+                      "bet_ref": "MzEzNjY2Nzg0MTo4My8xMDA6MjQ6MA",
+                      "frac_prc": "83/100",
+                      "us_prc": "-121",
+                      "last_change": "2026-12-09T07:38:45"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "cache": {
+    "cached": false,
+    "ttl": 180,
+    "ttlMinutes": 3,
+    "ttlSeconds": 0
+  }
+}

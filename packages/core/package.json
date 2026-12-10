@@ -8,7 +8,11 @@
     "./onboarding": "./src/onboarding/index.ts",
     "./profile": "./src/profile/index.ts",
     "./email": "./src/email/index.ts",
-    "./email-events": "./src/email-events/index.ts"
+    "./email-events": "./src/email-events/index.ts",
+    "./realtime": "./src/realtime/index.ts",
+    "./email-queue": "./src/email-queue/index.ts",
+    "./hot-games": "./src/hot-games/index.ts",
+    "./odds-watchlist": "./src/odds-watchlist/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
@@ -16,6 +20,10 @@
   },
   "dependencies": {
     "@laneta/db": "workspace:*",
+    "@laneta/redis": "workspace:*",
+    "@laneta/types": "workspace:*",
+    "@socket.io/redis-emitter": "5.1.0",
+    "bullmq": "5.81.6",
     "libphonenumber-js": "1.13.17",
     "resend": "6.42.0",
     "zod": "4.6.7"
