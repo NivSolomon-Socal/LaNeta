@@ -10,14 +10,20 @@ function sameSecret(given: string, expected: string): boolean {
 
 /**
  * GET /api/webhooks/genius/{signup,fd}?secret=…&clickid=… — a Genius postback.
- * Same answers as laneta-server, all 200 so Genius doesn't retry what can't
- * change: { success: false, error: "unauthorized" | "clickid is required" },
- * { success: true, matched: false }, { success: true, matched: true, awarded }.
+ * Answers like laneta-server (200, so Genius doesn't retry what can't change):
+ * { success: false, error: "clickid is required" }, { success: true, matched: false,
+ * queued: true } and { success: true, matched: true, awarded }.
  *
- * Changed: GENIUS_POSTBACK_SECRET is required (laneta-server skipped the check
- * when it wasn't set, so anyone could award points): unset → 500, nothing
- * credited. The secret is compared in constant time. A database error is a
- * 500, so Genius can retry (awarding is once per user).
+ * Changed from laneta-server:
+ * - GENIUS_POSTBACK_SECRET is required (laneta-server skipped the check when it
+ *   wasn't set, so anyone could award points): unset → 500, nothing credited.
+ *   The secret is compared in constant time.
+ * - A wrong or missing secret answers 401 { success: false, error: "unauthorized" }
+ *   (was 200), so a misconfigured secret shows up in Genius's dashboard.
+ * - A postback with no matching user yet is kept (queued: true, a new field) and
+ *   credited when a user gets that click id (creditPendingGeniusConversions, called by
+ *   PATCH /api/user/tracking); laneta-server lost it.
+ * - A database error is a 500, so Genius can retry (awarding is once per user).
  */
 export async function handleGeniusPostback(req: Request, conversion: GeniusConversion): Promise<Response> {
   const label = `[genius-webhook] ${conversion}`;
@@ -30,7 +36,7 @@ export async function handleGeniusPostback(req: Request, conversion: GeniusConve
   const params = new URL(req.url).searchParams;
   if (!sameSecret(params.get("secret") ?? "", expected)) {
     console.warn(`${label}: invalid or missing postback secret`);
-    return Response.json({ success: false, error: "unauthorized" });
+    return jsonError(401, "unauthorized");
   }
 
   const clickId = extractClickId(params);
@@ -42,13 +48,13 @@ export async function handleGeniusPostback(req: Request, conversion: GeniusConve
   try {
     const result = await creditGeniusConversion(clickId, conversion);
     if (!result.matched) {
-      console.warn(`${label}: no user found for clickId=${clickId}`);
-      return Response.json({ success: true, matched: false });
+      console.warn(`${label}: no user found for clickId=${clickId}; kept to credit when a user gets it`);
+      return Response.json({ success: true, matched: false, queued: result.queued });
     }
     console.info(`${label}: user=${result.userId} clickId=${clickId} awarded=${result.awarded ? "yes" : "no"}`);
     return Response.json({ success: true, matched: true, awarded: result.awarded });
   } catch (error) {
-    console.error(`${label}: failed for clickId=${clickId}:`, error);
+    console.error(`${label}: failed for clickId=${clickId} (${(error as { code?: string }).code ?? (error as Error).name}):`, error);
     return jsonError(500, "Webhook handling failed");
   }
 }

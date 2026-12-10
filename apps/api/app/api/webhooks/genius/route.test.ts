@@ -18,7 +18,10 @@ async function userWithClick() {
 beforeEach(() => {
   process.env.GENIUS_POSTBACK_SECRET = SECRET;
 });
-afterEach(cleanupTestUsers);
+afterEach(async () => {
+  await cleanupTestUsers();
+  await testDb.geniusPendingConversion.deleteMany({ where: { clickId: { startsWith: "click_" } } });
+});
 afterAll(() => testDb.$disconnect());
 
 describe("GET /api/webhooks/genius/signup and /fd", () => {
@@ -31,10 +34,10 @@ describe("GET /api/webhooks/genius/signup and /fd", () => {
     expect(await testDb.pointTransaction.count({ where: { userId: user.id } })).toBe(0);
   });
 
-  it.each(["", "secret=wrong", `secret=${SECRET}x`])("200 unauthorized for %j, nothing awarded", async (secretQuery) => {
+  it.each(["", "secret=wrong", `secret=${SECRET}x`])("401 unauthorized for %j, nothing awarded", async (secretQuery) => {
     const { user, clickId } = await userWithClick();
     const res = await signup.GET(get("/signup", `${secretQuery}&clickid=${clickId}`));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ success: false, error: "unauthorized" });
     expect(await testDb.pointTransaction.count({ where: { userId: user.id } })).toBe(0);
   });
@@ -45,9 +48,20 @@ describe("GET /api/webhooks/genius/signup and /fd", () => {
     expect(await res.json()).toEqual({ success: false, error: "clickid is required" });
   });
 
-  it("200 matched false for an unknown click id", async () => {
-    const res = await fd.GET(get("/fd", `secret=${SECRET}&click_id=nobody_${randomUUID()}`));
-    expect(await res.json()).toEqual({ success: true, matched: false });
+  it("200 matched false, queued, for an unknown click id", async () => {
+    const clickId = `click_nobody_${randomUUID()}`;
+    const res = await fd.GET(get("/fd", `secret=${SECRET}&click_id=${clickId}`));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, matched: false, queued: true });
+    expect(await testDb.geniusPendingConversion.count({ where: { clickId, conversion: "caliente_fd" } })).toBe(1);
+  });
+
+  it("a banned user's postback awards nothing", async () => {
+    const { user, clickId } = await userWithClick();
+    await testDb.user.update({ where: { id: user.id }, data: { isBanned: true } });
+    const res = await signup.GET(get("/signup", `secret=${SECRET}&clickid=${clickId}`));
+    expect(await res.json()).toEqual({ success: true, matched: false, queued: true });
+    expect(await testDb.pointTransaction.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it("signup awards caliente_signup once; fd awards caliente_fd", async () => {

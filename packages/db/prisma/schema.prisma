@@ -543,6 +543,22 @@ model OddsSnapshot {
 // Rewards & Gamification
 // =========================================================================
 
+/// A Genius postback that arrived before any ACTIVE user had that click id (the user's
+/// tracking is saved after signup, so the postback can come first). Kept so it can be
+/// credited when a user gets the click id. One row per click id and conversion.
+model GeniusPendingConversion {
+  id         String         @id @default(uuid())
+  clickId    String
+  conversion RewardTaskType
+  /// Set when the conversion was credited to this user.
+  userId     String?
+  creditedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@unique([clickId, conversion])
+  @@index([clickId])
+}
+
 enum RewardTaskType {
   referral
   email_reply

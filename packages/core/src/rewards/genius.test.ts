@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { creditGeniusConversion, extractClickId } from "./genius";
+import { creditGeniusConversion, creditPendingGeniusConversions, extractClickId } from "./genius";
 import { cleanupUsers, db, newUser } from "./test-utils";
 
-afterEach(cleanupUsers);
+afterEach(async () => {
+  await cleanupUsers();
+  await db.geniusPendingConversion.deleteMany({ where: { clickId: { startsWith: "click_" } } });
+});
 afterAll(() => db.$disconnect());
 
 describe("extractClickId", () => {
@@ -29,7 +32,7 @@ describe("creditGeniusConversion", () => {
   }
 
   it("no match for an unknown click id", async () => {
-    expect(await creditGeniusConversion(`click_${randomUUID()}`, "caliente_signup", db)).toEqual({ matched: false });
+    expect(await creditGeniusConversion(`click_${randomUUID()}`, "caliente_signup", db)).toEqual({ matched: false, queued: true });
   });
 
   it("awards each conversion once, with its own task and points", async () => {
@@ -61,6 +64,80 @@ describe("creditGeniusConversion", () => {
   it("a deleted user doesn't match", async () => {
     const { user, clickId } = await userWithClick();
     await db.user.update({ where: { id: user.id }, data: { status: "DELETED" } });
-    expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toEqual({ matched: false });
+    expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toEqual({ matched: false, queued: true });
+  });
+
+  it("a banned user doesn't match and earns nothing", async () => {
+    const { user, clickId } = await userWithClick();
+    await db.user.update({ where: { id: user.id }, data: { isBanned: true } });
+    expect(await creditGeniusConversion(clickId, "caliente_fd", db)).toEqual({ matched: false, queued: true });
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it("with two users on one click id the oldest ACTIVE one is credited", async () => {
+    const clickId = `click_${randomUUID()}`;
+    const [older, newer] = [await newUser(), await newUser()];
+    await db.user.update({ where: { id: older.id }, data: { clickId, createdAt: new Date(Date.now() - 86_400_000) } });
+    await db.user.update({ where: { id: newer.id }, data: { clickId } });
+    expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toMatchObject({ matched: true, userId: older.id });
+  });
+});
+
+describe("a postback before the user has the click id", () => {
+  const pending = async (clickId: string) =>
+    (await db.geniusPendingConversion.findMany({ where: { clickId } })).sort((a, b) => a.conversion.localeCompare(b.conversion));
+
+  it("is kept once per click id and conversion, and credited when the user gets the click id", async () => {
+    const user = await newUser();
+    const clickId = `click_${randomUUID()}`;
+
+    expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toEqual({ matched: false, queued: true });
+    expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toEqual({ matched: false, queued: true });
+    expect(await creditGeniusConversion(clickId, "caliente_fd", db)).toEqual({ matched: false, queued: true });
+    expect((await pending(clickId)).map((r) => [r.conversion, r.creditedAt])).toEqual([
+      ["caliente_fd", null],
+      ["caliente_signup", null],
+    ]);
+
+    expect(await creditPendingGeniusConversions(user.id, db)).toEqual([]); // no click id yet
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+    expect((await creditPendingGeniusConversions(user.id, db)).sort()).toEqual(["caliente_fd", "caliente_signup"]);
+
+    expect((await db.userPoints.findUniqueOrThrow({ where: { userId: user.id } })).totalPoints.toString()).toBe("8");
+    const rows = await pending(clickId);
+    expect(rows.every((r) => r.userId === user.id && r.creditedAt instanceof Date)).toBe(true);
+
+    // Once only: a second replay and a later postback award nothing more.
+    expect(await creditPendingGeniusConversions(user.id, db)).toEqual([]);
+    expect(await creditGeniusConversion(clickId, "caliente_signup", db)).toEqual({ matched: true, userId: user.id, awarded: false });
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(2);
+  });
+
+  it("parallel replays credit once", async () => {
+    const { user, clickId } = await (async () => {
+      const u = await newUser();
+      const c = `click_${randomUUID()}`;
+      await creditGeniusConversion(c, "caliente_fd", db);
+      await db.user.update({ where: { id: u.id }, data: { clickId: c } });
+      return { user: u, clickId: c };
+    })();
+    const results = await Promise.all(Array.from({ length: 5 }, () => creditPendingGeniusConversions(user.id, db)));
+    expect(results.flat()).toEqual(["caliente_fd"]);
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(1);
+    expect((await pending(clickId))[0]!.creditedAt).toBeInstanceOf(Date);
+  });
+
+  it("is not credited to a banned user, nor to a newer user sharing the click id", async () => {
+    const [clickId, bannedClickId] = [`click_${randomUUID()}`, `click_${randomUUID()}`];
+    await creditGeniusConversion(clickId, "caliente_fd", db);
+    await creditGeniusConversion(bannedClickId, "caliente_fd", db);
+    const [older, newer, banned] = [await newUser(), await newUser(), await newUser()];
+    await db.user.update({ where: { id: older.id }, data: { clickId, createdAt: new Date(Date.now() - 86_400_000) } });
+    await db.user.update({ where: { id: newer.id }, data: { clickId } });
+    await db.user.update({ where: { id: banned.id }, data: { clickId: bannedClickId, isBanned: true } });
+
+    expect(await creditPendingGeniusConversions(banned.id, db)).toEqual([]);
+    expect(await creditPendingGeniusConversions(newer.id, db)).toEqual([]);
+    expect(await creditPendingGeniusConversions(older.id, db)).toEqual(["caliente_fd"]);
   });
 });

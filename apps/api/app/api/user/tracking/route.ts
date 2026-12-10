@@ -1,4 +1,5 @@
 import { saveTracking, validateTracking } from "@laneta/core/profile";
+import { creditPendingGeniusConversions } from "@laneta/core/rewards";
 import { withAuth } from "@/lib/auth";
 import { jsonError, readJson, validationError } from "@/lib/http";
 
@@ -15,6 +16,20 @@ export const dynamic = "force-dynamic";
  *   older than 30s with no clickId and no network, it fetched a billable click from
  *   ORGANIC_URL and saved it. Deferred; tracked in MIGRATION.md.
  */
+/**
+ * Credits Genius postbacks that arrived before the user had a click id. A failure is
+ * logged and doesn't fail the request: the conversions stay pending, and the next
+ * call of this route tries again.
+ */
+async function creditPendingConversions(userId: string): Promise<void> {
+  try {
+    const credited = await creditPendingGeniusConversions(userId);
+    if (credited.length > 0) console.info(`[user/tracking] user ${userId}: credited pending Genius conversions ${credited.join(", ")}`);
+  } catch (error) {
+    console.error(`[user/tracking] pending Genius conversions for user ${userId} failed:`, error);
+  }
+}
+
 export const PATCH = withAuth(
   async (req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
@@ -28,11 +43,13 @@ export const PATCH = withAuth(
     if (!validation.ok) return validationError(validation.details);
 
     if (auth.user.clickId && auth.user.network) {
+      await creditPendingConversions(auth.user.id);
       return Response.json({ success: true, message: "Tracking already set" });
     }
 
     try {
       if (!(await saveTracking(auth.user.id, validation.data))) return jsonError(401, "Not authenticated");
+      await creditPendingConversions(auth.user.id);
       return Response.json({ success: true });
     } catch (error) {
       console.error(`[user/tracking] failed for user ${auth.user.id}:`, error);

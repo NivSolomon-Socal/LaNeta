@@ -19,6 +19,7 @@ export {
 } from "./referrals";
 export {
   creditGeniusConversion,
+  creditPendingGeniusConversions,
   extractClickId,
   type GeniusConversion,
   type GeniusConversionResult,

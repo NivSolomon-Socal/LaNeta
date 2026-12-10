@@ -21,7 +21,10 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
   verifyToken.mockReset();
 });
-afterEach(cleanupTestUsers);
+afterEach(async () => {
+  await cleanupTestUsers();
+  await testDb.geniusPendingConversion.deleteMany({ where: { clickId: { startsWith: "click_" } } });
+});
 afterAll(() => testDb.$disconnect());
 
 describe("PATCH /api/user/tracking", () => {
@@ -90,5 +93,21 @@ describe("PATCH /api/user/tracking", () => {
     const user = await createTestUser();
     verifyToken.mockResolvedValue({ sub: user.clerkId });
     expect((await PATCH(trackingRequest("nope", true), routeCtx)).status).toBe(400);
+  });
+
+  it("credits a Genius postback that arrived before the click id was saved, once", async () => {
+    const { creditGeniusConversion } = await import("@laneta/core/rewards");
+    const user = await createTestUser();
+    verifyToken.mockResolvedValue({ sub: user.clerkId });
+    const clickId = `click_${newClerkId()}`;
+    await creditGeniusConversion(clickId, "caliente_signup", testDb);
+
+    const res = await PATCH(trackingRequest({ clickId, network: "n1" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true });
+    expect((await testDb.userPoints.findUniqueOrThrow({ where: { userId: user.id } })).totalPoints.toString()).toBe("3");
+
+    await PATCH(trackingRequest({ clickId, network: "n1" }), routeCtx); // "Tracking already set"
+    expect(await testDb.pointTransaction.count({ where: { userId: user.id } })).toBe(1);
   });
 });
