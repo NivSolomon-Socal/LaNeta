@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 merged into `sports` (#66); reaches `main` with #10 |
 | **Branch** | `top-events` |
-| **Stacked on** | `sports` ([#10](https://github.com/NivSolomon-Socal/LaNeta/pull/10)) |
-| **PR** | [#66](https://github.com/NivSolomon-Socal/LaNeta/pull/66) into `sports` (asked for by the user; GitHub retargets it to `main` when #10 merges with a merge commit) |
+| **Stacked on** | `sports` ([#10](https://github.com/NivSolomon-Socal/LaNeta/pull/10)); merged into it on 2026-12-10, so it is no longer a separate branch to review |
+| **PR** | [#66](https://github.com/NivSolomon-Socal/LaNeta/pull/66) into `sports`, merged with a merge commit (`f24f0a1`). It reaches `main` with #10, which must also be merged with a merge commit |
 | **Dates** | started 2026-12-10 |
 | **Last updated** | 2026-12-10 |
-| **Last logged commit** | `fe60b10` top-events: POST /api/top-events/populate and feed vendors in the sports config |
+| **Last logged commit** | `11ca6e7` Merge origin/sports into top-events; retries and concurrency for the feed and model calls |
 | **Tests** | `@laneta/sports` 254, `@laneta/api` 450, `@laneta/core` 437 (`pnpm turbo lint test build --force`, 12/12) |
 | **Depends on** | `sports` (#10): `SportsProvider`, the registry, `withSportsCache`, `@laneta/redis` |
 
@@ -76,4 +76,9 @@
   - Rate limits unchanged: `GET /api/top-events` 20 a minute per IP (from `sports`), `POST /api/top-events/populate` 10 a minute and admin only, one run at a time (409), general 100 a minute in `proxy.ts`.
 - **Not changed:** the sports-service client (`sports` branch) has no retry: a 429/503 there is passed on as our 503 with `Retry-After`.
 - **Checked:** `pnpm turbo lint test build --force` 12/12 (sports 254, core 437, api 450). `core`'s `segments/service.test.ts` ("counts add up") counts every user in the shared test database, so it fails when another test file creates users at the same moment; it passes alone. It comes from `main`'s admin core, not this branch.
+
+### 2026-12-10: PR #66 merged into `sports`
+- **Why:** the user asked to merge #66 into #10 so the sports review is one PR. **Asked by:** the user.
+- **Changed:** nothing in the code. #66 was `CLEAN`, so there were no conflicts; GitHub merged it with a merge commit (`f24f0a1`) into `sports`. #10 now carries everything in this step. The `top-events` branch still exists on origin.
+- **Not verified live:** nothing here has run against the real odds feed or model API. `e2e/live/sports-live-check.mjs` (written for this, tested against a fake API, not committed) checks the routes, odds, ranking, populate and the rate limit once the credentials are set.
 
