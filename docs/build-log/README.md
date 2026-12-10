@@ -43,6 +43,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
 | 33 | 2026-12-08 | [Rewards social tasks](2026-12-08-rewards-social.md) | 🟡 PR open, in #32 | #32 (built on `rewards-social`, draft #58, merged into `rewards-points-core` 2026-12-09) | 2026-12-09 | `POST /social-follow`, `GET/POST /upload-post` (pending, admin approves later), `POST /telegram-join` (`awardPoints`, task inactive); parallel duplicates answered 409, never two rows |
 | 34 | 2026-12-09 | [Onboarding Postman collection](2026-12-09-onboarding-postman.md) | 🔵 branch only | none | 2026-12-09 | Onboarding Newman collection in the repo, generated; new Clerk user per reset (soft delete); expectations match `main` (default amount, ignored time zones) |
+| 35 | 2026-12-10 | [Genius](2026-12-10-genius.md) | 🔵 branch only | none (stacked on #64) | 2026-12-10 | `GET /api/webhooks/genius/signup` and `/fd` award `caliente_signup` / `caliente_fd` once per user; secret required |
 
 ## Timeline
 
