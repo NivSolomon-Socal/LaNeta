@@ -1,5 +1,8 @@
-import { getSharedRedisClient, RedisCache } from "@laneta/redis";
+import { getSharedRedisClient, MemoryCache, RedisCache } from "@laneta/redis";
 import {
+  createChatCompleter,
+  createOddsFeedClient,
+  createOddsFeedProvider,
   createSportsRegistry,
   createSportsServiceClient,
   createSportsServiceProvider,
@@ -20,9 +23,12 @@ import {
  * Vendors are configuration, not code:
  *   SPORTS_VENDORS          comma-separated vendor ids this deployment offers
  *   SPORTS_DEFAULT_VENDOR   used when a request has no ?vendor= (default: the first)
- * Every vendor is served by the La Neta sports service (SPORTS_API_URL,
- * authenticated with SPORTS_API_KEY). To serve a vendor from another source,
- * implement SportsProvider and return it from providerFor() for that vendor.
+ * Vendors are served by the La Neta sports service (SPORTS_API_URL, authenticated
+ * with SPORTS_API_KEY), except those listed in SPORTS_FEED_VENDORS: those are read
+ * from the odds feed itself (SPORTS_FEED_URL), as laneta-server did, with the top-events
+ * pipeline running here (hot games ranked with PERPLEXITY_API_KEY when set).
+ * To serve a vendor from another source, implement SportsProvider and return it
+ * from providerFor() for that vendor.
  *
  * With REDIS_URL set, every vendor's provider is wrapped in withSportsCache
  * (laneta-server's cache rules: 180 s for events, odds and markets, 900 s for
@@ -36,6 +42,8 @@ let configError: SportsConfigError | undefined;
 let configErrorLogged = false;
 // undefined: decided from REDIS_URL on first use; null: no cache.
 let cacheStore: SportsCacheStore | null | undefined;
+// Where the top-events pipeline keeps its state: Redis, or memory (lost on restart) without it.
+let pipelineStore: SportsCacheStore | undefined;
 
 function sportsCacheStore(): SportsCacheStore | null {
   if (cacheStore === undefined) {
@@ -45,21 +53,41 @@ function sportsCacheStore(): SportsCacheStore | null {
   return cacheStore;
 }
 
+function pipelineStateStore(): SportsCacheStore {
+  return (pipelineStore ??= sportsCacheStore() ?? new MemoryCache());
+}
+
 function sportsRegistry(): SportsRegistry {
   if (registry) return registry;
   if (configError) throw configError;
   try {
     const baseUrl = process.env.SPORTS_API_URL?.trim();
     const apiKey = process.env.SPORTS_API_KEY?.trim();
+    const feedUrl = process.env.SPORTS_FEED_URL?.trim();
     const vendors = parseVendors(process.env.SPORTS_VENDORS);
-    if (!baseUrl || !apiKey) throw new SportsConfigError("SPORTS_API_URL or SPORTS_API_KEY is not set");
+    const feedVendors = new Set(parseVendors(process.env.SPORTS_FEED_VENDORS));
     if (vendors.length === 0) throw new SportsConfigError("SPORTS_VENDORS is not set");
-    const client = createSportsServiceClient({ baseUrl, apiKey });
+    const unknown = [...feedVendors].filter((v) => !vendors.includes(v));
+    if (unknown.length > 0) throw new SportsConfigError(`SPORTS_FEED_VENDORS has vendors that are not in SPORTS_VENDORS: ${unknown.join(", ")}`);
+    if (feedVendors.size > 0 && !feedUrl) throw new SportsConfigError("SPORTS_FEED_URL is not set");
+    if (feedVendors.size < vendors.length && (!baseUrl || !apiKey)) throw new SportsConfigError("SPORTS_API_URL or SPORTS_API_KEY is not set");
+
+    const client = baseUrl && apiKey ? createSportsServiceClient({ baseUrl, apiKey }) : undefined;
+    const feedClient = feedUrl ? createOddsFeedClient({ baseUrl: feedUrl }) : undefined;
+    const modelKey = process.env.PERPLEXITY_API_KEY?.trim();
     registry = createSportsRegistry({
       vendors,
       defaultVendor: process.env.SPORTS_DEFAULT_VENDOR,
       providerFor: (vendor) => {
-        const provider = createSportsServiceProvider(client, vendor);
+        const provider =
+          feedVendors.has(vendor) && feedClient
+            ? createOddsFeedProvider({
+                client: feedClient,
+                store: pipelineStateStore(),
+                keyPrefix: `sports:${vendor}:`,
+                complete: modelKey ? createChatCompleter({ apiKey: modelKey }) : undefined,
+              })
+            : createSportsServiceProvider(client!, vendor);
         const store = sportsCacheStore();
         return store ? withSportsCache(provider, { vendor, store }) : provider;
       },
@@ -74,6 +102,7 @@ function sportsRegistry(): SportsRegistry {
 /** Replaces the cache store (tests): null for no cache, undefined to decide from REDIS_URL again. */
 export function setSportsCacheStore(next: SportsCacheStore | null | undefined): void {
   cacheStore = next;
+  pipelineStore = undefined;
 }
 
 /** Replaces the registry (tests). Pass undefined to rebuild it from env. */
