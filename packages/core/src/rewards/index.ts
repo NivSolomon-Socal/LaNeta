@@ -18,12 +18,6 @@ export {
   type SignupReferralResult,
 } from "./referrals";
 export {
-  creditGeniusConversion,
-  extractClickId,
-  type GeniusConversion,
-  type GeniusConversionResult,
-} from "./genius";
-export {
   claimSocialFollow,
   getLatestPostSubmission,
   submitPost,

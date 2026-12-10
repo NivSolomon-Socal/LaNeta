@@ -1,10 +1,8 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { completeOnboarding } from "../onboarding/service";
-import { creditGeniusConversion } from "./genius";
 import { applyReferral, applySignupReferral, getOrCreateReferralCode, getReferralStats, payReferrerForOnboarding } from "./referrals";
 import { toPoints } from "./format";
 import { cleanupUsers, db, newUser, taskId } from "./test-utils";
-import { randomUUID } from "node:crypto";
 
 /** Runs fn with the (seeded inactive) referral task switched on, then restores it. */
 async function withReferralTaskActive<T>(fn: () => Promise<T>): Promise<T> {
@@ -187,16 +185,12 @@ describe("applyReferral", () => {
     expect(await referrerPoints(referrer.id)).toEqual(["1"]);
   });
 
-  it("onboarding without a referral pays nobody, and the Genius postbacks pay no referrer", async () => {
+  it("onboarding without a referral pays nobody", async () => {
     const [referrer, plain] = [await newUser(), await newUser()];
-    const referred = await referredUser(await getOrCreateReferralCode(referrer.id, db));
-    const clickId = `click_${randomUUID()}`;
-    await db.user.update({ where: { id: referred.id }, data: { clickId } });
+    await referredUser(await getOrCreateReferralCode(referrer.id, db));
 
     await withReferralTaskActive(async () => {
       expect((await finishOnboarding(plain.id)).status).toBe("completed");
-      await creditGeniusConversion(clickId, "caliente_signup", db);
-      await creditGeniusConversion(clickId, "caliente_fd", db);
     });
     expect(await referrerPoints(referrer.id)).toEqual([]);
   });
