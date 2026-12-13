@@ -15,13 +15,3 @@ export {
   type OnlineUser,
   type BroadcastNotification,
 } from "./gateway";
-export {
-  listHotGames,
-  triggerHotGames,
-  getHotGamesAdminGateway,
-  setHotGamesAdminGateway,
-  noopHotGamesGateway,
-  type HotGame,
-  type HotGamesAdminGateway,
-  type TriggerHotGamesResult,
-} from "./hot-games";

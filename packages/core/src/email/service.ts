@@ -77,7 +77,6 @@ export async function sendWelcomeEmail(user: SignupEmailUser, deps: EmailDeps = 
     data: {
       userId: user.id,
       subject,
-      recipient: user.email,
       status: "queued",
       contentJson: { type: "welcome", firstName: user.firstName },
     },
