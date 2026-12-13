@@ -297,7 +297,9 @@ export async function reviewPostSubmission(
  * in metadata.awardedBy, the total, and station unlocks, as laneta-server.
  * Changed: under the user's points lock like every award, and only for an
  * existing ACTIVE user ("not_found"; laneta-server answered 500 or credited a
- * deleted account).
+ * deleted account). With an idempotency key, a repeat of the same bonus returns the
+ * earlier one ("replayed", nothing added); the same key with other points or another
+ * reason is "key_conflict".
  */
 export async function awardBonusPoints(input: BonusInput, adminId: string, audit: RewardsAudit, db: PrismaClient = prisma) {
   return db.$transaction(async (tx) => {
@@ -306,8 +308,24 @@ export async function awardBonusPoints(input: BonusInput, adminId: string, audit
     if (!user) return { status: "not_found" as const };
 
     const points = new Prisma.Decimal(input.points.toFixed(2));
+    // Idempotency: the key is scoped to the user (dedupKey is unique), and checked under the points lock.
+    const dedupKey = input.idempotencyKey ? `bonus:${input.userId}:${input.idempotencyKey}` : null;
+    if (dedupKey) {
+      const earlier = await tx.pointTransaction.findUnique({ where: { dedupKey } });
+      if (earlier) {
+        if (!earlier.points.equals(points) || earlier.description !== input.description) return { status: "key_conflict" as const };
+        const current = await tx.userPoints.findUnique({ where: { userId: input.userId }, select: { totalPoints: true } });
+        return {
+          status: "replayed" as const,
+          transaction: { ...earlier, points: toPoints(earlier.points) },
+          totalPoints: toPoints(current?.totalPoints ?? new Prisma.Decimal(0)),
+          unlockedStations: [],
+        };
+      }
+    }
+
     const transaction = await tx.pointTransaction.create({
-      data: { userId: input.userId, type: "bonus", points, description: input.description, metadata: { awardedBy: adminId } },
+      data: { userId: input.userId, type: "bonus", points, description: input.description, dedupKey, metadata: { awardedBy: adminId } },
     });
     const { totalPoints } = await tx.userPoints.upsert({
       where: { userId: input.userId },
@@ -320,7 +338,7 @@ export async function awardBonusPoints(input: BonusInput, adminId: string, audit
       action: "rewards.bonus",
       targetId: input.userId,
       targetType: "User",
-      details: { points: input.points, description: input.description },
+      details: { points: input.points, description: input.description, ...(input.idempotencyKey && { idempotencyKey: input.idempotencyKey }) },
     });
     return {
       status: "ok" as const,

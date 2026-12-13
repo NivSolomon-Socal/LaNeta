@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   awardBonusPoints,
@@ -237,7 +237,7 @@ describe("bonus", () => {
     await setTotal(user.id, "60");
     const { audit, calls } = recordingAudit();
 
-    const result = await awardBonusPoints({ userId: user.id, points: 40.5, description: "Sorry for the outage" }, admin.id, audit, db);
+    const result = await awardBonusPoints({ userId: user.id, points: 40.5, description: "Sorry for the outage", idempotencyKey: null }, admin.id, audit, db);
     if (result.status !== "ok") throw new Error("expected ok");
     expect(result.totalPoints).toBe(100.5);
     expect(result.transaction).toMatchObject({ type: "bonus", points: 40.5, description: "Sorry for the outage", metadata: { awardedBy: admin.id } });
@@ -245,12 +245,45 @@ describe("bonus", () => {
     expect(calls).toEqual([{ action: "rewards.bonus", targetId: user.id, targetType: "User", details: { points: 40.5, description: "Sorry for the outage" } }]);
   });
 
+  it("with an idempotency key a repeat returns the first bonus and adds nothing, also in parallel", async () => {
+    const user = await newUser();
+    const admin = await newUser();
+    const { audit, calls } = recordingAudit();
+    const input = { userId: user.id, points: 7, description: "Contest prize", idempotencyKey: `k-${randomUUID()}` };
+
+    const results = await Promise.all(Array.from({ length: 5 }, () => awardBonusPoints(input, admin.id, audit, db)));
+    expect(results.map((r) => r.status).sort()).toEqual(["ok", "replayed", "replayed", "replayed", "replayed"]);
+    const first = results.find((r) => r.status === "ok")!;
+    for (const r of results.filter((x) => x.status === "replayed")) {
+      expect(r).toMatchObject({ transaction: { id: (first as { transaction: { id: string } }).transaction.id, points: 7 }, totalPoints: 7, unlockedStations: [] });
+    }
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(1);
+    expect((await db.userPoints.findUniqueOrThrow({ where: { userId: user.id } })).totalPoints.toString()).toBe("7");
+    expect(calls).toHaveLength(1); // only the real award is audited
+    expect(calls[0]!.details).toMatchObject({ idempotencyKey: input.idempotencyKey });
+  });
+
+  it("the same key with other points or another reason is a conflict; a new key awards again; no key never dedups", async () => {
+    const user = await newUser();
+    const admin = await newUser();
+    const { audit } = recordingAudit();
+    const key = `k-${randomUUID()}`;
+    await awardBonusPoints({ userId: user.id, points: 7, description: "Prize", idempotencyKey: key }, admin.id, audit, db);
+
+    expect(await awardBonusPoints({ userId: user.id, points: 8, description: "Prize", idempotencyKey: key }, admin.id, audit, db)).toEqual({ status: "key_conflict" });
+    expect(await awardBonusPoints({ userId: user.id, points: 7, description: "Other", idempotencyKey: key }, admin.id, audit, db)).toEqual({ status: "key_conflict" });
+    expect((await awardBonusPoints({ userId: user.id, points: 7, description: "Prize", idempotencyKey: `${key}-2` }, admin.id, audit, db)).status).toBe("ok");
+    expect((await awardBonusPoints({ userId: user.id, points: 1, description: "A", idempotencyKey: null }, admin.id, audit, db)).status).toBe("ok");
+    expect((await awardBonusPoints({ userId: user.id, points: 1, description: "A", idempotencyKey: null }, admin.id, audit, db)).status).toBe("ok");
+    expect((await db.userPoints.findUniqueOrThrow({ where: { userId: user.id } })).totalPoints.toString()).toBe("16");
+  });
+
   it("not_found for an unknown or deleted user, and nothing written", async () => {
     const user = await newUser();
     await db.user.update({ where: { id: user.id }, data: { status: "DELETED" } });
     const { audit } = recordingAudit();
-    expect(await awardBonusPoints({ userId: user.id, points: 5, description: "x" }, user.id, audit, db)).toEqual({ status: "not_found" });
-    expect(await awardBonusPoints({ userId: "00000000-0000-0000-0000-000000000000", points: 5, description: "x" }, user.id, audit, db)).toEqual({
+    expect(await awardBonusPoints({ userId: user.id, points: 5, description: "x", idempotencyKey: null }, user.id, audit, db)).toEqual({ status: "not_found" });
+    expect(await awardBonusPoints({ userId: "00000000-0000-0000-0000-000000000000", points: 5, description: "x", idempotencyKey: null }, user.id, audit, db)).toEqual({
       status: "not_found",
     });
     expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(0);

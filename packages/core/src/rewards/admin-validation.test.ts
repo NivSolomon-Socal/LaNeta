@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseAdminPage,
   parseClaimListQuery,
+  MAX_BONUS_POINTS,
   validateBonus,
   validatePostReview,
   validateSocialReview,
@@ -54,8 +55,29 @@ describe("validateBonus", () => {
     "400 for %j",
     (body) => expect(validateBonus(body)).toEqual(required),
   );
-  it("rounds to 2 decimals and defaults the description", () => {
-    expect(validateBonus({ userId: "u1", points: "10.456" })).toEqual({ ok: true, data: { userId: "u1", points: 10.46, description: "Admin bonus" } });
+  it("rounds to 2 decimals; the description is required and trimmed", () => {
+    expect(validateBonus({ userId: "u1", points: "10.456", description: "  Outage  " })).toEqual({
+      ok: true,
+      data: { userId: "u1", points: 10.46, description: "Outage", idempotencyKey: null },
+    });
+    for (const description of [undefined, null, "", "   "]) {
+      expect(validateBonus({ userId: "u1", points: 5, description })).toEqual({ ok: false, error: "description is required" });
+    }
+    expect(validateBonus({ userId: "u1", points: 5, description: 7 })).toEqual({ ok: false, error: "description must be a non-empty string" });
+    expect(validateBonus({ userId: "u1", points: 5, description: "x".repeat(501) })).toEqual({ ok: false, error: "description must be at most 500 characters" });
+  });
+  it("at most 10,000 points per bonus", () => {
+    expect(validateBonus({ userId: "u1", points: MAX_BONUS_POINTS, description: "x" })).toMatchObject({ ok: true });
+    expect(validateBonus({ userId: "u1", points: MAX_BONUS_POINTS + 0.01, description: "x" })).toEqual({ ok: false, error: "points must be at most 10000 per bonus" });
+  });
+  it("idempotency key: from the header or the body, the header first; 1-100 letters, digits or _ . : -", () => {
+    const body = { userId: "u1", points: 5, description: "x" };
+    expect(validateBonus({ ...body, idempotencyKey: "from-body" })).toMatchObject({ ok: true, data: { idempotencyKey: "from-body" } });
+    expect(validateBonus({ ...body, idempotencyKey: "from-body" }, "from-header")).toMatchObject({ ok: true, data: { idempotencyKey: "from-header" } });
+    expect(validateBonus(body, "")).toMatchObject({ ok: true, data: { idempotencyKey: null } });
+    for (const bad of ["a b", "x".repeat(101), "é", 5]) {
+      expect(validateBonus({ ...body, idempotencyKey: bad })).toEqual({ ok: false, error: "Idempotency-Key must be 1-100 letters, digits or _ . : -" });
+    }
   });
 });
 

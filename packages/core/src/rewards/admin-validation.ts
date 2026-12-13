@@ -131,22 +131,41 @@ export function validateStationUpdate(raw: unknown): Validated<StationUpdate> {
   return { ok: true, data };
 }
 
-export type BonusInput = { userId: string; points: number; description: string };
+/** The most one bonus can add; the biggest station asks for 10,000, so one bonus can reach it. */
+export const MAX_BONUS_POINTS = 10_000;
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{1,100}$/;
 
-/** POST /admin/rewards/bonus: laneta-server's 400 message for a missing user id or non-positive points. */
-export function validateBonus(raw: unknown): Validated<BonusInput> {
+export type BonusInput = { userId: string; points: number; description: string; idempotencyKey: string | null };
+
+/**
+ * POST /admin/rewards/bonus: laneta-server's 400 message for a missing user id or
+ * non-positive points.
+ * Changed: the reason (description) is required (laneta-server defaulted to "Admin bonus";
+ * its admin app always sends one), at most 10,000 points per bonus (was 1,000,000), and an
+ * optional idempotency key (the Idempotency-Key header, or `idempotencyKey` in the body):
+ * the same key for the same user never awards twice.
+ */
+export function validateBonus(raw: unknown, headerKey?: string | null): Validated<BonusInput> {
   const body = asBody(raw);
   const required = { ok: false as const, error: "userId and positive points are required" };
   if (typeof body.userId !== "string" || !body.userId.trim()) return required;
   const p = points(body.points, "points", { positive: true });
   if (!p.ok) return required;
-  let description = "Admin bonus";
-  if (body.description != null && body.description !== "") {
-    const d = text(body.description, "description");
-    if (!d.ok) return d;
-    description = d.data;
+  if (p.data > MAX_BONUS_POINTS) return { ok: false, error: `points must be at most ${MAX_BONUS_POINTS} per bonus` };
+  const missing = body.description === undefined || body.description === null || (typeof body.description === "string" && !body.description.trim());
+  if (missing) return { ok: false, error: "description is required" };
+  const d = text(body.description, "description", { required: true });
+  if (!d.ok) return d;
+
+  const rawKey = headerKey ?? body.idempotencyKey;
+  let idempotencyKey: string | null = null;
+  if (rawKey !== undefined && rawKey !== null && rawKey !== "") {
+    if (typeof rawKey !== "string" || !IDEMPOTENCY_KEY.test(rawKey)) {
+      return { ok: false, error: "Idempotency-Key must be 1-100 letters, digits or _ . : -" };
+    }
+    idempotencyKey = rawKey;
   }
-  return { ok: true, data: { userId: body.userId.trim(), points: p.data, description } };
+  return { ok: true, data: { userId: body.userId.trim(), points: p.data, description: d.data, idempotencyKey } };
 }
 
 export function validateSocialReview(raw: unknown): Validated<{ status: Exclude<SocialFollowStatus, "pending"> }> {

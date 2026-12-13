@@ -42,6 +42,7 @@ export {
   validatePostSubmission,
   parsePaging,
 } from "./validation";
+export { auditLogWriter, type RewardsAuditActor } from "./audit";
 export { toPoints, formatTask, formatTransactions, formatProgress, formatClaim } from "./format";
 export {
   listTasksForAdmin,
@@ -66,6 +67,7 @@ export {
   validateStationCreate,
   validateStationUpdate,
   validateBonus,
+  MAX_BONUS_POINTS,
   validateSocialReview,
   validatePostReview,
   parseAdminPage,

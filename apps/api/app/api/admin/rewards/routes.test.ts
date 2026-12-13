@@ -40,6 +40,7 @@ beforeEach(() => {
   verifyToken.mockReset();
 });
 afterEach(async () => {
+  await testDb.auditLog.deleteMany({ where: { action: { startsWith: "rewards." } } });
   await testDb.userStation.deleteMany({ where: { stationId: { in: createdStations } } });
   await testDb.rewardStation.deleteMany({ where: { id: { in: createdStations.splice(0) } } });
   await cleanupTestUsers();
@@ -163,13 +164,66 @@ describe("bonus, stats, users", () => {
   it("bonus: 400, 404, then numbers in the answer", async () => {
     await signedIn();
     const player = await createTestUser();
-    expect(await (await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 0 }), routeCtx)).json()).toEqual({
+    expect(await (await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 0, description: "x" }), routeCtx)).json()).toEqual({
       success: false,
       error: "userId and positive points are required",
     });
-    expect((await bonus.POST(send("POST", "/bonus", { userId: "00000000-0000-0000-0000-000000000000", points: 5 }), routeCtx)).status).toBe(404);
-    const ok = await (await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 12.5 }), routeCtx)).json();
-    expect(ok).toMatchObject({ success: true, data: { totalPoints: 12.5, transaction: { type: "bonus", points: 12.5, description: "Admin bonus" } } });
+    expect((await bonus.POST(send("POST", "/bonus", { userId: "00000000-0000-0000-0000-000000000000", points: 5, description: "x" }), routeCtx)).status).toBe(404);
+    const ok = await (await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 12.5, description: "Outage" }), routeCtx)).json();
+    expect(ok).toMatchObject({ success: true, data: { totalPoints: 12.5, transaction: { type: "bonus", points: 12.5, description: "Outage" } } });
+  });
+
+  it("bonus: the reason is required and one bonus is at most 10,000 points", async () => {
+    await signedIn();
+    const player = await createTestUser();
+    const noReason = await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 5 }), routeCtx);
+    expect(noReason.status).toBe(400);
+    expect(await noReason.json()).toEqual({ success: false, error: "description is required" });
+    const tooMuch = await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 10_001, description: "x" }), routeCtx);
+    expect(tooMuch.status).toBe(400);
+    expect(await tooMuch.json()).toEqual({ success: false, error: "points must be at most 10000 per bonus" });
+    expect(await testDb.pointTransaction.count({ where: { userId: player.id } })).toBe(0);
+  });
+
+  it("bonus with an Idempotency-Key: a repeat answers 200 with the first one and adds nothing; other values with the key are 409", async () => {
+    await signedIn();
+    const player = await createTestUser();
+    const withKey = (body: object, key = "gift-1") => {
+      const req = send("POST", "/bonus", body);
+      req.headers.set("idempotency-key", key);
+      return req;
+    };
+    const body = { userId: player.id, points: 20, description: "Contest" };
+
+    const first = await bonus.POST(withKey(body), routeCtx);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("idempotent-replayed")).toBeNull();
+    const firstJson = await first.json();
+
+    const again = await bonus.POST(withKey(body), routeCtx);
+    expect(again.status).toBe(200);
+    expect(again.headers.get("idempotent-replayed")).toBe("true");
+    expect(await again.json()).toMatchObject({ success: true, data: { transaction: { id: firstJson.data.transaction.id }, totalPoints: 20 } });
+
+    const conflict = await bonus.POST(withKey({ ...body, points: 21 }), routeCtx);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ success: false, error: "Idempotency key was already used with different points or description" });
+    expect((await bonus.POST(withKey(body, "bad key!"), routeCtx)).status).toBe(400);
+    expect(await testDb.pointTransaction.count({ where: { userId: player.id } })).toBe(1);
+  });
+
+  it("an admin write leaves an AuditLog row with the admin and the request IP", async () => {
+    const admin = await signedIn();
+    const player = await createTestUser();
+    const req = send("POST", "/bonus", { userId: player.id, points: 4, description: "Audit me" });
+    req.headers.set("x-real-ip", "203.0.113.9");
+    expect((await bonus.POST(req, routeCtx)).status).toBe(200);
+
+    const rows = await testDb.auditLog.findMany({ where: { adminId: admin.id } });
+    expect(rows).toEqual([
+      expect.objectContaining({ action: "rewards.bonus", targetId: player.id, targetType: "User", ipAddress: "203.0.113.9", details: { points: 4, description: "Audit me" } }),
+    ]);
+    await testDb.auditLog.deleteMany({ where: { adminId: admin.id } });
   });
 
   it("stats and users answer with numeric points", async () => {
@@ -180,5 +234,35 @@ describe("bonus, stats, users", () => {
     expect(typeof s.data.totalPointsDistributed).toBe("number");
     const u = await (await users.GET(get(`/users?search=${encodeURIComponent(player.email)}`), routeCtx)).json();
     expect(u.data.users).toEqual([expect.objectContaining({ userId: player.id, totalPoints: 7.25 })]);
+  });
+});
+
+describe("rate limit on writes", () => {
+  it("10 writes a minute per admin, then 429 with Retry-After; reads are not counted; another admin is unaffected", async () => {
+    const admin = await signedIn();
+    const player = await createTestUser();
+    const write = () => bonus.POST(send("POST", "/bonus", { userId: player.id, points: 1, description: "x" }), routeCtx);
+
+    for (let i = 0; i < 10; i++) expect((await write()).status).toBe(200);
+    const blocked = await write();
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).not.toBeNull();
+    expect(await blocked.json()).toMatchObject({ success: false, error: "Too many requests, please try again later" });
+    expect(await testDb.pointTransaction.count({ where: { userId: player.id } })).toBe(10);
+
+    expect((await stats.GET(get("/stats"), routeCtx)).status).toBe(200); // reads are not limited here
+    await testDb.auditLog.deleteMany({ where: { adminId: admin.id } });
+
+    await signedIn(); // another admin
+    expect((await write()).status).toBe(200);
+  });
+
+  it("a 429 does not run the handler: nothing is audited or written", async () => {
+    const admin = await signedIn();
+    const player = await createTestUser();
+    for (let i = 0; i < 10; i++) await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 1, description: "x" }), routeCtx);
+    await bonus.POST(send("POST", "/bonus", { userId: player.id, points: 1, description: "blocked" }), routeCtx);
+    expect(await testDb.auditLog.count({ where: { adminId: admin.id } })).toBe(10);
+    await testDb.auditLog.deleteMany({ where: { adminId: admin.id } });
   });
 });
