@@ -6,9 +6,9 @@
 | **Branch** | `watchlist` |
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-08 |
-| **Last logged commit** | `a242128` watchlist: expired-item cleanup skips a selection re-added in the meantime |
-| **Tests** | db 2, redis 38, core 308, api 271 (2026-12-08, with `main` at `ddd457f` merged in) |
+| **Last updated** | 2026-12-13 |
+| **Last logged commit** | `ade5f86` merge main in (sports #10) |
+| **Tests** | db 2, redis 38, sports 269, core 337, api 399, all passing (2026-12-13, after merging `main`) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
 ## Why
@@ -159,6 +159,12 @@ The user approved all 4 on 2026-12-07.
 - **Tests:** core 122 → 153 (+31: validation, the limit, concurrent adds, the time split, per-user isolation). api 84 → 101 (+17: statuses, error strings, auth, the time split and cleanup, names with spaces and `%`).
 - **Checked:** `/verify` passed: install, prisma generate, type-check (4 workspaces), tests (db 2, core 153, api 101), build (both routes in the output). `/pr-check` passed: independent of other PRs, base `main`.
 
+### 2026-12-13: `main` merged in (sports #10)
+- **What:** `origin/main` (`37269e8`, sports #10) merged into the branch. **Who asked:** the user ("update main version & resolve conflicts in all of the branches").
+- **Conflicts:** `MIGRATION.md` (this branch's Watchlist row, main's odds-movement alerts row), `docs/architecture/current-architecture.md` (sports and watchlist rows combined; 32 models, 33 migrations; the in-flight table no longer lists #10 or this branch), `docs/build-log/README.md` (main's copy: since `2f642f4` the branch's index had architecture text in place of steps 16-34).
+- **Commits:** `ade5f86` (merge).
+- **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 337, api 399, all passing.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -167,6 +173,7 @@ The user approved all 4 on 2026-12-07.
 | `packages/core/src/watchlist/index.ts` | Public API |
 | `apps/api/app/api/watchlist/route.ts` | GET and POST |
 | `apps/api/app/api/watchlist/[eventId]/[selectionName]/route.ts` | PATCH and DELETE |
+| `ade5f86` | Merge of `main` (sports #10): conflict resolution |
 
 No new dependencies.
 
