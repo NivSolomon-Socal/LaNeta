@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `1284d7e` revert-rewards-points-core: admin rewards like laneta-server - no per-admin write limit, bonus reason default, maxPerUser 0 |
-| **Tests** | db 2, redis 40, sports 269, worker 100, core 595, api 475, all passing (2026-12-13, after merging `main` at `4c64f0f`) |
+| **Last logged commit** | `c015ab5` revert-rewards-points-core: merge main in (comments #57) |
+| **Tests** | db 2, redis 40, sports 269, worker 103, core 809, api 514, all passing (2026-12-13, after merging `main` at `107e207`) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -268,6 +268,11 @@ Old code (legacy map plus reading the files):
 - **`maxPerUser: 0`** is accepted again (the task can't be earned any more); laneta-server accepted it, the new validation required at least 1.
 - **Not here:** `audit:action` for these writes and `recordAdminAction` instead of `auditLogWriter`: `admin` #68 wires it after this branch is on `main` (user's decision, 2026-12-13). `referredUsers[].points` in the admin user detail and the `rewards_program` template reset are `admin` #68 code too.
 - **Tests:** core +1 (`maxPerUser` 0, bonus default), api: the rate-limit tests replaced by "12 writes in a row all succeed and are audited"; the bonus test checks the default reason. `pnpm lint`, `test`, `build` ✅.
+
+### 2026-12-13: `main` merged in (comments #57)
+- **What:** `origin/main` (`107e207`) merged in (`c015ab5`). **Who asked:** the user ("resolve conflicts").
+- **Conflicts:** `packages/db/prisma/seed.ts` and `packages/db/src/index.ts` (both seeds kept: `seedBannedWords` from `comments`, `seedRewards` from this branch, called in that order after the subscriptions), and the architecture doc (rows combined; db is now 33 models, 25 enums, 37 migrations).
+- **Checked:** `pnpm lint`, `test`, `build` ✅ (core 809, api 514, worker 103).
 
 ## Implementation
 | Path | Role |
