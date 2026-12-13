@@ -16,6 +16,9 @@ export { csvFilename } from "./csv";
 export { wantsCsv } from "./filters";
 export {
   ENGAGEMENT_SEGMENTS,
+  isEngagementSegment,
+  getEngagementCounts,
+  listEngagementUsers,
   classifyEngagement,
   getUserIdsBySegment,
   getSegmentUserIds,

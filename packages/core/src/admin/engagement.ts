@@ -1,5 +1,6 @@
-import { prisma, type PrismaClient } from "@laneta/db";
+import { prisma, type Prisma, type PrismaClient } from "@laneta/db";
 import { recordAdminAction, type AdminActor } from "./audit";
+import { parseAdminPaging } from "./filters";
 
 // Rewritten from laneta-server services/email/engagementSegment.js (segments,
 // dead-user suppression). Not ported: getExcludedUserIds' Redis cache (the burst
@@ -8,6 +9,8 @@ import { recordAdminAction, type AdminActor } from "./audit";
 
 export const ENGAGEMENT_SEGMENTS = ["active", "cooling", "dead"] as const;
 export type EngagementSegment = (typeof ENGAGEMENT_SEGMENTS)[number];
+export const isEngagementSegment = (value: string): value is EngagementSegment =>
+  (ENGAGEMENT_SEGMENTS as readonly string[]).includes(value);
 
 const DAY_MS = 86_400_000;
 
@@ -69,6 +72,39 @@ export async function getSegmentUserIds(db: PrismaClient = prisma): Promise<Reco
   const result: Record<EngagementSegment, string[]> = { active: [], cooling: [], dead: [] };
   for (const row of await classifyAllUsers(db)) result[row.segment].push(row.id);
   return result;
+}
+
+/** GET /api/admin/segments: users per engagement segment (active users only). */
+export async function getEngagementCounts(db: PrismaClient = prisma) {
+  const ids = await getSegmentUserIds(db);
+  const { active, cooling, dead } = { active: ids.active.length, cooling: ids.cooling.length, dead: ids.dead.length };
+  return { active, cooling, dead, total: active + cooling + dead };
+}
+
+/** GET /api/admin/segments/:segment (active|cooling|dead): its users, newest first; search, page, limit (1-100, default 20). */
+export async function listEngagementUsers(segment: EngagementSegment, params: URLSearchParams, db: PrismaClient = prisma) {
+  const { page, limit } = parseAdminPaging(params);
+  const ids = (await getSegmentUserIds(db))[segment];
+  const where: Prisma.UserWhereInput = { id: { in: ids } };
+  const search = params.get("search");
+  if (search) {
+    where.OR = [
+      { email: { contains: search, mode: "insensitive" } },
+      { firstName: { contains: search, mode: "insensitive" } },
+      { lastName: { contains: search, mode: "insensitive" } },
+    ];
+  }
+  const [users, total] = await Promise.all([
+    db.user.findMany({
+      where,
+      select: { id: true, email: true, firstName: true, lastName: true, role: true, lastSignedInAt: true, clickId: true, network: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    db.user.count({ where }),
+  ]);
+  return { segment, total, page, limit, totalPages: Math.ceil(total / limit), users };
 }
 
 /** One user's segment ("active" when they got no email in the last 7 days). */

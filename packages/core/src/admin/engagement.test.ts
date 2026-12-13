@@ -2,18 +2,32 @@ import { randomUUID } from "node:crypto";
 import { createPrismaClient, type EmailStatus } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { classifyEngagement, getEngagementSegment, getSegmentUserIds, getUserIdsBySegment, suppressDeadUsers } from "./engagement";
+import {
+  classifyEngagement,
+  getEngagementCounts,
+  getEngagementSegment,
+  getSegmentUserIds,
+  getUserIdsBySegment,
+  isEngagementSegment,
+  listEngagementUsers,
+  suppressDeadUsers,
+} from "./engagement";
 import { listUsers } from "./users";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
 
-async function makeUser(token: string, mail?: { status?: EmailStatus; openedAt?: Date; deliveredAt?: Date; createdAt?: Date }, deleted = false) {
+async function makeUser(
+  token: string,
+  mail?: { status?: EmailStatus; openedAt?: Date; deliveredAt?: Date; createdAt?: Date },
+  deleted = false,
+  firstName?: string,
+) {
   const clerkId = `user_test_${randomUUID()}`;
   clerkIds.push(clerkId);
   const user = await db.user.create({
-    data: { clerkId, email: `${token}-${clerkId}@example.com`, status: deleted ? "DELETED" : "ACTIVE", preferences: { create: {} } },
+    data: { clerkId, email: `${token}-${clerkId}@example.com`, firstName, status: deleted ? "DELETED" : "ACTIVE", preferences: { create: {} } },
   });
   if (mail) {
     await db.emailLog.create({
@@ -106,5 +120,37 @@ describe("segments", () => {
     expect(rows[0]).toMatchObject({ adminId: null, details: { suppressed: count }, ipAddress: "203.0.113.7" });
     // The row this test wrote has no target to clean up by; remove it here.
     await db.auditLog.delete({ where: { id: rows[0]!.id } });
+  });
+});
+
+describe("engagement routes' queries", () => {
+  it("isEngagementSegment tells the three names from ids", () => {
+    expect(["active", "cooling", "dead"].every(isEngagementSegment)).toBe(true);
+    expect(isEngagementSegment("all_subscribers")).toBe(false);
+    expect(isEngagementSegment("00000000-0000-0000-0000-000000000000")).toBe(false);
+  });
+
+  it("counts add up and include a new user (no emails = active)", async () => {
+    const before = await getEngagementCounts(db);
+    expect(before.total).toBe(before.active + before.cooling + before.dead);
+    await makeUser(token());
+    const after = await getEngagementCounts(db);
+    expect(after.active).toBe(before.active + 1);
+    expect(after.total).toBe(before.total + 1);
+  });
+
+  it("lists a segment's users newest first with search and paging; deleted users are not in it", async () => {
+    const t = token();
+    const a = await makeUser(t, undefined, false, "Zulema");
+    await makeUser(t, undefined, false, "Other");
+    await makeUser(t, undefined, true);
+
+    const found = await listEngagementUsers("active", new URLSearchParams(`search=${t}`), db);
+    expect(found).toMatchObject({ segment: "active", total: 2, page: 1, limit: 20, totalPages: 1 });
+    expect(Object.keys(found.users[0]!).sort()).toEqual(["clickId", "createdAt", "email", "firstName", "id", "lastName", "lastSignedInAt", "network", "role"]);
+
+    const byName = await listEngagementUsers("active", new URLSearchParams(`search=${t}&limit=1`), db);
+    expect(byName.users.map((u) => u.id)).toEqual([a.id]);
+    expect((await listEngagementUsers("dead", new URLSearchParams(`search=${t}`), db)).total).toBe(0);
   });
 });
