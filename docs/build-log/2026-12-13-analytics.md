@@ -1,4 +1,4 @@
-# Analytics: PostHog events and exceptions from `apps/api`
+# Analytics: PostHog events from `apps/api`
 
 | | |
 |---|---|
@@ -12,13 +12,13 @@
 | **Depends on** | nothing (branched from `main`). Watchlist, comments and rewards events come with those branches |
 
 ## Why
-laneta-server sent product events and exceptions to PostHog from `configs/posthog.js`. The routes already ported to `main` carry "Not ported yet: PostHog …" notes. The user chose to keep the **same PostHog project** and carry over all server events, so dashboards and funnels continue unbroken.
+laneta-server sent product events and exceptions to PostHog (exceptions are not carried over: see Calls made by Claude) from `configs/posthog.js`. The routes already ported to `main` carry "Not ported yet: PostHog …" notes. The user chose to keep the **same PostHog project** and carry over all server events, so dashboards and funnels continue unbroken.
 
 ## Goals
 1. One shared PostHog client for the monorepo, a no-op without a key (local runs and tests need none).
 2. The 7 events whose routes are on `main` sent with laneta-server's names and properties; the other 8 typed and ready.
 3. Analytics can never slow down or fail a request.
-4. Unhandled route errors reach PostHog; queued events are flushed on shutdown.
+4. Few events lost at a deploy.
 
 ## Anti-goals
 - The browser SDK (`apps/client`, landing page) and the Telegram bot events: they move with those apps.
@@ -27,13 +27,13 @@ laneta-server sent product events and exceptions to PostHog from `configs/postho
 ## Design
 - `packages/analytics` (`posthog-node` 6.9.0): `getAnalytics()`, typed `EventMap`, `trackSignup`, `claimOnce`.
 - `apps/api/lib/analytics.ts`: `trackLoginOnce` reads the session id from the already verified token's `sid` claim, so `withAuth` is untouched; Redis `SET NX EX 3600` on `posthog:logged_in:<sid>` (laneta-server's key).
-- `apps/api/instrumentation.ts`: flush on SIGTERM/SIGINT; `onRequestError` → `captureException`.
+- `apps/api/instrumentation.ts`: best-effort flush on SIGTERM/SIGINT. Next.js exits on SIGTERM without waiting, so the client sends every second (`flushInterval: 1000`).
 - Events are sent after the work succeeded, from the route handlers.
 
 ## Calls made by Claude
 - **No `email` on events**; it stays on the person profile (identify). `user_profile_updated` sends field names plus non-personal values, not name, phone or accounts. Parity would have put personal data in event properties.
 - `user_signed_up` is sent by whichever path creates the row (webhook `user.created`, `user.updated`, or `GET /me`), as the signup emails are; laneta-server only had the webhook.
-- Exception autocapture off: errors are reported once, by `onRequestError`.
+- No exception capture in PostHog: routes catch their own errors (an `onRequestError` hook would almost never fire) and errors go to Sentry (`errors` branch), so a hook here would double-report. `captureException` stays in the client for later. Autocapture off.
 - The 15 events, not the "17" in the plan: 17 was laneta-server's call sites (some are the same event).
 
 ## Ops

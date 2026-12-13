@@ -144,7 +144,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 - `trackSignup`: identify (`$set` email, names, signup method; `$set_once` createdAt) + `user_signed_up` + alias of the landing page's anonymous id, accepted only if it is a UUID.
 - `claimOnce(redis, key, ttl)`: `SET NX EX`; false without Redis.
 
-In `apps/api`: `lib/analytics.ts` (`trackLoginOnce`: `user_logged_in` once per Clerk session, key `posthog:logged_in:<sid>` 1 h, session id read from the verified token's `sid`), and `instrumentation.ts` (flushes on SIGTERM/SIGINT; `onRequestError` sends unhandled route errors with `captureException`). Events are sent from the route handlers after the work succeeded. Differences from laneta-server: no `email` on events; `user_profile_updated` sends field names and non-personal values only; `user_signed_up` is also sent when `GET /me` or `user.updated` creates the row.
+In `apps/api`: `lib/analytics.ts` (`trackLoginOnce`: `user_logged_in` once per Clerk session, key `posthog:logged_in:<sid>` 1 h, session id read from the verified token's `sid`), and `instrumentation.ts` (best-effort flush on SIGTERM/SIGINT; Next.js exits on SIGTERM without waiting, so events are sent every second, `flushInterval: 1000`). Exceptions are not sent to PostHog: routes catch their own errors, and errors go to Sentry; `captureException` stays in the client for later use. Events are sent from the route handlers after the work succeeded. Differences from laneta-server: no `email` on events; `user_profile_updated` sends field names and non-personal values only; `user_signed_up` is also sent when `GET /me` or `user.updated` creates the row.
 
 ### @laneta/redis
 
@@ -222,7 +222,7 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
-| PostHog (EU cloud, laneta-server's project) | In use, server side (`@laneta/analytics`) | Product events and exceptions from `apps/api`; browser SDK comes with `apps/client` |
+| PostHog (EU cloud, laneta-server's project) | In use, server side (`@laneta/analytics`) | Product events from `apps/api` (exceptions go to Sentry); browser SDK comes with `apps/client` |
 | La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
 | Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
 | Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, Telegram, Sentry | Not yet | — |

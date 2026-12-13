@@ -70,7 +70,10 @@ export function getAnalytics(): Analytics {
       apiKey
         ? new PostHog(apiKey, {
             host: process.env.POSTHOG_HOST?.trim() || "https://eu.i.posthog.com",
-            // Exceptions are reported by the app (instrumentation.ts), once each.
+            // Send every second (default 10 s): Next.js exits on SIGTERM without waiting for
+            // a final flush, so this is what limits the events lost at a deploy.
+            flushInterval: 1_000,
+            // Exceptions go to Sentry (the `errors` branch), not here, so each is reported once.
             enableExceptionAutocapture: false,
           })
         : null,
