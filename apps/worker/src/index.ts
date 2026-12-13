@@ -1,5 +1,6 @@
 import { prisma } from "@laneta/db";
 import { closeSharedRedisClient, createRedisClient, getSharedRedisClient } from "@laneta/redis";
+import { closeCampaignQueues } from "@laneta/core/campaigns";
 import { closeEmailQueue } from "@laneta/core/email-queue";
 import { clerkTokenVerifier } from "./auth";
 import { createCronRunner, createQueueConsumers, cronJobs, queueConsumers, redisLock } from "./jobs";
@@ -63,6 +64,7 @@ async function shutdown(signal: string) {
   await queues.close(10_000);
   await close();
   await closeEmailQueue(); // the producer side (odds emails), on the shared connection closed below
+  await closeCampaignQueues(); // the campaign producers (fan-out queues recipient emails)
   redis.disconnect();
   await closeSharedRedisClient();
   await prisma.$disconnect();

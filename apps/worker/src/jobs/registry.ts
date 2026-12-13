@@ -1,3 +1,6 @@
+import { runDueSteps } from "@laneta/core/campaigns";
+import { campaignEmailConsumer, campaignRecoveryJob, campaignStartConsumer } from "./campaigns";
+import { campaignStepsJob } from "./campaign-steps";
 import type { CronJob } from "./cron";
 import { emailConsumer } from "./email";
 import { hotGameAlertsJob } from "./hot-game-alerts";
@@ -10,14 +13,15 @@ import type { QueueConsumer } from "./queues";
  *
  *   { name: "tremendous-stuck-orders", schedule: "*\/30 * * * *", run: () => recoverStuckOrders() }
  *
- * Still in laneta-server: campaignScheduler, digestScheduler (suppression),
+ * Still in laneta-server: digestScheduler (suppression),
  * tremendousStuckOrderScheduler; the comment-moderation consumer. (topEventsScheduler:
  * its AI selection moved to the sports service; its alerts are hot-game-alerts.
  * oddsWatchlistScheduler is odds-watchlist.)
  * (dailyStatsSnapshot is not ported: daily stats were removed from the new system.)
  */
 export function buildCronJobs(env: Record<string, string | undefined> = process.env): CronJob[] {
-  const jobs: CronJob[] = [];
+  // Campaigns: due steps every minute (laneta-server's campaignScheduler) and the recovery sweep.
+  const jobs: CronJob[] = [campaignStepsJob({ runDueSteps: () => runDueSteps() }), campaignRecoveryJob()];
   // Both read the sports data from our own API (GET /api/top-events, GET /api/sports/event/:id/odds):
   // hot-game-alerts emails new hot games, odds-watchlist tells users when a watched price moves.
   // Only when API_URL is set, so the worker can be deployed before the sports routes are live on
@@ -32,4 +36,7 @@ export const cronJobs: CronJob[] = buildCronJobs();
 export const queueConsumers: QueueConsumer<any, any>[] = [
   // Resend emails queued by @laneta/core/email-queue (needs RESEND_API_KEY).
   emailConsumer(),
+  // Campaigns (@laneta/core/campaigns): step fan-out, then one email per recipient.
+  campaignStartConsumer(),
+  campaignEmailConsumer(),
 ];
