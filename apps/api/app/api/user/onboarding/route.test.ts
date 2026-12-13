@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, newClerkId, routeCtx, testDb } from "@/test/helpers";
 
@@ -205,5 +206,28 @@ describe("POST /api/user/onboarding", () => {
     );
     expect(statuses.filter((s) => s === 200)).toHaveLength(1);
     expect(statuses.filter((s) => s === 400)).toHaveLength(4);
+  });
+
+  it("pays the referrer of a user who applied a referral code, once, and the response is unchanged", async () => {
+    const referrer = await createTestUser();
+    const user = await createTestUser();
+    const code = randomBytes(4).toString("hex").toUpperCase();
+    await testDb.referralCode.create({ data: { userId: referrer.id, code } });
+    await testDb.user.update({ where: { id: user.id }, data: { referredBy: code, referralAppliedAt: new Date() } });
+    const paid = () => testDb.pointTransaction.count({ where: { userId: referrer.id, task: { type: "referral" } } });
+
+    await testDb.rewardTask.update({ where: { type: "referral" }, data: { isActive: true } });
+    try {
+      signInAs(user.clerkId);
+      const res = await POST(post(validBody), routeCtx);
+      expect(res.status).toBe(200);
+      expect(await paid()).toBe(1);
+
+      // A retry answers 400 and pays nothing more.
+      expect((await POST(post(validBody), routeCtx)).status).toBe(400);
+      expect(await paid()).toBe(1);
+    } finally {
+      await testDb.rewardTask.update({ where: { type: "referral" }, data: { isActive: false } });
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { completeOnboarding, validateOnboarding } from "@laneta/core/onboarding";
+import { payReferrerForOnboarding } from "@laneta/core/rewards";
 import { formatUserResponse } from "@laneta/core/users";
 import { withAuth } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
@@ -17,7 +18,11 @@ export const POST = withAuth(
   async (req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
     if (auth.kind === "pending") return jsonError(404, "User not found");
-    if (auth.user.onboardingCompleted) return jsonError(400, "Onboarding already completed");
+    if (auth.user.onboardingCompleted) {
+      // Repair: a referral applied after onboarding, or a payout that was missed, is paid (once) on a retry.
+      await payReferrerForOnboarding(auth.user.id).catch((error) => console.error(`[user/onboarding] referral payout failed for ${auth.user.id}:`, error));
+      return jsonError(400, "Onboarding already completed");
+    }
 
     let body: unknown;
     try {
