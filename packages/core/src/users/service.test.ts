@@ -224,7 +224,7 @@ describe("deleteUserByClerkId", () => {
     await db.commentReport.create({ data: { commentId: ownComment.id, userId: other.id, reason: "spam" } });
     await db.commentBan.create({ data: { userId, bannedBy: other.id } });
 
-    await db.emailLog.create({ data: { userId, subject: "Hola", recipient: user.email } });
+    await db.emailLog.create({ data: { userId, subject: "Hola" } });
     await db.watchlistItem.create({
       data: { userId, eventId, eventName: "A vs B", sportCode: "soccer", selectionName: "A", initialOdds: 2, startTime: new Date() },
     });
