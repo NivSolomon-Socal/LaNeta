@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listHotGames, parseHotGameQuery } from "./admin-hot-games";
+import { listHotGames, parseHotGameQuery, withLegacyHotGameFields } from "./admin-hot-games";
 
 const game = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -75,5 +75,27 @@ describe("listHotGames", () => {
   it("copes with a body without hotGames or with junk entries", () => {
     expect(listHotGames({}, q())).toMatchObject({ hotGames: [], total: 0, totalPages: 0, sports: [] });
     expect(listHotGames({ hotGames: [null, "x", 3, game("1")] }, q()).total).toBe(1);
+  });
+});
+
+describe("withLegacyHotGameFields", () => {
+  it("adds laneta-server's names (the admin app's Hot Games page reads them) and keeps the service's", () => {
+    expect(withLegacyHotGameFields(game("7"))).toEqual({
+      ...game("7"),
+      event_id: "7",
+      league_name: "Liga MX",
+      sport_code: "football",
+      event_start_time: "2026-12-14T20:00:00Z",
+    });
+  });
+
+  it("keeps a legacy field the service already sends, and is null when neither name is there", () => {
+    expect(withLegacyHotGameFields({ id: "8", event_id: "ev-8" })).toMatchObject({ event_id: "ev-8", league_name: null, sport_code: null, event_start_time: null });
+  });
+
+  it("is applied to every listed game", () => {
+    const page = listHotGames({ hotGames: [game("1"), game("2")] }, q());
+    expect(page.hotGames.map((g) => g.event_id)).toEqual(["1", "2"]);
+    expect(page.hotGames.every((g) => g.league_name === "Liga MX" && g.event_start_time === "2026-12-14T20:00:00Z")).toBe(true);
   });
 });
