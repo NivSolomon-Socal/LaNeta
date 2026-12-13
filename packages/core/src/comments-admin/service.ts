@@ -52,7 +52,7 @@ export async function listAllComments(params: URLSearchParams, db: PrismaClient 
   const { rows, hasMore } = await page(take, cursor, (args) =>
     db.comment.findMany({
       where,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       ...args,
       include: {
         user: { select: COMMENT_USER },
@@ -80,7 +80,7 @@ export async function listCommentReports(params: URLSearchParams, db: PrismaClie
   const { rows, hasMore } = await page(take, cursor, (args) =>
     db.commentReport.findMany({
       where: reason && reason !== "all" ? { reason: reason as ReportReason } : {},
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       ...args,
       include: {
         user: { select: COMMENT_USER },
@@ -99,7 +99,7 @@ export async function listFlaggedComments(params: URLSearchParams, db: PrismaCli
   const { rows, hasMore } = await page(take, cursor, (args) =>
     db.comment.findMany({
       where: { status: status as CommentStatus },
-      orderBy: { updatedAt: "desc" },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       ...args,
       include: {
         user: { select: COMMENT_USER },

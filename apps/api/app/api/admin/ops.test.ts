@@ -51,7 +51,7 @@ async function signIn(who: Who) {
   return u;
 }
 const token = () => `tok${randomUUID().replaceAll("-", "")}`;
-const makeComment = (userId: string, content: string, extra: { parentId?: string; status?: "active" | "flagged" | "removed" } = {}) =>
+const makeComment = (userId: string, content: string, extra: { parentId?: string; status?: "active" | "flagged" | "removed"; createdAt?: Date } = {}) =>
   testDb.comment.create({ data: { userId, eventId: `ev_${token()}`, content, ...extra } });
 
 beforeEach(() => {
@@ -102,12 +102,14 @@ describe("comment moderation", () => {
     expect(await bad.json()).toEqual({ success: false, error: "Invalid status" });
   });
 
-  it("pages with cursor and limit", async () => {
+  it("pages with cursor and limit, also when rows share a timestamp", async () => {
     await signIn("admin");
     const author = await makeUser();
     const t = token();
-    await makeComment(author.id, `a ${t}`);
-    await makeComment(author.id, `b ${t}`);
+    // Same createdAt: the id tie-breaker keeps the order stable, so the cursor neither skips nor repeats a row.
+    const createdAt = new Date();
+    await makeComment(author.id, `a ${t}`, { createdAt });
+    await makeComment(author.id, `b ${t}`, { createdAt });
     const first = (await (await commentsAll.GET(req(`/admin/comments/all?search=${t}&limit=1`), routeCtx)).json()).data;
     expect(first.hasMore).toBe(true);
     expect(first.comments).toHaveLength(1);
