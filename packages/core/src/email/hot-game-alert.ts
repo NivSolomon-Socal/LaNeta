@@ -23,6 +23,9 @@ export interface HotGameForEmail {
   bet_reasoning?: string | null;
 }
 
+/** How far back an earlier email for the same games counts (they start 3-7 days out). */
+const DUPLICATE_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000;
+
 /** Resend batch size (its API takes at most 100 emails per call). */
 export const HOT_GAME_ALERT_BATCH_SIZE = 100;
 
@@ -250,7 +253,10 @@ export interface HotGameAlertResult {
  * created before anything is queued; the email worker moves it to sent or failed.
  *
  * If a batch can't be queued (Redis unreachable), that batch's and the later
- * batches' rows are marked failed and the error is thrown.
+ * batches' rows are marked failed and the error is thrown. The run is then repeated
+ * (the games weren't recorded), and users who already have a queued or sent email for
+ * these same games (their `contentJson.gameIds` contains all of them) are skipped, so only
+ * the users whose batches failed get it; nobody is emailed twice.
  *
  * Not ported: laneta-server skipped users in its "dead" engagement segment; segments
  * aren't migrated yet, so every subscribed user gets the email.
@@ -272,19 +278,39 @@ export async function sendHotGameAlertBurst(games: HotGameForEmail[], deps: HotG
     return empty;
   }
 
+  // Skip users an earlier, partly failed run of these games already emailed (or queued). Failed rows don't count.
+  const gameIds = games.map((game) => game.id).sort();
+  const alreadyEmailed = new Set(
+    (
+      await db.emailLog.findMany({
+        where: {
+          userId: { in: recipients.map((user) => user.id) },
+          status: { not: "failed" },
+          createdAt: { gte: new Date((deps.now ?? new Date()).getTime() - DUPLICATE_LOOKBACK_MS) },
+          contentJson: { path: ["gameIds"], array_contains: gameIds },
+        },
+        select: { userId: true },
+        distinct: ["userId"],
+      })
+    ).map((row) => row.userId),
+  );
+  const toEmail = recipients.filter((user) => !alreadyEmailed.has(user.id));
+  if (alreadyEmailed.size > 0) console.info(`[email] hot-game alert: ${alreadyEmailed.size} users already have an email for these games, skipped`);
+  if (toEmail.length === 0) return empty;
+
   const subject = await resolveSubject("hot_game_alert", hotGameAlertSubject(games), db);
   const preheaderText = games.map((game) => game.name).join(", ");
   const content = hotGameAlertContent(games, { now: deps.now });
   const gamesJson = games.map((game) => ({ name: game.name, league: game.league ?? null, score: game.excitement_score ?? null }));
 
-  const logs = recipients.map((user) => ({ id: randomUUID(), user }));
+  const logs = toEmail.map((user) => ({ id: randomUUID(), user }));
   await db.emailLog.createMany({
     data: logs.map(({ id, user }) => ({
       id,
       userId: user.id,
       subject,
       status: "queued" as const,
-      contentJson: { type: "hot_game_alert", games: gamesJson },
+      contentJson: { type: "hot_game_alert", games: gamesJson, gameIds },
     })),
   });
 
@@ -324,6 +350,6 @@ export async function sendHotGameAlertBurst(games: HotGameForEmail[], deps: HotG
     }
   }
 
-  console.info(`[email] hot-game alert (${games.length} games) queued for ${recipients.length} users in ${batches} batch(es)`);
-  return { recipients: recipients.length, batches, emailLogIds: logs.map(({ id }) => id) };
+  console.info(`[email] hot-game alert (${games.length} games) queued for ${toEmail.length} users in ${batches} batch(es)`);
+  return { recipients: toEmail.length, batches, emailLogIds: logs.map(({ id }) => id) };
 }

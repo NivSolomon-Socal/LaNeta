@@ -77,6 +77,10 @@ Deliberate changes from laneta-server: the run at worker start records instead o
 - Dead template branches (teams, odds) not ported (2026-12-09).
 
 ## Changelog
+### 2026-12-13: a repeat after a partly failed run doesn't email anyone twice
+- **Why:** after recording games only once the send went through, a run that failed part way (some batches queued, then Redis down) was repeated by the next run, which emailed every user again, including those in the batches already sent. Checked with a throwaway end-to-end test: 3 of 11 users got two emails. **Asked by:** the user ("fix the issue ... duplication").
+- **Changed:** each hot-game `EmailLog` now stores `contentJson.gameIds`. `sendHotGameAlertBurst` skips users who already have a queued or sent email (not `failed`) in the last 14 days whose `gameIds` contain all the games of this run, so a repeat only reaches the users whose batches failed. A new game in the list makes a new email for everyone (the set differs). The result's `recipients` counts only the users emailed.
+- **Tests:** core 370 → 372: a repeat after a partly failed run emails each user exactly once across both runs; a failed earlier email, or an email about other games, doesn't block a new one.
 ### 2026-12-13: games are recorded after the send, not before
 - **Why:** code review of #34 found that games were recorded before the email was sent, so any failure after that (recipient query, `EmailLog` insert, Redis down while queuing) meant those games were never alerted again. **Asked by:** the user ("fix the three important ones").
 - **Changed:** `runHotGameAlerts` sends first and records the games only when the send went through. If the send throws, nothing is recorded and the next run picks the same games. Cost: a send that failed part way (some batches queued) emails those users again next run; this was chosen over losing the alert for everyone. laneta-server recorded first.

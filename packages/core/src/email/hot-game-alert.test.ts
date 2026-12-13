@@ -132,6 +132,7 @@ describe("sendHotGameAlertBurst", () => {
         { name: "Celtics @ Hawks", league: "NBA", score: 72 },
         { name: "América vs <Chivas>", league: "Liga MX", score: 91 },
       ],
+      gameIds: ["101", "202"],
     });
   });
 
@@ -167,6 +168,36 @@ describe("sendHotGameAlertBurst", () => {
       else expect(row).toMatchObject({ status: "failed", errorMessage: "not queued: Redis is unreachable; the email was not queued" });
     }
     expect(created.some((row) => row.status === "failed")).toBe(true);
+  });
+
+  it("a repeat after a partly failed run emails only the users who didn't get it", async () => {
+    const mine = [await newUser(), await newUser(), await newUser()];
+    const first = fakeEnqueue({ failFrom: 1 });
+    await sendHotGameAlertBurst(games, { db, enqueue: first.enqueue, now, batchSize: 2 }).catch(() => {});
+    const second = fakeEnqueue();
+    await sendHotGameAlertBurst(games, { db, enqueue: second.enqueue, now, batchSize: 2 });
+
+    const mineEmails = new Set(mine.map((u) => u.email));
+    const received = [...first.items(), ...second.items()].filter((item) => mineEmails.has(String(item.to))).map((item) => item.to);
+    expect(received.sort()).toEqual(mine.map((u) => u.email).sort()); // each of my users exactly once, across both runs
+  });
+
+  it("emails again when the earlier email failed, or was about other games", async () => {
+    const [user] = [await newUser()];
+    const first = fakeEnqueue();
+    await sendHotGameAlertBurst(games, { db, enqueue: first.enqueue, now });
+    await db.emailLog.updateMany({ where: { userId: user.id }, data: { status: "failed" } });
+    const again = fakeEnqueue();
+    await sendHotGameAlertBurst(games, { db, enqueue: again.enqueue, now });
+    expect(again.items().some((item) => item.to === user.email)).toBe(true);
+
+    const other = fakeEnqueue();
+    await sendHotGameAlertBurst([...games, { id: "303", name: "Lakers @ Suns", start_time: "2026-12-14T03:00:00Z" }], { db, enqueue: other.enqueue, now });
+    expect(other.items().some((item) => item.to === user.email)).toBe(true); // a new game, so a new email
+
+    const same = fakeEnqueue();
+    await sendHotGameAlertBurst(games, { db, enqueue: same.enqueue, now });
+    expect(same.items().some((item) => item.to === user.email)).toBe(false); // already has one for these games
   });
 
   it("does nothing for an empty list", async () => {
