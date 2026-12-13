@@ -53,7 +53,7 @@ laneta-server sends every non-signup email through a BullMQ queue (`services/ema
 ### Processing (`processEmailJob`)
 - Single: Resend with key `email:<emailLogId>`. Sent → `EmailLog` `sent` (id, `sentAt`, error cleared).
 - Failure, by Resend's answer: 429 rate limit → `EmailRateLimitedError` (queue paused 60 s, attempt not counted); not retryable (invalid address, bad key, quota) → `failed` + `UnrecoverableError`; retryable (network, timeout, 5xx) → `errorMessage` recorded, `failed` only on the last attempt, `EmailSendError` so BullMQ retries.
-- Batch: one Resend batch call keyed by the sorted EmailLog ids (SHA-256 above 256 characters); on failure (other than the 429 rate limit) each email is sent on its own and marked `sent` or `failed`. The job itself succeeds.
+- Batch: one Resend batch call keyed by the sorted EmailLog ids (SHA-256 above 256 characters); 429 rate limit → `EmailRateLimitedError`; Resend refused it for good (4xx) → each email is sent on its own and marked `sent` or `failed`, and the job succeeds; the call threw (network, timeout) or Resend answered a retryable error (5xx) → the job throws and BullMQ retries the same batch with the same key (rows stay `queued` with the error, `failed` on the last attempt). It never falls back to one-by-one there: Resend may have accepted the batch, and sending singly would duplicate every email.
 - Every `EmailLog` write applies only while the row is `queued`; if the webhook got there first, its status stays and only the Resend id and `sentAt` are filled in.
 - `onCampaignResult`: once per campaign email, when sent or failed for good.
 ### Sender (`@laneta/core/email`)
@@ -78,6 +78,10 @@ Deliberate changes from laneta-server: 4xx refusals other than the rate limit ar
 - The worker's test files run one at a time and the Redis suites set up the test database (2026-12-08).
 
 ## Changelog
+### 2026-12-13: a failed batch is retried, not resent one by one
+- **Why:** code review of #34 found that a batch failing for a retryable reason (Resend 5xx, outage) fell back to single sends that marked every failure `failed` and returned normally, so BullMQ's retries never ran; and a batch that timed out after Resend accepted it was resent singly under different idempotency keys, emailing everyone twice. **Asked by:** the user ("fix the three important ones").
+- **Changed:** `processBatch` throws on a thrown call or a retryable answer (`EmailSendError`), recording the error on the rows (`failed` on the last attempt), so the retry reuses the batch key. Only a non-retryable refusal (4xx) still falls back to one-by-one, so a single bad address doesn't block the rest.
+- **Tests:** core 367 → 370: thrown batch with attempts left, thrown batch on the last attempt, 5xx batch (same key twice, no single sends); the old "falls back when the batch throws" test now covers a 4xx refusal with a thrown single send.
 ### 2026-12-09: merged into `worker`
 - **Why:** the user chose to ship the email queue with the worker PR and close the `email-queue` branch. **Asked by:** the user.
 - **Changed:** `email-queue` merged into `worker` (`3f8d30f`); #56 merged; the branch is deleted. The email queue now reaches `main` with #34. Its history continues in the worker entry.
@@ -110,7 +114,7 @@ Deliberate changes from laneta-server: 4xx refusals other than the rate limit ar
   - `40df2af` 2026-12-08 email-queue: architecture - @laneta/core/email-queue, email consumer, rateLimitDelay
 
 ## Verification
-- Core (test database, fake sender): single send and its email fields; retryable failure with attempts left keeps `queued`; last attempt marks `failed`; non-retryable → `UnrecoverableError` at once; 429 rate limit keeps `queued` and throws `EmailRateLimitedError`; 429 quota fails; thrown errors; a retry that succeeds clears the error; webhook status kept (`delivered` + id filled in), never moved back to `failed`; campaign hook once per outcome; batch call and key, fallback per email, 429 on a batch, no batch API; producer defaults, per-job options, bulk, Redis unreachable, no-Redis direct send.
+- Core (test database, fake sender): single send and its email fields; retryable failure with attempts left keeps `queued`; last attempt marks `failed`; non-retryable → `UnrecoverableError` at once; 429 rate limit keeps `queued` and throws `EmailRateLimitedError`; 429 quota fails; thrown errors; a retry that succeeds clears the error; webhook status kept (`delivered` + id filled in), never moved back to `failed`; campaign hook once per outcome; batch call and key, fallback per email on a 4xx refusal, a thrown or 5xx batch rethrown (rows `queued`, then `failed` on the last attempt, same key, no single sends), 429 on a batch, no batch API; producer defaults, per-job options, bulk, Redis unreachable, no-Redis direct send.
 - Worker (real Redis + test database): enqueue → consumer → `sent`; batch in one call; 5xx retried with the row `queued` in between; last failure → `failed`; non-retryable fails after one send; a 429 pauses and sends without using an attempt (`attempts: 1`).
 
 ## Open issues & follow-ups

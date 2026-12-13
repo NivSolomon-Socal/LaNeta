@@ -82,9 +82,16 @@ export function buildBatchIdempotencyKey(emailLogIds: string[]): string {
  *   (invalid address, bad key, quota…);
  * - EmailSendError or the thrown error otherwise (network, timeout, 5xx), retried.
  *
- * Batch: one Resend batch call; if it fails (except the 429 rate limit, which throws
- * EmailRateLimitedError), each email is sent on its own and marked sent or failed.
- * A batch job never throws for individual failures, like laneta-server.
+ * Batch: one Resend batch call.
+ * - 429 rate limit: EmailRateLimitedError (queue paused, attempt not counted).
+ * - Resend refused the batch for good (4xx, e.g. one invalid address): each email is
+ *   sent on its own and marked sent or failed, so the good ones still go out.
+ * - The call threw (network, timeout) or Resend answered a retryable error (5xx): Resend
+ *   may or may not have accepted it, so the job throws and BullMQ retries the same batch
+ *   with the same idempotency key (Resend dedups it). Sending one by one here could send
+ *   every email twice. Like a single email, the rows stay `queued` (with the error) until
+ *   the last attempt, which marks them `failed`.
+ * Individual failures in the one-by-one fallback never throw, like laneta-server.
  */
 export async function processEmailJob(data: EmailJobData, deps: ProcessEmailDeps = {}): Promise<ProcessEmailResult> {
   return isBatchEmailJob(data) ? processBatch(data.batch, deps) : processSingle(data, deps);
@@ -147,12 +154,18 @@ async function processBatch(batch: EmailJobItem[], deps: ProcessEmailDeps): Prom
       idempotencyKey: buildBatchIdempotencyKey(batch.map((item) => item.emailLogId)),
     });
   } catch (error) {
-    console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} threw, sending one by one:`, errorText(error));
-    return fallbackIndividualSends(batch, sender, deps);
+    console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} threw:`, errorText(error));
+    await recordBatchFailure(batch, errorText(error), deps);
+    throw error;
   }
 
   if (!result.ok) {
     if (isRateLimited(result)) throw new EmailRateLimitedError(result.error);
+    if (result.retryable) {
+      console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} failed (status ${result.statusCode ?? "-"}): ${result.error}`);
+      await recordBatchFailure(batch, result.error || "Resend API error", deps);
+      throw new EmailSendError(result.error || "Resend API error");
+    }
     console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} refused (status ${result.statusCode ?? "-"}): ${result.error}; sending one by one`);
     return fallbackIndividualSends(batch, sender, deps);
   }
@@ -160,6 +173,12 @@ async function processBatch(batch: EmailJobItem[], deps: ProcessEmailDeps): Prom
   for (const [i, item] of batch.entries()) await markSent(item, result.ids[i] ?? null, deps);
   console.info(`[email-queue] sent a batch of ${batch.length} emails in one call`);
   return { kind: "batch", fallback: false, total: batch.length, resendIds: result.ids };
+}
+
+/** A batch attempt that will be retried: keeps the rows `queued` with the error, `failed` on the last attempt. */
+async function recordBatchFailure(batch: EmailJobItem[], message: string, deps: ProcessEmailDeps): Promise<void> {
+  const final = deps.finalAttempt ?? true;
+  for (const item of batch) await recordFailure(item, message, final, deps);
 }
 
 /** Each email once; a failure here is final for that email (the job itself succeeds). */

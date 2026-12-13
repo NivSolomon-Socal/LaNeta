@@ -90,15 +90,16 @@ describe("runHotGameAlerts", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("records games before sending, so a failed send isn't repeated next run", async () => {
+  it("records games only after the send, so a failed send is picked up again next run", async () => {
     const store = await seededStore();
     const send = vi.fn(async () => {
       throw new Error("Redis is unreachable");
     });
     await expect(runHotGameAlerts({ games: [game("x")], store, now, send })).rejects.toThrow("Redis is unreachable");
-    expect((await store.alertedIds()).has("x")).toBe(true);
+    expect((await store.alertedIds()).has("x")).toBe(false);
     const ok = fakeSend();
-    expect((await runHotGameAlerts({ games: [game("x")], store, now, send: ok.send })).alerted).toBe(0);
+    expect((await runHotGameAlerts({ games: [game("x")], store, now, send: ok.send })).alerted).toBe(1);
+    expect((await store.alertedIds()).has("x")).toBe(true);
   });
 
   it("forgets games a day after they started", async () => {

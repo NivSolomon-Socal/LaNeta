@@ -30,9 +30,12 @@ export interface HotGameAlertStats {
 
 /**
  * One hot-game alert run (the alert half of laneta-server's topEventsScheduler):
- * picks the listed games not alerted yet (3-7 days out, top 10 by score), records
- * them, then emails them. They are recorded before sending, as laneta-server added
- * games to its list before alerting, so a failed send is not repeated next run.
+ * picks the listed games not alerted yet (3-7 days out, top 10 by score), emails
+ * them, then records them. They are recorded only after the send went through, so a
+ * failed send (Redis down, DB error) doesn't lose the alert: the next run picks the
+ * same games again. Cost: if the send failed part way (some batches already queued),
+ * those users get the email again then. (laneta-server recorded first, so a failed
+ * send was lost.)
  *
  * Nothing recorded yet (first run ever):
  * - the run at worker start only records every listed game and emails nothing, so a
@@ -56,14 +59,16 @@ export async function runHotGameAlerts(options: HotGameAlertRunOptions): Promise
   }
 
   const picked = selectNewHotGames(games, await store.alertedIds(), { now });
-  await store.add(picked, now);
-  if (!seeded) await store.markSeeded();
   if (picked.length === 0) {
+    await store.add([], now);
+    if (!seeded) await store.markSeeded();
     console.info(`[hot-games] no new hot games (${games.length} listed)`);
     return stats;
   }
 
   const result = await send(picked);
+  await store.add(picked, now);
+  if (!seeded) await store.markSeeded();
   console.info(`[hot-games] alerted ${picked.length} new games: ${picked.map((game) => game.name).join(", ")}`);
   return { ...stats, alerted: picked.length, alertedIds: picked.map((game) => game.id), recipients: result.recipients, batches: result.batches };
 }

@@ -255,12 +255,46 @@ describe("batch email job", () => {
     ]);
   });
 
-  it("falls back when the batch call throws, and records a thrown individual send as failed", async () => {
+  it("rethrows when the batch call throws, keeping the rows queued (with the error) while attempts are left, and never sends one by one", async () => {
     const items = await queuedEmails(2);
-    const { sender } = fakeSender({
+    const { sender, sends } = fakeSender({
       sendBatch: () => {
         throw new Error("socket hang up");
       },
+    });
+
+    await expect(processEmailJob({ batch: items }, { db, sender, finalAttempt: false })).rejects.toThrow("socket hang up");
+    expect(sends).toHaveLength(0);
+    for (const item of items) expect(await logOf(item.emailLogId)).toMatchObject({ status: "queued", errorMessage: "socket hang up" });
+  });
+
+  it("marks the rows failed when a thrown batch is on its last attempt", async () => {
+    const items = await queuedEmails(2);
+    const { sender } = fakeSender({
+      sendBatch: () => {
+        throw new Error("timeout");
+      },
+    });
+
+    await expect(processEmailJob({ batch: items }, { db, sender, finalAttempt: true })).rejects.toThrow("timeout");
+    for (const item of items) expect(await logOf(item.emailLogId)).toMatchObject({ status: "failed", errorMessage: "timeout" });
+  });
+
+  it("throws EmailSendError on a retryable batch answer (5xx) instead of falling back, retrying with the same key", async () => {
+    const items = await queuedEmails(2);
+    const { sender, sends, batches } = fakeSender({ sendBatch: () => ({ ok: false, error: "Service unavailable", statusCode: 503, retryable: true }) });
+
+    await expect(processEmailJob({ batch: items }, { db, sender, finalAttempt: false })).rejects.toBeInstanceOf(EmailSendError);
+    await expect(processEmailJob({ batch: items }, { db, sender, finalAttempt: true })).rejects.toBeInstanceOf(EmailSendError);
+    expect(sends).toHaveLength(0);
+    expect(batches[0]!.idempotencyKey).toBe(batches[1]!.idempotencyKey);
+    for (const item of items) expect(await logOf(item.emailLogId)).toMatchObject({ status: "failed", errorMessage: "Service unavailable" });
+  });
+
+  it("still records a thrown individual send as failed in the one-by-one fallback", async () => {
+    const items = await queuedEmails(2);
+    const { sender } = fakeSender({
+      sendBatch: () => ({ ok: false, error: "Batch validation failed", statusCode: 422, retryable: false }),
       send: (email) => {
         if (email.to === items[0]!.to) throw new Error("timeout");
         return { ok: true, id: "re_ok" };
