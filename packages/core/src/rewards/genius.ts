@@ -27,32 +27,47 @@ export type GeniusConversionResult =
   | { matched: false; queued: boolean }
   | { matched: true; userId: string; awarded: boolean };
 
-/** The user a click id belongs to: the oldest ACTIVE, not banned user with it (clickId isn't unique). */
+/**
+ * The user a click id belongs to: the oldest ACTIVE user with it (clickId isn't
+ * unique). When that user is banned the click id has no owner: a newer user who
+ * shares it is not credited for someone else's conversion.
+ */
 async function findClickOwner(clickId: string, db: PrismaClient): Promise<{ id: string } | null> {
-  return db.user.findFirst({
-    where: { clickId, status: "ACTIVE", isBanned: false },
-    select: { id: true },
+  const oldest = await db.user.findFirst({
+    where: { clickId, status: "ACTIVE" },
+    select: { id: true, isBanned: true },
     orderBy: { createdAt: "asc" },
   });
+  return oldest && !oldest.isBanned ? { id: oldest.id } : null;
 }
 
-async function award(userId: string, clickId: string, conversion: GeniusConversion, db: PrismaClient): Promise<boolean> {
+/**
+ * "awarded": points written. "already": this user already has the conversion's
+ * dedup key (credited before, so the work is done). "skipped": nothing was written
+ * and nothing is recorded (inactive or missing task, maximum reached, user no
+ * longer ACTIVE): the conversion has to stay pending.
+ */
+type AwardOutcome = "awarded" | "already" | "skipped";
+
+async function award(userId: string, clickId: string, conversion: GeniusConversion, db: PrismaClient): Promise<AwardOutcome> {
+  const dedupKey = `${conversion}:${userId}`;
   const result = await awardPoints(
     {
       userId,
       taskType: conversion,
-      dedupKey: `${conversion}:${userId}`,
+      dedupKey,
       metadata: { clickId, source: "genius_postback" },
       description: GENIUS_CONVERSION_LABELS[conversion],
     },
     db,
   );
-  return result !== null;
+  if (result !== null) return "awarded";
+  return (await db.pointTransaction.findUnique({ where: { dedupKey }, select: { id: true } })) ? "already" : "skipped";
 }
 
 /**
- * Credits the conversion's task to the ACTIVE, not banned user with this click id,
- * once per user (dedup key "<task>:<userId>"). awarded is false when it was credited
+ * Credits the conversion's task to the user this click id belongs to (see
+ * findClickOwner), once per user (dedup key "<task>:<userId>"). awarded is false when it was credited
  * before or the task is inactive. Database errors are thrown.
  *
  * No such user yet (the postback can arrive before the user's tracking is saved):
@@ -70,7 +85,7 @@ export async function creditGeniusConversion(
   db: PrismaClient = prisma,
 ): Promise<GeniusConversionResult> {
   const user = await findClickOwner(clickId, db);
-  if (user) return { matched: true, userId: user.id, awarded: await award(user.id, clickId, conversion, db) };
+  if (user) return { matched: true, userId: user.id, awarded: (await award(user.id, clickId, conversion, db)) === "awarded" };
 
   await db.geniusPendingConversion.upsert({
     where: { clickId_conversion: { clickId, conversion } },
@@ -80,9 +95,9 @@ export async function creditGeniusConversion(
   const late = await findClickOwner(clickId, db);
   if (!late) return { matched: false, queued: true };
 
-  const awarded = await award(late.id, clickId, conversion, db);
-  await markCredited(clickId, conversion, late.id, db);
-  return { matched: true, userId: late.id, awarded };
+  const outcome = await award(late.id, clickId, conversion, db);
+  if (outcome !== "skipped") await markCredited(clickId, conversion, late.id, db);
+  return { matched: true, userId: late.id, awarded: outcome === "awarded" };
 }
 
 async function markCredited(clickId: string, conversion: GeniusConversion, userId: string, db: PrismaClient): Promise<void> {
@@ -94,9 +109,9 @@ async function markCredited(clickId: string, conversion: GeniusConversion, userI
 
 /**
  * Credits the postbacks that arrived before this user had a click id. Call it
- * after the user's tracking is saved. Does nothing unless the user is ACTIVE, not
- * banned, has a click id and is the oldest user with it (the one a postback would
- * match). Returns the conversions credited now.
+ * after the user's tracking is saved. Does nothing unless the user has a click id
+ * and is its owner (the one a postback would match). A conversion that couldn't be
+ * written (task inactive) stays pending. Returns the conversions credited now.
  */
 export async function creditPendingGeniusConversions(userId: string, db: PrismaClient = prisma): Promise<GeniusConversion[]> {
   const clickId = (await db.user.findUnique({ where: { id: userId }, select: { clickId: true } }))?.clickId;
@@ -107,8 +122,10 @@ export async function creditPendingGeniusConversions(userId: string, db: PrismaC
   const credited: GeniusConversion[] = [];
   for (const row of pending) {
     const conversion = row.conversion as GeniusConversion;
-    if (await award(userId, clickId, conversion, db)) credited.push(conversion);
-    await markCredited(clickId, conversion, userId, db);
+    const outcome = await award(userId, clickId, conversion, db);
+    if (outcome === "awarded") credited.push(conversion);
+    // Left pending when nothing was written (e.g. the task is switched off), so it can still be credited later.
+    if (outcome !== "skipped") await markCredited(clickId, conversion, userId, db);
   }
   return credited;
 }

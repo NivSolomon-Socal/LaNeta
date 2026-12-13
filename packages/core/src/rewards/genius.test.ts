@@ -140,4 +140,50 @@ describe("a postback before the user has the click id", () => {
     expect(await creditPendingGeniusConversions(newer.id, db)).toEqual([]);
     expect(await creditPendingGeniusConversions(older.id, db)).toEqual(["caliente_fd"]);
   });
+
+  it("stays pending while the task is switched off, and is credited once it is on again", async () => {
+    const clickId = `click_${randomUUID()}`;
+    await creditGeniusConversion(clickId, "caliente_fd", db);
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+
+    await db.rewardTask.update({ where: { type: "caliente_fd" }, data: { isActive: false } });
+    try {
+      expect(await creditPendingGeniusConversions(user.id, db)).toEqual([]);
+      expect((await pending(clickId))[0]!.creditedAt).toBeNull();
+    } finally {
+      await db.rewardTask.update({ where: { type: "caliente_fd" }, data: { isActive: true } });
+    }
+
+    expect(await creditPendingGeniusConversions(user.id, db)).toEqual(["caliente_fd"]);
+    expect((await pending(clickId))[0]!.creditedAt).toBeInstanceOf(Date);
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("an already credited conversion is marked done without a second award", async () => {
+    const { user, clickId } = await (async () => {
+      const u = await newUser();
+      const c = `click_${randomUUID()}`;
+      await creditGeniusConversion(c, "caliente_signup", db); // queued
+      await db.user.update({ where: { id: u.id }, data: { clickId: c } });
+      return { user: u, clickId: c };
+    })();
+    await creditGeniusConversion(clickId, "caliente_signup", db); // matched now: awarded directly
+    expect(await creditPendingGeniusConversions(user.id, db)).toEqual([]); // dedup key exists
+    expect((await pending(clickId))[0]!.creditedAt).toBeInstanceOf(Date);
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("a click id whose oldest user is banned has no owner: a newer user sharing it is not credited", async () => {
+    const clickId = `click_${randomUUID()}`;
+    const [banned, newer] = [await newUser(), await newUser()];
+    await db.user.update({ where: { id: banned.id }, data: { clickId, isBanned: true, createdAt: new Date(Date.now() - 86_400_000) } });
+    await db.user.update({ where: { id: newer.id }, data: { clickId } });
+
+    expect(await creditGeniusConversion(clickId, "caliente_fd", db)).toEqual({ matched: false, queued: true });
+    expect(await creditPendingGeniusConversions(newer.id, db)).toEqual([]);
+    expect(await creditPendingGeniusConversions(banned.id, db)).toEqual([]);
+    expect(await db.pointTransaction.count({ where: { userId: { in: [banned.id, newer.id] } } })).toBe(0);
+    expect((await pending(clickId))[0]!.creditedAt).toBeNull();
+  });
 });
