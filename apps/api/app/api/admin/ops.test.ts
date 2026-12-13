@@ -163,6 +163,30 @@ describe("comment moderation", () => {
     expect(await testDb.comment.findUniqueOrThrow({ where: { id: parent.id } })).toMatchObject({ status: "active", moderationNote: null });
   });
 
+  it("keeps the parent's reply count right when a reply is removed, restored or approved", async () => {
+    await signIn("admin");
+    const author = await makeUser();
+    const parent = await testDb.comment.create({ data: { userId: author.id, eventId: `ev_${token()}`, content: "parent", repliesCount: 2 } });
+    const reply = await makeComment(author.id, "reply", { parentId: parent.id });
+    const flagged = await makeComment(author.id, "flagged reply", { parentId: parent.id, status: "flagged" });
+    const count = async () => (await testDb.comment.findUniqueOrThrow({ where: { id: parent.id } })).repliesCount;
+    const patch = (id: string, status: string) => commentStatus.PATCH(req("/x", { method: "PATCH", body: { status } }), params({ id }));
+
+    await patch(reply.id, "removed");
+    expect(await count()).toBe(1);
+    await patch(reply.id, "removed");
+    expect(await count()).toBe(1);
+    await patch(reply.id, "active");
+    expect(await count()).toBe(2);
+    await patch(reply.id, "active");
+    expect(await count()).toBe(2);
+    await patch(flagged.id, "active");
+    expect(await count()).toBe(2);
+    await patch(flagged.id, "removed");
+    expect(await count()).toBe(1);
+    expect((await testDb.comment.findUniqueOrThrow({ where: { id: reply.id } })).moderationNote).toBeNull();
+  });
+
   it("rejects an invalid status (400) and an unknown comment (404)", async () => {
     await signIn("admin");
     const bad = await commentStatus.PATCH(req("/x", { method: "PATCH", body: { status: "flagged" } }), params({ id: "x" }));

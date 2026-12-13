@@ -176,6 +176,12 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **Commits:** `bb72f5a` (merge), `0cc50c2` (fix).
 - **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 437, api 452, all passing.
 
+### 2026-12-13: comment status keeps the parent's reply count
+- **What:** `setCommentStatus` (`PATCH /api/admin/comments/:id/status`) now lowers the parent's `repliesCount` when a reply becomes removed and raises it when a removed reply is approved; repeating a status or approving a flagged reply leaves it alone. The change is a conditional update in the same transaction, so concurrent admins can't move the count twice. laneta-server never adjusted it, so the count shown on the client drifted after admin removals. **Who asked:** the user (comments review follow-up, PR #57).
+- **Tests:** api `ops.test.ts` +1 (remove, repeat, restore, repeat, approve flagged, remove flagged).
+- **Checked:** `pnpm turbo run lint test` ✅ (11 of 11 tasks).
+- **Follow-up:** once `comments` (#57) is on `main`, the banned-word routes must clear `@laneta/core/comments`' filter cache (`invalidateBannedWordsCache`); `comments-admin/word-filter.ts` is a separate cache today.
+
 ## Implementation
 | Path | Role |
 |---|---|

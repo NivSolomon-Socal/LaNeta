@@ -129,6 +129,13 @@ export async function getCommentStats(db: PrismaClient = prisma) {
  * PATCH /comments/:id/status: approve (active) or remove. `adminLabel` goes in
  * the moderation note of a removal ("Removed by admin <email>"). Null when
  * the comment doesn't exist (laneta-server answered 500).
+ *
+ * Keeps the parent's `repliesCount` right, as the player delete does: a reply
+ * that becomes removed lowers it by one, a removed reply that is approved
+ * raises it by one. Repeating a status, or approving a flagged reply, leaves
+ * it as it is (laneta-server never changed the count here, so it drifted).
+ * Each status change is a conditional update, so two admins at once can't
+ * move the count twice.
  */
 export async function setCommentStatus(
   actor: AdminActor,
@@ -138,11 +145,21 @@ export async function setCommentStatus(
   db: PrismaClient = prisma,
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
-    const found = await tx.comment.updateMany({
-      where: { id: commentId },
-      data: { status, moderationNote: status === "removed" ? `Removed by admin ${adminLabel}` : null },
+    const comment = await tx.comment.findUnique({ where: { id: commentId }, select: { parentId: true } });
+    if (!comment) return false;
+    const data = { status, moderationNote: status === "removed" ? `Removed by admin ${adminLabel}` : null };
+    // Only the row that crosses into or out of "removed" moves the parent's count.
+    const crossing = await tx.comment.updateMany({
+      where: { id: commentId, status: status === "removed" ? { not: "removed" } : "removed" },
+      data,
     });
-    if (found.count === 0) return false;
+    if (crossing.count === 0) await tx.comment.update({ where: { id: commentId }, data });
+    else if (comment.parentId) {
+      await tx.comment.update({
+        where: { id: comment.parentId },
+        data: { repliesCount: { increment: status === "removed" ? -1 : 1 } },
+      });
+    }
     await recordAdminAction(tx, actor, { action: `comment.${status}`, targetType: "comment", targetId: commentId });
     return true;
   });
