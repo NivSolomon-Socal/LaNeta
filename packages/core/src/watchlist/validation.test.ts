@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   CURRENT_ODDS_ERROR,
+  EVENT_ID_ERROR,
+  MAX_EVENT_ID_LENGTH,
+  MAX_EVENT_NAME_LENGTH,
+  MAX_SELECTION_NAME_LENGTH,
+  MAX_SPORT_CODE_LENGTH,
+  eventIdTooLong,
+  eventNameTooLong,
+  selectionNameTooLong,
+  sportCodeTooLong,
   MISSING_FIELDS_ERROR,
   PATCH_TARGET_ODDS_ERROR,
   START_TIME_ERROR,
@@ -74,6 +83,39 @@ describe("validateAddToWatchlist", () => {
   it("startTime must be a valid date", () => {
     expect(errorOf({ ...valid, startTime: "not a date" })).toBe(START_TIME_ERROR);
     expect(errorOf({ ...valid, startTime: true })).toBe(START_TIME_ERROR);
+  });
+
+  it("rejects whitespace-only text as missing, and stores text untrimmed", () => {
+    for (const field of ["eventId", "eventName", "sportCode", "selectionName"]) {
+      expect(errorOf({ ...valid, [field]: "   " })).toBe(MISSING_FIELDS_ERROR);
+    }
+    const result = validateAddToWatchlist({ ...valid, selectionName: " América " });
+    expect(result.ok && result.data.selectionName).toBe(" América ");
+  });
+
+  it("limits the length of the text fields (they are part of a unique index)", () => {
+    const long = (n: number) => "x".repeat(n);
+    expect(errorOf({ ...valid, eventId: long(MAX_EVENT_ID_LENGTH + 1) })).toBe(eventIdTooLong);
+    expect(errorOf({ ...valid, eventName: long(MAX_EVENT_NAME_LENGTH + 1) })).toBe(eventNameTooLong);
+    expect(errorOf({ ...valid, sportCode: long(MAX_SPORT_CODE_LENGTH + 1) })).toBe(sportCodeTooLong);
+    expect(errorOf({ ...valid, selectionName: long(MAX_SELECTION_NAME_LENGTH + 1) })).toBe(selectionNameTooLong);
+    // Exactly the limit is fine.
+    expect(errorOf({ ...valid, selectionName: long(MAX_SELECTION_NAME_LENGTH), eventId: long(MAX_EVENT_ID_LENGTH) })).toBeNull();
+  });
+
+  it("a numeric eventId must be a whole number that is stored exactly", () => {
+    expect(errorOf({ ...valid, eventId: 1.5 })).toBe(EVENT_ID_ERROR);
+    expect(errorOf({ ...valid, eventId: 1e21 })).toBe(EVENT_ID_ERROR);
+    expect(errorOf({ ...valid, eventId: Number.MAX_SAFE_INTEGER + 1 })).toBe(EVENT_ID_ERROR);
+    expect(errorOf({ ...valid, eventId: true })).toBe(MISSING_FIELDS_ERROR);
+    expect(errorOf({ ...valid, eventId: -7 })).toBeNull();
+  });
+
+  it("startTime must fall between 1970 and the end of year 9999", () => {
+    expect(errorOf({ ...valid, startTime: 8.64e15 })).toBe(START_TIME_ERROR);
+    expect(errorOf({ ...valid, startTime: "+275760-09-13T00:00:00.000Z" })).toBe(START_TIME_ERROR);
+    expect(errorOf({ ...valid, startTime: -1 })).toBe(START_TIME_ERROR);
+    expect(errorOf({ ...valid, startTime: "9999-12-31T23:59:59.999Z" })).toBeNull();
   });
 
   it("reports errors in laneta-server's order: currentOdds, then targetOdds, then startTime", () => {

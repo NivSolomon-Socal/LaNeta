@@ -105,6 +105,11 @@ describe("POST /api/watchlist", () => {
       [{ ...validBody, currentOdds: 1 }, "currentOdds must be a number greater than 1"],
       [{ ...validBody, targetOdds: 0.5 }, "targetOdds must be a number greater than 1"],
       [{ ...validBody, startTime: "soon" }, "startTime must be a valid date"],
+      [{ ...validBody, startTime: inHours(-1) }, "Event has already started"],
+      [{ ...validBody, selectionName: "x".repeat(501) }, "selectionName must be at most 500 characters"],
+      [{ ...validBody, eventName: "   " }, "Missing required fields"],
+      [{ ...validBody, eventId: 1.5 }, "eventId must be a string or a whole number"],
+      [{ ...validBody, startTime: 8.64e15 }, "startTime must be a valid date"],
       ["{not json", "Request body must be JSON"],
     ];
     for (const [body, error] of cases) {
@@ -128,6 +133,22 @@ describe("POST /api/watchlist", () => {
     const update = await POST(request("POST", { ...validBody, eventId: "evt-3", targetOdds: 5 }), routeCtx);
     expect(update.status).toBe(201);
     expect((await update.json()).item.targetOdds).toBe(5);
+  });
+});
+
+describe("the limit counts upcoming events only", () => {
+  it("finished items don't block a new selection", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    for (let i = 0; i < 4; i++) {
+      await testDb.watchlistItem.create({
+        data: { userId: user.id, eventId: `done-${i}`, eventName: "Done", sportCode: "FOOT", selectionName: "Home", initialOdds: 2, startTime: inHours(-(i + 1)) },
+      });
+    }
+    for (let i = 0; i < 10; i++) {
+      expect((await POST(request("POST", { ...validBody, eventId: `evt-${i}` }), routeCtx)).status).toBe(201);
+    }
+    expect((await POST(request("POST", { ...validBody, eventId: "evt-new" }), routeCtx)).status).toBe(400);
   });
 });
 

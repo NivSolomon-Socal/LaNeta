@@ -1,4 +1,5 @@
 import {
+  ALREADY_STARTED_ERROR,
   MAX_WATCHLIST_ITEMS,
   addToWatchlist,
   deleteWatchlistItems,
@@ -46,9 +47,10 @@ export const GET = withAuth(
  * selectionName, currentOdds, targetOdds?, startTime }`. 201 `{ success, item }`.
  * Same 400 errors as laneta-server, including "Watchlist limit reached (max 10)".
  *
- * Changed on purpose: the limit only applies to new selections, concurrent adds
- * can't exceed it, and adding a watched selection again also updates its
- * eventName and startTime.
+ * Changed on purpose: the limit counts events that haven't started and only applies
+ * to new selections, concurrent adds can't exceed it, an event that has started
+ * can't be added ("Event has already started"), and adding a watched selection
+ * again also updates its eventName and startTime.
  *
  * Not ported yet: PostHog "watchlist_item_added" (moves with analytics).
  */
@@ -72,6 +74,7 @@ export const POST = withAuth(
       if (result.status === "limit_reached") {
         return jsonError(400, `Watchlist limit reached (max ${MAX_WATCHLIST_ITEMS})`);
       }
+      if (result.status === "already_started") return jsonError(400, ALREADY_STARTED_ERROR);
       // The user was deleted between the auth check and the write.
       if (result.status === "not_found") return jsonError(404, "User not found");
       return Response.json({ success: true, item: result.item }, { status: 201 });

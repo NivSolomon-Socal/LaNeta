@@ -52,6 +52,8 @@ export async function deleteWatchlistItems(
 export type AddToWatchlistResult =
   | { status: "saved"; item: WatchlistItem }
   | { status: "limit_reached" }
+  // The event has started already: there is nothing left to watch.
+  | { status: "already_started" }
   // No ACTIVE user with this id (removed or soft-deleted after the route's auth check).
   | { status: "not_found" };
 
@@ -59,8 +61,11 @@ export type AddToWatchlistResult =
  * Adds a selection, or updates it if it's already on the user's watchlist.
  *
  * Differences from laneta-server:
- * - The limit only stops new selections: a user at 10 items can still update one
- *   they already watch (the old route counted first and refused).
+ * - The limit counts events that haven't started, and only stops new selections: a
+ *   user at 10 can still update one they already watch (the old route counted first
+ *   and refused), and events that already started no longer use up places.
+ * - An event that has started can't be added (the old route stored it). That keeps the
+ *   limit airtight: only the passing of time moves an item to "finished".
  * - The user's row is locked for the whole transaction, so concurrent adds are
  *   serialized and can't take the list past the limit (the old count-then-write
  *   could).
@@ -71,7 +76,10 @@ export async function addToWatchlist(
   userId: string,
   input: AddWatchlistInput,
   db: PrismaClient = prisma,
+  now = new Date(),
 ): Promise<AddToWatchlistResult> {
+  if (input.startTime <= now) return { status: "already_started" };
+
   return db.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<{ id: string }[]>`
       SELECT id FROM "User" WHERE id = ${userId} AND status = 'ACTIVE' FOR UPDATE`;
@@ -80,11 +88,13 @@ export async function addToWatchlist(
     const key = { userId, eventId: input.eventId, selectionName: input.selectionName };
     const existing = await tx.watchlistItem.findUnique({
       where: { userId_eventId_selectionName: key },
-      select: { id: true },
+      select: { startTime: true },
     });
-    if (!existing) {
-      const count = await tx.watchlistItem.count({ where: { userId } });
-      if (count >= MAX_WATCHLIST_ITEMS) return { status: "limit_reached" } as const;
+    // Already watched and still upcoming: an update, it takes no new place. Otherwise
+    // (new, or a finished one being watched again) it joins the upcoming ones.
+    if (!existing || existing.startTime <= now) {
+      const upcoming = await tx.watchlistItem.count({ where: { userId, startTime: { gt: now } } });
+      if (upcoming >= MAX_WATCHLIST_ITEMS) return { status: "limit_reached" } as const;
     }
 
     const changes = {

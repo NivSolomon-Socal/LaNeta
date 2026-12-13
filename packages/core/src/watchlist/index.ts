@@ -1,4 +1,5 @@
 export {
+  ALREADY_STARTED_ERROR,
   validateAddToWatchlist,
   validateTargetOdds,
   type AddWatchlistInput,
