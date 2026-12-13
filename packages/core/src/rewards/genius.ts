@@ -116,18 +116,28 @@ async function markCredited(clickId: string, conversion: GeniusConversion, userI
 
 /**
  * Credits the postbacks that arrived before this user had a click id. Call it
- * after the user's tracking is saved. Does nothing unless the user has a click id
- * and is its owner (the one a postback would match). A conversion that couldn't be
- * written (task inactive) stays pending. Postbacks older than PENDING_REPLAY_DAYS
- * are not credited. Returns the conversions credited now.
+ * after the user's tracking is saved; pass knownClickId when the caller already has
+ * the user's click id, to skip reading it. Does nothing unless the user has a click id,
+ * something is pending for it and the user is its owner (the one a postback would
+ * match). A conversion that couldn't be written (task inactive) stays pending.
+ * Postbacks older than PENDING_REPLAY_DAYS are not credited. Returns the conversions
+ * credited now.
  */
-export async function creditPendingGeniusConversions(userId: string, db: PrismaClient = prisma): Promise<GeniusConversion[]> {
-  const clickId = (await db.user.findUnique({ where: { id: userId }, select: { clickId: true } }))?.clickId;
+export async function creditPendingGeniusConversions(
+  userId: string,
+  db: PrismaClient = prisma,
+  knownClickId?: string | null,
+): Promise<GeniusConversion[]> {
+  // The caller may already have the user's click id (it never changes once set); otherwise read it.
+  const clickId = knownClickId !== undefined ? knownClickId : (await db.user.findUnique({ where: { id: userId }, select: { clickId: true } }))?.clickId;
   if (!clickId) return [];
-  if ((await findClickOwner(clickId, db))?.id !== userId) return [];
 
+  // Nearly every call finds nothing pending: that is one query on an indexed column, and nothing more.
   const since = new Date(Date.now() - PENDING_REPLAY_DAYS * DAY_MS);
   const pending = await db.geniusPendingConversion.findMany({ where: { clickId, creditedAt: null, createdAt: { gte: since } } });
+  if (pending.length === 0) return [];
+  if ((await findClickOwner(clickId, db))?.id !== userId) return [];
+
   const credited: GeniusConversion[] = [];
   for (const row of pending) {
     const conversion = row.conversion as GeniusConversion;

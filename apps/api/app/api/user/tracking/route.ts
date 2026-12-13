@@ -14,10 +14,10 @@ const PENDING_ATTEMPTS = 3;
  * the client sends the request again, which replays them ("Tracking already set"
  * runs the same replay).
  */
-async function creditPendingConversions(userId: string): Promise<boolean> {
+async function creditPendingConversions(userId: string, clickId?: string | null): Promise<boolean> {
   for (let attempt = 1; attempt <= PENDING_ATTEMPTS; attempt++) {
     try {
-      const credited = await creditPendingGeniusConversions(userId);
+      const credited = await creditPendingGeniusConversions(userId, undefined, clickId);
       if (credited.length > 0) console.info(`[user/tracking] user ${userId}: credited pending Genius conversions ${credited.join(", ")}`);
       return true;
     } catch (error) {
@@ -52,7 +52,8 @@ export const PATCH = withAuth(
     if (!validation.ok) return validationError(validation.details);
 
     if (auth.user.clickId && auth.user.network) {
-      if (!(await creditPendingConversions(auth.user.id))) return jsonError(500, "Failed to credit pending conversions");
+      // The click id is already known here (and never changes once set): one query when nothing is pending.
+      if (!(await creditPendingConversions(auth.user.id, auth.user.clickId))) return jsonError(500, "Failed to credit pending conversions");
       return Response.json({ success: true, message: "Tracking already set" });
     }
 

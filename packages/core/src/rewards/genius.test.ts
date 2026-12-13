@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { PrismaClient } from "@laneta/db";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
   CREDITED_RETENTION_DAYS,
@@ -246,5 +247,60 @@ describe("time limits of the queue", () => {
     const left = (await db.geniusPendingConversion.findMany({ where: { clickId: { in: [oldCredited, freshCredited, oldPending, freshPending] } } })).map((r) => r.clickId).sort();
     expect(left).toEqual([freshCredited, freshPending].sort());
     expect(await deleteExpiredGeniusPendingConversions(db)).toEqual({ credited: 0, expired: 0 });
+  });
+});
+
+describe("queries when nothing is pending", () => {
+  /** A client that records "model.operation" for every query it runs. */
+  function counting() {
+    const ops: string[] = [];
+    const client = db.$extends({
+      query: {
+        $allOperations({ model, operation, args, query }) {
+          if (model) ops.push(`${model}.${operation}`);
+          return query(args);
+        },
+      },
+    }) as unknown as PrismaClient;
+    return { client, ops };
+  }
+
+  it("one query with the click id at hand, two without; no owner lookup", async () => {
+    const user = await newUser();
+    const clickId = `click_${randomUUID()}`;
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+
+    const known = counting();
+    expect(await creditPendingGeniusConversions(user.id, known.client, clickId)).toEqual([]);
+    expect(known.ops).toEqual(["GeniusPendingConversion.findMany"]);
+
+    const read = counting();
+    expect(await creditPendingGeniusConversions(user.id, read.client)).toEqual([]);
+    expect(read.ops).toEqual(["User.findUnique", "GeniusPendingConversion.findMany"]);
+  });
+
+  it("no click id: nothing is queried when the caller knows it is empty; the owner is looked up only when something is pending", async () => {
+    const user = await newUser();
+    const none = counting();
+    expect(await creditPendingGeniusConversions(user.id, none.client, null)).toEqual([]);
+    expect(await creditPendingGeniusConversions(user.id, none.client, "")).toEqual([]);
+    expect(none.ops).toEqual([]);
+
+    const clickId = `click_${randomUUID()}`;
+    await creditGeniusConversion(clickId, "caliente_fd", db);
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+    const pending = counting();
+    expect(await creditPendingGeniusConversions(user.id, pending.client, clickId)).toEqual(["caliente_fd"]);
+    expect(pending.ops.slice(0, 2)).toEqual(["GeniusPendingConversion.findMany", "User.findFirst"]);
+    expect(await db.pointTransaction.count({ where: { userId: user.id } })).toBe(1);
+  });
+
+  it("a known click id credits the same as a read one", async () => {
+    const clickId = `click_${randomUUID()}`;
+    await creditGeniusConversion(clickId, "caliente_signup", db);
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+    expect(await creditPendingGeniusConversions(user.id, db, clickId)).toEqual(["caliente_signup"]);
+    expect(await creditPendingGeniusConversions(user.id, db, clickId)).toEqual([]);
   });
 });
