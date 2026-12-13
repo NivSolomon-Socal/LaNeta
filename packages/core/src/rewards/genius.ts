@@ -12,6 +12,12 @@ export const GENIUS_CONVERSION_LABELS: Record<GeniusConversion, string> = {
   caliente_fd: "Caliente first deposit",
 };
 
+const DAY_MS = 86_400_000;
+/** A queued postback is credited only within this many days of the (last) postback. */
+export const PENDING_REPLAY_DAYS = 90;
+/** Credited queue rows are kept this many days after crediting, then deleted. */
+export const CREDITED_RETENTION_DAYS = 30;
+
 const CLICK_ID_PARAMS = ["clickid", "clickId", "click_id", "cid", "subid"] as const;
 
 /** The click id from the postback query: the first of clickid, clickId, click_id, cid, subid that is present (trimmed), as laneta-server. */
@@ -90,7 +96,8 @@ export async function creditGeniusConversion(
   await db.geniusPendingConversion.upsert({
     where: { clickId_conversion: { clickId, conversion } },
     create: { clickId, conversion },
-    update: {},
+    // A repeated postback starts the replay window again (credited rows are aged by creditedAt).
+    update: { createdAt: new Date() },
   });
   const late = await findClickOwner(clickId, db);
   if (!late) return { matched: false, queued: true };
@@ -111,14 +118,16 @@ async function markCredited(clickId: string, conversion: GeniusConversion, userI
  * Credits the postbacks that arrived before this user had a click id. Call it
  * after the user's tracking is saved. Does nothing unless the user has a click id
  * and is its owner (the one a postback would match). A conversion that couldn't be
- * written (task inactive) stays pending. Returns the conversions credited now.
+ * written (task inactive) stays pending. Postbacks older than PENDING_REPLAY_DAYS
+ * are not credited. Returns the conversions credited now.
  */
 export async function creditPendingGeniusConversions(userId: string, db: PrismaClient = prisma): Promise<GeniusConversion[]> {
   const clickId = (await db.user.findUnique({ where: { id: userId }, select: { clickId: true } }))?.clickId;
   if (!clickId) return [];
   if ((await findClickOwner(clickId, db))?.id !== userId) return [];
 
-  const pending = await db.geniusPendingConversion.findMany({ where: { clickId, creditedAt: null } });
+  const since = new Date(Date.now() - PENDING_REPLAY_DAYS * DAY_MS);
+  const pending = await db.geniusPendingConversion.findMany({ where: { clickId, creditedAt: null, createdAt: { gte: since } } });
   const credited: GeniusConversion[] = [];
   for (const row of pending) {
     const conversion = row.conversion as GeniusConversion;
@@ -128,4 +137,23 @@ export async function creditPendingGeniusConversions(userId: string, db: PrismaC
     if (outcome !== "skipped") await markCredited(clickId, conversion, userId, db);
   }
   return credited;
+}
+
+/**
+ * Deletes the queue rows that are no longer needed: credited ones CREDITED_RETENTION_DAYS
+ * after they were credited, and uncredited ones PENDING_REPLAY_DAYS after the postback
+ * (they can no longer be credited). Returns how many of each were deleted. Meant to
+ * run on a schedule (apps/worker); safe to run any time and in parallel.
+ */
+export async function deleteExpiredGeniusPendingConversions(
+  db: PrismaClient = prisma,
+  now: Date = new Date(),
+): Promise<{ credited: number; expired: number }> {
+  const credited = await db.geniusPendingConversion.deleteMany({
+    where: { creditedAt: { lt: new Date(now.getTime() - CREDITED_RETENTION_DAYS * DAY_MS) } },
+  });
+  const expired = await db.geniusPendingConversion.deleteMany({
+    where: { creditedAt: null, createdAt: { lt: new Date(now.getTime() - PENDING_REPLAY_DAYS * DAY_MS) } },
+  });
+  return { credited: credited.count, expired: expired.count };
 }

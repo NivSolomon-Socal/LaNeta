@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { creditGeniusConversion, creditPendingGeniusConversions, extractClickId } from "./genius";
+import {
+  CREDITED_RETENTION_DAYS,
+  PENDING_REPLAY_DAYS,
+  creditGeniusConversion,
+  creditPendingGeniusConversions,
+  deleteExpiredGeniusPendingConversions,
+  extractClickId,
+} from "./genius";
 import { cleanupUsers, db, newUser } from "./test-utils";
 
 afterEach(async () => {
@@ -185,5 +192,59 @@ describe("a postback before the user has the click id", () => {
     expect(await creditPendingGeniusConversions(banned.id, db)).toEqual([]);
     expect(await db.pointTransaction.count({ where: { userId: { in: [banned.id, newer.id] } } })).toBe(0);
     expect((await pending(clickId))[0]!.creditedAt).toBeNull();
+  });
+});
+
+describe("time limits of the queue", () => {
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+  const row = (clickId: string, conversion: "caliente_signup" | "caliente_fd" = "caliente_fd") =>
+    db.geniusPendingConversion.findUniqueOrThrow({ where: { clickId_conversion: { clickId, conversion } } });
+
+  it("a postback older than the replay window is not credited; a repeated postback starts the window again", async () => {
+    const clickId = `click_${randomUUID()}`;
+    await creditGeniusConversion(clickId, "caliente_fd", db);
+    await db.geniusPendingConversion.updateMany({ where: { clickId }, data: { createdAt: daysAgo(PENDING_REPLAY_DAYS + 1) } });
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+
+    expect(await creditPendingGeniusConversions(user.id, db)).toEqual([]);
+    expect((await row(clickId)).creditedAt).toBeNull();
+
+    // Genius sends another postback for an expired row: the window starts again.
+    const other = `click_${randomUUID()}`;
+    await creditGeniusConversion(other, "caliente_fd", db);
+    await db.geniusPendingConversion.updateMany({ where: { clickId: other }, data: { createdAt: daysAgo(PENDING_REPLAY_DAYS + 1) } });
+    await creditGeniusConversion(other, "caliente_fd", db);
+    expect((Date.now() - (await row(other)).createdAt.getTime()) / 86_400_000).toBeLessThan(1);
+    const late = await newUser();
+    await db.user.update({ where: { id: late.id }, data: { clickId: other } });
+    expect(await creditPendingGeniusConversions(late.id, db)).toEqual(["caliente_fd"]);
+  });
+
+  it("a postback just inside the replay window is still credited", async () => {
+    const clickId = `click_${randomUUID()}`;
+    await creditGeniusConversion(clickId, "caliente_signup", db);
+    await db.geniusPendingConversion.updateMany({ where: { clickId }, data: { createdAt: daysAgo(PENDING_REPLAY_DAYS - 1) } });
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { clickId } });
+    expect(await creditPendingGeniusConversions(user.id, db)).toEqual(["caliente_signup"]);
+  });
+
+  it("the cleanup deletes credited rows after the retention and uncredited rows after the window, nothing else", async () => {
+    const id = () => `click_${randomUUID()}`;
+    const [oldCredited, freshCredited, oldPending, freshPending] = [id(), id(), id(), id()] as [string, string, string, string];
+    for (const clickId of [oldCredited, freshCredited, oldPending, freshPending]) await creditGeniusConversion(clickId, "caliente_fd", db);
+    const u = await newUser();
+    await db.geniusPendingConversion.updateMany({ where: { clickId: oldCredited }, data: { userId: u.id, creditedAt: daysAgo(CREDITED_RETENTION_DAYS + 1) } });
+    await db.geniusPendingConversion.updateMany({ where: { clickId: freshCredited }, data: { userId: u.id, creditedAt: daysAgo(CREDITED_RETENTION_DAYS - 1), createdAt: daysAgo(400) } });
+    await db.geniusPendingConversion.updateMany({ where: { clickId: oldPending }, data: { createdAt: daysAgo(PENDING_REPLAY_DAYS + 1) } });
+
+    const result = await deleteExpiredGeniusPendingConversions(db);
+    // Other tests' leftovers are cleaned too, so count at least ours.
+    expect(result.credited).toBeGreaterThanOrEqual(1);
+    expect(result.expired).toBeGreaterThanOrEqual(1);
+    const left = (await db.geniusPendingConversion.findMany({ where: { clickId: { in: [oldCredited, freshCredited, oldPending, freshPending] } } })).map((r) => r.clickId).sort();
+    expect(left).toEqual([freshCredited, freshPending].sort());
+    expect(await deleteExpiredGeniusPendingConversions(db)).toEqual({ credited: 0, expired: 0 });
   });
 });
