@@ -84,3 +84,59 @@ describe("proxy: general rate limit", () => {
     expect((await call("/api/health")).headers.get("x-middleware-next")).toBe("1");
   });
 });
+
+describe("proxy: CORS", () => {
+  const fromOrigin = (path: string, origin: string, init: { method?: string; headers?: Record<string, string> } = {}) =>
+    proxy(
+      new NextRequest(`http://localhost${path}`, {
+        method: init.method,
+        headers: { "x-real-ip": "203.0.113.9", origin, ...init.headers },
+      }),
+    );
+
+  it("answers a preflight itself, and never counts it against the limit", async () => {
+    for (let i = 0; i < 150; i++) {
+      const res = await fromOrigin("/api/watchlist", "https://app.laneta.ai", {
+        method: "OPTIONS",
+        headers: { "access-control-request-method": "PATCH" },
+      });
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe("https://app.laneta.ai");
+    }
+    expect((await call("/api/user/me")).status).toBe(200); // the bucket is untouched
+  });
+
+  it("refuses a preflight from an origin that isn't allowed", async () => {
+    const res = await fromOrigin("/api/watchlist", "https://evil.example", {
+      method: "OPTIONS",
+      headers: { "access-control-request-method": "GET" },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("adds the CORS headers to an allowed origin's responses, rate limit headers too", async () => {
+    const res = await fromOrigin("/api/watchlist", "https://app.laneta.ai");
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://app.laneta.ai");
+    expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+    expect(res.headers.get("X-RateLimit-Limit")).not.toBeNull();
+  });
+
+  it("adds none for an unknown origin or no origin, so the browser blocks it", async () => {
+    expect((await fromOrigin("/api/watchlist", "https://evil.example")).headers.get("access-control-allow-origin")).toBeNull();
+    expect((await call("/api/watchlist")).headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("the 429 carries them too, so the app can read it", async () => {
+    for (let i = 0; i < 100; i++) await call("/api/user/me");
+    const blocked = await fromOrigin("/api/user/me", "https://app.laneta.ai");
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("access-control-allow-origin")).toBe("https://app.laneta.ai");
+  });
+
+  it("webhooks and health get them as well (no rate limit there)", async () => {
+    const res = await fromOrigin("/api/health", "https://app.laneta.ai");
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://app.laneta.ai");
+    expect(res.headers.get("X-RateLimit-Limit")).toBeNull();
+  });
+});

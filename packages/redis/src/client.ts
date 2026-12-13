@@ -9,28 +9,44 @@ export type RedisClient = Redis;
  * It keeps reconnecting in the background with a capped backoff
  * (laneta-server gave up for good after 5 attempts).
  *
+ * `blocking: true` gives the opposite, for long-lived background connections
+ * (BullMQ workers, the Socket.io adapter's pub/sub): commands wait out an
+ * outage in the offline queue and are never cut short, because BullMQ's
+ * blocking reads legitimately wait for minutes. BullMQ requires
+ * `maxRetriesPerRequest: null` on a Worker's connection.
+ *
  * `rediss://` URLs use TLS.
  */
-export function createRedisClient(url: string, options: { name?: string } = {}): RedisClient {
+export function createRedisClient(url: string, options: { name?: string; blocking?: boolean } = {}): RedisClient {
   const name = options.name ?? "redis";
-  const client = new Redis(url, {
-    connectionName: name,
-    connectTimeout: 2_000,
-    // No command waits more than 1 s, even if Redis hangs instead of refusing.
-    commandTimeout: 1_000,
-    // Commands sent while the first connection is still opening wait for it
-    // (so the first requests after a deploy are cached and counted)...
-    enableOfflineQueue: true,
-    maxRetriesPerRequest: 1,
-    retryStrategy: (attempt) => Math.min(attempt * 500, 5_000),
-  });
-  // ...but once it has connected or failed, commands fail immediately while
-  // Redis is unreachable instead of queueing.
-  const failFast = () => {
-    client.options.enableOfflineQueue = false;
-  };
-  client.once("ready", failFast);
-  client.once("error", failFast);
+  const client = options.blocking
+    ? new Redis(url, {
+        connectionName: name,
+        connectTimeout: 2_000,
+        enableOfflineQueue: true,
+        maxRetriesPerRequest: null,
+        retryStrategy: (attempt) => Math.min(attempt * 500, 5_000),
+      })
+    : new Redis(url, {
+        connectionName: name,
+        connectTimeout: 2_000,
+        // No command waits more than 1 s, even if Redis hangs instead of refusing.
+        commandTimeout: 1_000,
+        // Commands sent while the first connection is still opening wait for it
+        // (so the first requests after a deploy are cached and counted)...
+        enableOfflineQueue: true,
+        maxRetriesPerRequest: 1,
+        retryStrategy: (attempt) => Math.min(attempt * 500, 5_000),
+      });
+  if (!options.blocking) {
+    // ...but once it has connected or failed, commands fail immediately while
+    // Redis is unreachable instead of queueing.
+    const failFast = () => {
+      client.options.enableOfflineQueue = false;
+    };
+    client.once("ready", failFast);
+    client.once("error", failFast);
+  }
 
   // Log each kind of connection error once until the connection recovers,
   // instead of every 5 seconds while Redis is down.
