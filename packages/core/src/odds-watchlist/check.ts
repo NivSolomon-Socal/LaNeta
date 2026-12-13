@@ -194,7 +194,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
           await deps.sendEmail(user, movements);
           stats.emailsSent += 1;
         } catch (error) {
-          log.error(`[odds-watchlist] failed to email ${user.email}:`, error instanceof Error ? error.message : error);
+          log.error(`[odds-watchlist] failed to email user ${user.id}:`, error instanceof Error ? error.message : error);
         }
       }),
     );

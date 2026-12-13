@@ -227,7 +227,8 @@ describe("checkOddsWatchlist", () => {
     await sleep(5);
     odds.set(event, { Chivas: 2.5 });
     await checkOddsWatchlist(h.deps);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining(first.email), "queue down");
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(first.id), "queue down");
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining(first.email), expect.anything());
     expect(h.emails.map((e) => e.email)).toContain(second.email);
   });
 
