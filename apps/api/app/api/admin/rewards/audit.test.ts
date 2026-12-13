@@ -104,7 +104,7 @@ describe("Tremendous admin audit entries", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
       adminId: admin.id, action: "rewards.claim.approve_claim", targetId: claim.id, targetType: "UserStation",
-      details: { tremendousOrderId: "ORD_AUD", currency: "MXN" },
+      details: { tremendousOrderId: "ORD_AUD", amount: 100, currency: "MXN" }, // amount a number, as laneta-server logged it
     });
   });
 

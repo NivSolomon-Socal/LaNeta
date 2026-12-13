@@ -17,6 +17,8 @@ import {
   trackUser,
 } from "@/test/tremendous";
 
+const realtime = vi.hoisted(() => ({ emitToAdmins: vi.fn() }));
+vi.mock("@laneta/core/realtime", async (importOriginal) => ({ ...(await importOriginal<object>()), emitToAdmins: realtime.emitToAdmins }));
 vi.mock("@laneta/core/tremendous", async (importOriginal) =>
   (await import("@/test/tremendous")).withFakeEmail(await importOriginal<typeof import("@laneta/core/tremendous")>()));
 
@@ -75,6 +77,7 @@ beforeEach(async () => {
   await signInAsAdmin();
 });
 afterEach(async () => {
+  realtime.emitToAdmins.mockClear();
   setRateLimiter(undefined);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -396,9 +399,61 @@ describe("stuck orders, webhook events, replay and balance", () => {
       data: { availableCents: 5_000_000, currency: "MXN", lowBalance: false, method: "balance" },
     });
     clearBalanceCache();
+    // No currency from Tremendous: "USD", as laneta-server answered (the admin app formats with it).
+    stubTremendous(() => jsonResponse(200, { funding_source: { method: "balance", meta: { available_cents: 1200 } } }));
+    expect((await (await call(balance, undefined, { method: "GET" })).json()).data).toMatchObject({ availableCents: 1200, currency: "USD" });
+    clearBalanceCache();
     stubTremendous(() => jsonResponse(401, { errors: { message: "bad key" } }));
     const res = await call(balance, undefined, { method: "GET" });
     expect(res.status).toBe(502);
     expect((await res.json()).error).toBe("Tremendous balance lookup failed (401): bad key");
+  });
+});
+
+describe("tremendous:order:updated (admin room)", () => {
+  const sent = () => realtime.emitToAdmins.mock.calls.filter(([event]) => event === "tremendous:order:updated").map(([, data]) => data);
+
+  it("approve-claim: the new order", async () => {
+    const { station } = await setup(null);
+    stubTremendous((path) =>
+      path.startsWith("/funding_sources/")
+        ? richBalance()
+        : jsonResponse(200, { order: { id: "ORD_EVT", status: "PENDING APPROVAL", approval: { id: "APR_E", status: "pending" }, rewards: [{ id: "REW_E" }] } }),
+    );
+    expect((await call(approveClaim, station.id)).status).toBe(200);
+    expect(sent()).toEqual([{ userStationId: station.id, tremendousOrderId: "ORD_EVT", status: "pending_approval" }]);
+  });
+
+  it("approve-claim again for an existing order: nothing changed, nothing sent", async () => {
+    const { station } = await setup("pending_approval");
+    stubTremendous(() => jsonResponse(500, {}));
+    expect((await call(approveClaim, station.id)).status).toBe(200);
+    expect(sent()).toEqual([]);
+  });
+
+  it("approve-send", async () => {
+    const { station, order } = await setup("pending_approval", { approvalId: "APR_E2" });
+    stubTremendous(() => jsonResponse(200, {}));
+    expect((await call(approveSend, station.id)).status).toBe(200);
+    expect(sent()).toEqual([{ userStationId: station.id, tremendousOrderId: order!.tremendousOrderId, status: "approved" }]);
+  });
+
+  it("reject: laneta-server's payload with status rejected", async () => {
+    const { station, order } = await setup("pending_approval", { approvalId: "APR_E3" });
+    stubTremendous(() => jsonResponse(200, {}));
+    expect((await call(reject, station.id, { body: { reason: "dup" } })).status).toBe(200);
+    expect(sent()).toEqual([{ userStationId: station.id, tremendousOrderId: order!.tremendousOrderId, status: "rejected" }]);
+  });
+
+  it("mark-delivered", async () => {
+    const { station, order } = await setup("delivery_failed");
+    expect((await call(markDelivered, station.id, { body: { reason: "confirmed" } })).status).toBe(200);
+    expect(sent()).toEqual([{ userStationId: station.id, tremendousOrderId: order!.tremendousOrderId, status: "delivered" }]);
+  });
+
+  it("nothing when the action is refused", async () => {
+    const { station } = await setup("approved");
+    expect((await call(approveSend, station.id)).status).toBe(400);
+    expect(sent()).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { decorateOrder, markDeliveredManually } from "@laneta/core/tremendous";
+import { decorateOrder, markDeliveredManually, notifyOrderChange } from "@laneta/core/tremendous";
 import { jsonError } from "@/lib/http";
 import { adminRoute, claimId, readOptionalJson } from "@/lib/tremendous-admin";
 
@@ -13,12 +13,15 @@ export const dynamic = "force-dynamic";
  * superadmin, 10 a minute. Deliberately NOT behind TREMENDOUS_ENABLED, so
  * orders in flight can be closed while payouts are paused. The player gets no
  * email (the card went another way). Responds `{ success, data: <order> }`.
- * Audit row `rewards.claim.manual_delivered` (reason, order id). Not ported yet: the admin socket event (worker).
+ * Audit row `rewards.claim.manual_delivered` (reason, order id); `tremendous:order:updated`
+ * to the admin room (no email: notifyOrderChange skips orders closed by hand).
  */
 export const POST = adminRoute("admin/rewards/mark-delivered", { sensitive: true }, async ({ req, adminId, params, audit }) => {
   const body = await readOptionalJson(req);
   if (!body) return jsonError(400, "Invalid JSON");
-  const { order } = await markDeliveredManually(claimId(params), adminId, body.reason);
+  const outcome = await markDeliveredManually(claimId(params), adminId, body.reason);
+  await notifyOrderChange(outcome);
+  const { order } = outcome;
   await audit({
     action: "rewards.claim.manual_delivered",
     targetId: claimId(params),

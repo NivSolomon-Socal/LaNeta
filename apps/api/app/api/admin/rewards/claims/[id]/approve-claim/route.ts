@@ -1,4 +1,4 @@
-import { createOrderForClaim, decorateOrder } from "@laneta/core/tremendous";
+import { createOrderForClaim, decorateOrder, notifyOrderChange } from "@laneta/core/tremendous";
 import { adminRoute, claimId } from "@/lib/tremendous-admin";
 
 export const dynamic = "force-dynamic";
@@ -14,15 +14,17 @@ export const dynamic = "force-dynamic";
  *
  * Responds `{ success, data: <order> }`, the order as laneta-server sent it plus
  * the redeem link, cost and dashboard link. An order that already exists is returned as it is.
- * Audit row `rewards.claim.approve_claim` (order id, amount, currency). Not ported yet: the admin socket event (worker).
+ * Audit row `rewards.claim.approve_claim` (order id, amount, currency). A new or
+ * changed order sends `tremendous:order:updated` to the admin room.
  */
 export const POST = adminRoute("admin/rewards/approve-claim", { sensitive: true, requiresEnabled: true }, async ({ adminId, params, audit }) => {
-  const { order } = await createOrderForClaim(claimId(params), adminId);
+  const { order, outcome } = await createOrderForClaim(claimId(params), adminId);
+  if (outcome) await notifyOrderChange(outcome);
   await audit({
     action: "rewards.claim.approve_claim",
     targetId: claimId(params),
     targetType: "UserStation",
-    details: { tremendousOrderId: order.tremendousOrderId, amount: order.amount?.toString() ?? null, currency: order.currency ?? null },
+    details: { tremendousOrderId: order.tremendousOrderId, amount: order.amount ?? null, currency: order.currency ?? null },
   });
   return Response.json({ success: true, data: decorateOrder(order) });
 });

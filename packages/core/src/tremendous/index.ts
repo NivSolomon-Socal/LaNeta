@@ -44,5 +44,5 @@ export {
   type RecordedWebhook,
   type WebhookHandled,
 } from "./webhook";
-export { notifyOrderChange } from "./notify";
+export { emitOrderUpdated, notifyOrderChange } from "./notify";
 export { runStuckOrderSweep, type SweepResult } from "./sweep";

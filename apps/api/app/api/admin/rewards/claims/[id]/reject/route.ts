@@ -1,4 +1,4 @@
-import { rejectClaim } from "@laneta/core/tremendous";
+import { emitOrderUpdated, rejectClaim } from "@laneta/core/tremendous";
 import { jsonError } from "@/lib/http";
 import { adminRoute, claimId, readOptionalJson } from "@/lib/tremendous-admin";
 
@@ -16,13 +16,16 @@ export const dynamic = "force-dynamic";
  * Changed from laneta-server: a station that isn't `claimed` is refused (a
  * fulfilled one used to be flipped back to available), and a failed delivery
  * can be rejected. Points are not touched, as before.
- * Audit row `rewards.claim.reject` (reason, order id). Not ported yet: the player and admin socket events (worker).
+ * Audit row `rewards.claim.reject` (reason, order id); `tremendous:order:updated`
+ * `{ userStationId, tremendousOrderId, status: "rejected" }` to the admin room, as
+ * laneta-server sent it. Not ported yet: the player socket event.
  */
 export const POST = adminRoute("admin/rewards/reject", { sensitive: true, requiresEnabled: true }, async ({ req, adminId, params, audit }) => {
   const body = await readOptionalJson(req);
   if (!body) return jsonError(400, "Invalid JSON");
   const reason = typeof body.reason === "string" ? body.reason : "";
   const result = await rejectClaim(claimId(params), adminId, reason);
+  emitOrderUpdated({ userStationId: claimId(params), tremendousOrderId: result.tremendousOrderId, status: "rejected" });
   await audit({
     action: "rewards.claim.reject",
     targetId: claimId(params),

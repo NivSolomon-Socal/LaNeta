@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const realtime = vi.hoisted(() => ({ emitToAdmins: vi.fn() }));
+vi.mock("../realtime", () => realtime);
+
 import type { EmailSender, OutgoingEmail } from "../email/sender";
-import { notifyOrderChange } from "./notify";
+import { emitOrderUpdated, notifyOrderChange } from "./notify";
 import { markDeliveredManually } from "./orders";
 import { handleWebhookEvent } from "./webhook";
 import { claimedStation, cleanup, clearEnv, db, makeOrder, newTrackedUser, setEnv } from "./test-utils";
@@ -13,6 +17,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  realtime.emitToAdmins.mockClear();
   clearEnv();
   delete process.env.UNSUBSCRIBE_SECRET;
   await cleanup();
@@ -85,5 +90,41 @@ describe("notifyOrderChange", () => {
     const row = await db.tremendousOrder.findUniqueOrThrow({ where: { id: order.id } });
     await notifyOrderChange({ order: { ...row, status: "delivered" }, previousStatus: "approved", changed: true, claim: null }, deps);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("tremendous:order:updated", () => {
+  it("goes to the admin room on every change, with laneta-server's payload", async () => {
+    const { station, orderId } = await approvedOrder();
+    const { deps } = fake();
+    const handled = await handleWebhookEvent(delivered(orderId), db);
+    if (handled.status !== "applied") throw new Error("expected applied");
+    await notifyOrderChange(handled.outcome, deps);
+    expect(realtime.emitToAdmins).toHaveBeenCalledTimes(1);
+    expect(realtime.emitToAdmins).toHaveBeenCalledWith("tremendous:order:updated", { userStationId: station.id, tremendousOrderId: orderId, status: "delivered" });
+  });
+
+  it("also for changes that send no email (flagged, closed by hand), never when nothing changed", async () => {
+    const { admin, station, orderId } = await approvedOrder();
+    const { deps } = fake();
+    const flagged = await handleWebhookEvent({ event: "REWARDS.FLAGGED", payload: { order: { id: orderId } } }, db);
+    if (flagged.status === "applied") await notifyOrderChange(flagged.outcome, deps);
+    const manual = await markDeliveredManually(station.id, admin.id, "sent by hand");
+    await notifyOrderChange(manual, deps);
+    await notifyOrderChange({ ...manual, changed: false }, deps);
+    expect(realtime.emitToAdmins.mock.calls.map(([, data]) => (data as { status: string }).status)).toEqual(["flagged", "delivered"]);
+  });
+
+  it("uses the claim's station when the order was detached from it", async () => {
+    const { order, station } = await approvedOrder();
+    const row = await db.tremendousOrder.findUniqueOrThrow({ where: { id: order.id } });
+    const claim = { userStationId: station.id } as never;
+    await notifyOrderChange({ order: { ...row, userStationId: null, status: "canceled" }, previousStatus: "approved", changed: true, claim }, fake().deps);
+    expect(realtime.emitToAdmins).toHaveBeenCalledWith("tremendous:order:updated", expect.objectContaining({ userStationId: station.id, status: "canceled" }));
+  });
+
+  it("emitOrderUpdated sends the given payload as is", () => {
+    emitOrderUpdated({ userStationId: "us1", tremendousOrderId: null, status: "rejected" });
+    expect(realtime.emitToAdmins).toHaveBeenCalledWith("tremendous:order:updated", { userStationId: "us1", tremendousOrderId: null, status: "rejected" });
   });
 });
