@@ -141,7 +141,7 @@ describe("engagement routes' queries", () => {
 
   it("lists a segment's users newest first with search and paging; deleted users are not in it", async () => {
     const t = token();
-    const a = await makeUser(t, undefined, false, "Zulema");
+    const a = await makeUser(t, undefined, false, `Zulema${t}`);
     await makeUser(t, undefined, false, "Other");
     await makeUser(t, undefined, true);
 
@@ -149,7 +149,7 @@ describe("engagement routes' queries", () => {
     expect(found).toMatchObject({ segment: "active", total: 2, page: 1, limit: 20, totalPages: 1 });
     expect(Object.keys(found.users[0]!).sort()).toEqual(["clickId", "createdAt", "email", "firstName", "id", "lastName", "lastSignedInAt", "network", "role"]);
 
-    const byName = await listEngagementUsers("active", new URLSearchParams(`search=${t}&limit=1`), db);
+    const byName = await listEngagementUsers("active", new URLSearchParams(`search=zulema${t}&limit=1`), db);
     expect(byName.users.map((u) => u.id)).toEqual([a.id]);
     expect((await listEngagementUsers("dead", new URLSearchParams(`search=${t}`), db)).total).toBe(0);
   });
