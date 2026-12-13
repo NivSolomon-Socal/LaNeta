@@ -238,23 +238,17 @@ pm.test("targetOdds null", function () { pm.expect(pm.response.json().items[0].t
         test: `${status(200)}
 pm.test("updated 0", function () { pm.expect(pm.response.json()).to.eql({ success: true, updated: 0 }); });`,
       }),
-      authed("POST: an event that started 2 hours ago → 201", {
+      authed("POST: an event that started 2 hours ago → 400 (finished items can't be added; they only come from time passing)", {
         method: "POST", url: LIST, body: `lib.add({ eventId: "pm-" + pm.collectionVariables.get("runId") + "-2", startTime: lib.iso(-2) })`,
-        test: status(201),
+        test: err(400, "Event has already started"),
       }),
-      authed("POST: an event that started 30 hours ago → 201", {
-        method: "POST", url: LIST, body: `lib.add({ eventId: "pm-" + pm.collectionVariables.get("runId") + "-3", startTime: lib.iso(-30) })`,
-        test: status(201),
-      }),
-      authed("GET: upcoming in items, last 24 h in finished, older ones not returned", {
-        url: LIST, test: listIs(`[${key(1)}]`, `[${key(2)}]`),
+      authed("GET: only the upcoming item is listed, nothing finished", {
+        url: LIST, test: listIs(`[${key(1)}]`, "[]"),
       }),
       authed("DELETE: upcoming item → 200", { method: "DELETE", url: item("1"), test: `${status(200)}
 pm.test("success", function () { pm.expect(pm.response.json()).to.eql({ success: true }); });` }),
       authed("DELETE: again (already gone) → 200", { method: "DELETE", url: item("1"), test: `${status(200)}
 pm.test("success", function () { pm.expect(pm.response.json()).to.eql({ success: true }); });` }),
-      authed("DELETE: finished item (cleanup) → 200", { method: "DELETE", url: item("2"), test: status(200) }),
-      authed("DELETE: expired item (cleanup; may already be removed) → 200", { method: "DELETE", url: item("3"), test: status(200) }),
       authed("GET: empty again", { url: LIST, test: listIs("[]", "[]") }),
     ],
   },
@@ -284,6 +278,19 @@ pm.test("success", function () { pm.expect(pm.response.json()).to.eql({ success:
         })),
       authed("POST: startTime is not a date → 400", {
         method: "POST", url: LIST, body: 'lib.add({ startTime: "soon" })', test: err(400, "startTime must be a valid date"),
+      }),
+      authed("POST: startTime beyond year 9999 → 400", {
+        method: "POST", url: LIST, body: 'lib.add({ startTime: 8.64e15 })', test: err(400, "startTime must be a valid date"),
+      }),
+      authed("POST: a selectionName over 500 characters → 400", {
+        method: "POST", url: LIST, body: 'lib.add({ selectionName: "x".repeat(501) })',
+        test: err(400, "selectionName must be at most 500 characters"),
+      }),
+      authed("POST: whitespace-only eventName → 400", {
+        method: "POST", url: LIST, body: 'lib.add({ eventName: "   " })', test: err(400, "Missing required fields"),
+      }),
+      authed("POST: a non-integer eventId → 400", {
+        method: "POST", url: LIST, body: 'lib.add({ eventId: 1.5 })', test: err(400, "eventId must be a string or a whole number"),
       }),
       authed("POST: several problems → only the first, in laneta-server's order", {
         method: "POST", url: LIST, body: 'lib.add({ currentOdds: 1, targetOdds: 1, startTime: "x" })',

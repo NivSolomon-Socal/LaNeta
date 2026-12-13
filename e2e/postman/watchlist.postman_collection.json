@@ -909,7 +909,7 @@
           }
         },
         {
-          "name": "POST: an event that started 2 hours ago → 201",
+          "name": "POST: an event that started 2 hours ago → 400 (finished items can't be added; they only come from time passing)",
           "event": [
             {
               "listen": "prerequest",
@@ -929,50 +929,12 @@
               "script": {
                 "exec": [
                   "eval(pm.collectionVariables.get(\"lib\"));",
-                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "url": "{{baseUrl}}/api/watchlist",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": ""
-            }
-          }
-        },
-        {
-          "name": "POST: an event that started 30 hours ago → 201",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "",
-                  "lib.mintToken(\"token\", function () {",
-                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
-                  "  pm.request.body.raw = JSON.stringify(lib.add({ eventId: \"pm-\" + pm.collectionVariables.get(\"runId\") + \"-3\", startTime: lib.iso(-30) }));",
+                  "pm.test(\"400 Event has already started\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.eql({ success: false, error: \"Event has already started\" });",
                   "});"
                 ]
               }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });"
-                ]
-              }
             }
           ],
           "request": {
@@ -991,7 +953,7 @@
           }
         },
         {
-          "name": "GET: upcoming in items, last 24 h in finished, older ones not returned",
+          "name": "GET: only the upcoming item is listed, nothing finished",
           "event": [
             {
               "listen": "prerequest",
@@ -1016,7 +978,7 @@
                   "pm.test(\"success, items, finished\", function () {",
                   "  pm.expect(b.success).to.eql(true);",
                   "  pm.expect(b.items.map(function (i) { return i.selectionName + \"@\" + i.eventId; })).to.eql([pm.collectionVariables.get(\"selection\") + \"@pm-\" + pm.collectionVariables.get(\"runId\") + \"-1\"]);",
-                  "  pm.expect(b.finished.map(function (i) { return i.selectionName + \"@\" + i.eventId; })).to.eql([pm.collectionVariables.get(\"selection\") + \"@pm-\" + pm.collectionVariables.get(\"runId\") + \"-2\"]);",
+                  "  pm.expect(b.finished.map(function (i) { return i.selectionName + \"@\" + i.eventId; })).to.eql([]);",
                   "});"
                 ]
               }
@@ -1091,70 +1053,6 @@
           "request": {
             "method": "DELETE",
             "url": "{{baseUrl}}/api/watchlist/pm-{{runId}}-1/{{selEnc}}",
-            "header": []
-          }
-        },
-        {
-          "name": "DELETE: finished item (cleanup) → 200",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "",
-                  "lib.mintToken(\"token\", function () {",
-                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
-                  "  ",
-                  "});"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "DELETE",
-            "url": "{{baseUrl}}/api/watchlist/pm-{{runId}}-2/{{selEnc}}",
-            "header": []
-          }
-        },
-        {
-          "name": "DELETE: expired item (cleanup; may already be removed) → 200",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "",
-                  "lib.mintToken(\"token\", function () {",
-                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
-                  "  ",
-                  "});"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "eval(pm.collectionVariables.get(\"lib\"));",
-                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "DELETE",
-            "url": "{{baseUrl}}/api/watchlist/pm-{{runId}}-3/{{selEnc}}",
             "header": []
           }
         },
@@ -1885,6 +1783,182 @@
                   "pm.test(\"400 startTime must be a valid date\", function () {",
                   "  pm.response.to.have.status(400);",
                   "  pm.expect(pm.response.json()).to.eql({ success: false, error: \"startTime must be a valid date\" });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/watchlist",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": ""
+            }
+          }
+        },
+        {
+          "name": "POST: startTime beyond year 9999 → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "",
+                  "lib.mintToken(\"token\", function () {",
+                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
+                  "  pm.request.body.raw = JSON.stringify(lib.add({ startTime: 8.64e15 }));",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"400 startTime must be a valid date\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.eql({ success: false, error: \"startTime must be a valid date\" });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/watchlist",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": ""
+            }
+          }
+        },
+        {
+          "name": "POST: a selectionName over 500 characters → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "",
+                  "lib.mintToken(\"token\", function () {",
+                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
+                  "  pm.request.body.raw = JSON.stringify(lib.add({ selectionName: \"x\".repeat(501) }));",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"400 selectionName must be at most 500 characters\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.eql({ success: false, error: \"selectionName must be at most 500 characters\" });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/watchlist",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": ""
+            }
+          }
+        },
+        {
+          "name": "POST: whitespace-only eventName → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "",
+                  "lib.mintToken(\"token\", function () {",
+                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
+                  "  pm.request.body.raw = JSON.stringify(lib.add({ eventName: \"   \" }));",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"400 Missing required fields\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.eql({ success: false, error: \"Missing required fields\" });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/watchlist",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": ""
+            }
+          }
+        },
+        {
+          "name": "POST: a non-integer eventId → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "",
+                  "lib.mintToken(\"token\", function () {",
+                  "  pm.request.headers.upsert({ key: \"Authorization\", value: \"Bearer \" + pm.collectionVariables.get(\"token\") });",
+                  "  pm.request.body.raw = JSON.stringify(lib.add({ eventId: 1.5 }));",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "eval(pm.collectionVariables.get(\"lib\"));",
+                  "pm.test(\"400 eventId must be a string or a whole number\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.eql({ success: false, error: \"eventId must be a string or a whole number\" });",
                   "});"
                 ]
               }

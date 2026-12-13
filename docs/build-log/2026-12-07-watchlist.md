@@ -7,8 +7,8 @@
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `ade5f86` merge main in (sports #10) |
-| **Tests** | db 2, redis 38, sports 269, core 337, api 399, all passing (2026-12-13, after merging `main`) |
+| **Last logged commit** | `124516f` docs and Postman collection for the review fixes |
+| **Tests** | db 2, redis 38, sports 269, core 344, api 414, all passing (2026-12-13, after the review fixes) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
 ## Why
@@ -56,7 +56,7 @@ The internal API key isn't accepted.
 | Method | Path | Success | Errors |
 |---|---|---|---|
 | GET | `/api/watchlist` | 200 `{ success, items, finished }` | 500 `Failed to fetch watchlist` |
-| POST | `/api/watchlist` | 201 `{ success, item }` | 400 `Missing required fields`, `currentOdds must be a number greater than 1`, `targetOdds must be a number greater than 1`, `startTime must be a valid date`, `Watchlist limit reached (max 10)`, `Request body must be JSON`; 500 `Failed to add to watchlist` |
+| POST | `/api/watchlist` | 201 `{ success, item }` | 400 `Missing required fields`, `currentOdds must be a number greater than 1`, `targetOdds must be a number greater than 1`, `startTime must be a valid date`, `Event has already started`, `Watchlist limit reached (max 10)`, `eventId must be a string or a whole number`, `eventId` / `eventName` / `selectionName` / `sportCode` `must be at most N characters`, `Request body must be JSON`; 500 `Failed to add to watchlist` |
 | PATCH | `/api/watchlist/:eventId/:selectionName` | 200 `{ success, updated }`; `updated` is 0 when the selection isn't watched | 400 `targetOdds must be a number greater than 1 or null`, `Request body must be JSON`; 500 `Failed to update watchlist item` |
 | DELETE | `/api/watchlist/:eventId/:selectionName` | 200 `{ success: true }`, also when the selection isn't watched | 500 `Failed to remove from watchlist` |
 
@@ -89,7 +89,11 @@ No schema change. It uses `WatchlistItem` as it was migrated in `db`, with odds 
 3. Adding a selection again refreshes `eventName` and `startTime`.
 4. Selection names are decoded once.
 
-The user approved all 4 on 2026-12-07.
+The user approved all 4 on 2026-12-07. Added on 2026-12-13 (approved by the user):
+
+5. The limit counts events that haven't started. Finished ones no longer use up places. To keep that airtight, an event that has already started can't be added (400 `Event has already started`); finished items only come from time passing.
+6. Text fields have a maximum length (`eventId` 200, `eventName` 500, `selectionName` 500, `sportCode` 50). The unique index on user, event and selection is a btree and Postgres refuses an entry over about 2.7 KB, which would have been a 500.
+7. Whitespace-only text counts as missing (values are stored untrimmed, so they still match the feed's names). A numeric `eventId` must be a safe integer. `startTime` must fall between 1970 and the end of year 9999.
 
 ## Calls made by Claude
 - On a re-add, `sportCode` isn't updated. An event doesn't change sport. (2026-12-07)
@@ -98,6 +102,17 @@ The user approved all 4 on 2026-12-07.
 - The expired-item cleanup on GET stays fire-and-forget. The API is a long-running Node server on Railway, so it finishes after the response. (2026-12-07)
 
 ## Changelog
+
+### 2026-12-13: review fixes (limit, input checks, CORS)
+- **Why:** a parity review against `laneta-server/routes/watchlist.js` found 5 points. **Asked by:** the user ("fix 1-5 and run tests", then "cors in #28").
+- **CORS (`apps/api/lib/cors.ts`, `proxy.ts`):** `apps/api` had none, so the player app's browser calls were blocked. Same rules as laneta-server: origins from `ALLOWED_ORIGINS` (comma separated) or its default list, credentials allowed, same methods and headers. A preflight is answered in `proxy.ts` before the rate limit and isn't counted (as in laneta-server, where CORS ran first); an origin that isn't allowed gets 403 on preflight and no allow header otherwise. Responses to allowed origins carry the headers, the 429 too, so the app can read the error. It is in this PR at the user's request, although it covers every route.
+- **Limit:** counts upcoming events only; adding an event that has started is refused (behaviour change 5 above). A finished selection watched again takes a place, so it is checked against the limit too.
+- **Input:** length limits, whitespace-only text, whole-number `eventId`, `startTime` range (changes 6 and 7).
+- **Decoding of `%`:** checked in the source, not changed: Next 16.4.6's route matcher runs `decodeURIComponent` once on each path segment (`shared/lib/router/utils/route-matcher.js`), as the handlers assume. The route test with `Más de 50% posesión` passes decoded params, as Next does.
+- **Postman:** the two requests that added events in the past now expect 400 and the cleanup requests are gone; 4 validation requests added (86 requests). Not run: needs a server and a Clerk token.
+- **Checked:** after `pnpm install --frozen-lockfile` and `prisma generate`: `pnpm lint`, `test` and `build` for the whole repo pass (db 2, redis 38, sports 269, core 344, api 414).
+- **Commits:** `8a8b3bc` review fixes, `0f74a16` CORS, `124516f` docs and Postman
+- **Files:** `packages/core/src/watchlist/{validation,service,index}.ts` and tests, `apps/api/app/api/watchlist/route.ts` and test, `apps/api/lib/cors.ts` and test, `apps/api/proxy.ts` and test, `e2e/postman/generate-watchlist.mjs` and the generated collection.
 
 ### 2026-12-08: main merged in again (#7 user-profile)
 - **Why:** `user-profile` (#7) merged into `main` and PR #28 had a conflict. **Asked by:** the user.
@@ -172,6 +187,7 @@ The user approved all 4 on 2026-12-07.
 | `packages/core/src/watchlist/service.ts` | DB work; the locked transaction for adds |
 | `packages/core/src/watchlist/index.ts` | Public API |
 | `apps/api/app/api/watchlist/route.ts` | GET and POST |
+| `apps/api/lib/cors.ts`, `apps/api/proxy.ts` | CORS for the browser apps; preflight answered before the rate limit |
 | `apps/api/app/api/watchlist/[eventId]/[selectionName]/route.ts` | PATCH and DELETE |
 | `ade5f86` | Merge of `main` (sports #10): conflict resolution |
 
@@ -185,6 +201,9 @@ Commits:
 - `6ecb6a5` 2026-12-07 watchlist: Postman collection and k6 load test
 - `c7b73a0` 2026-12-07 watchlist: remove the k6 load test
 - `a242128` 2026-12-08 watchlist: expired-item cleanup skips a selection re-added in the meantime
+- `8a8b3bc` 2026-12-13 watchlist: review fixes - limit counts upcoming events, input checks, already-started events refused
+- `0f74a16` 2026-12-13 watchlist: CORS for apps/api (ALLOWED_ORIGINS), preflight before the rate limit
+- `124516f` 2026-12-13 watchlist: docs and Postman collection for the review fixes
 
 ## Verification
 `/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08, last at `ddd457f`): type-check and build clean, db 2, redis 38, core 308, api 271 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
@@ -192,6 +211,5 @@ Commits:
 ## Open issues & follow-ups
 - PostHog events wait for the analytics work. The odds scheduler is on `worker` (#34), the admin routes on `admin` (#68) and the Telegram watchlist moves with the bot (see Non-goals). Nothing else is missing from this branch (checked 2026-12-10).
 - Postman runs send real signup emails when `RESEND_API_KEY` is set (since `email` merged): run without the key, or skip `+clerk_test` addresses. Waiting for the user's choice.
-- The 10-item limit counts events that already started, as in laneta-server. Counting only upcoming events would be a behaviour change; the user decides.
-- No maximum length on `eventName`, `sportCode`, `selectionName` (as in laneta-server).
-- Newman not re-run since `main` was merged in.
+- Newman not re-run since `main` was merged in and the review fixes (2026-12-13); the collection was updated for them.
+- `ALLOWED_ORIGINS` must be set in each Railway environment that serves a browser app, or the default list (laneta-server's) applies. Documented here, not yet in a deployment checklist.

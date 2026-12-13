@@ -13,7 +13,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, comments, support, other admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger`; wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`) | rewards, comments, support, other admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription seed, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `odds-watchlist` (odds-movement check and email), `watchlist` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
@@ -27,7 +27,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · watchlist · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: rate limit /api/*]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · watchlist · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: CORS + rate limit /api/*]
     end
     subgraph packages
       CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · watchlist]
@@ -79,6 +79,10 @@ Per-route wrappers on the Node runtime (not edge middleware), replacing the old 
 | `withAuth(handler, { allowApiKey?, allowMissingUser? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
 | `withRole(roles, handler, { allowApiKey? })` | `withAuth` + role check (403) |
 | `withApiKey(handler)` | Internal only: timing-safe `X-API-Key` vs `INTERNAL_API_KEY` |
+
+### CORS (`lib/cors.ts`, `proxy.ts`)
+
+As in laneta-server: `ALLOWED_ORIGINS` (comma separated), else its default list (localhost 3000-3002 and the Railway and laneta.ai domains). Credentials allowed; methods `GET POST PUT DELETE OPTIONS PATCH`; headers `Content-Type Authorization X-API-Key X-Requested-With Accept Origin`. A preflight is answered in `proxy.ts` (204; 403 for an origin that isn't allowed) before the rate limit and isn't counted. Responses to allowed origins carry the headers, a 429 too; other origins get none, so the browser blocks them. Requests without an `Origin` (server to server, curl) are untouched.
 
 ### Rate limits (`lib/rate-limit.ts`, `proxy.ts`)
 
@@ -230,6 +234,7 @@ Every query by email must filter on `status`.
 | `CLERK_JWT_KEY` | api | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
+| `ALLOWED_ORIGINS` | api | Browser origins allowed by CORS, comma separated; optional (laneta-server's default list) |
 | `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers; also skips the general rate limit |
 | `RESEND_API_KEY` | api | Resend; without it signup emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
