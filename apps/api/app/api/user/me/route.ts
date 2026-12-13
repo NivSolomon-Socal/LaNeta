@@ -1,7 +1,9 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
+import { trackSignup } from "@laneta/analytics";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
+import { getAnalytics, trackLoginOnce } from "@/lib/analytics";
 import { withAuth } from "@/lib/auth";
 import { ClerkDeadlineError, clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
@@ -50,7 +52,8 @@ function clerkRejection(error: unknown): string {
 }
 
 /**
- * GET /api/user/me — the signed-in user's profile.
+ * GET /api/user/me — the signed-in user's profile (and the PostHog "user_logged_in" event,
+ * once per session).
  * If the user.created webhook hasn't reached us yet, creates the user from
  * Clerk's data (or links an existing row with the same email). When it creates
  * the user, it sends the signup emails (welcome + team notification) instead of
@@ -65,11 +68,15 @@ export const GET = withAuth(
   async (_req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
     // Response shape { success, user } matches laneta-server, which the frontends read.
-    // Not ported yet: PostHog "user_logged_in" (once per session, Redis-deduped) moves with analytics.
-    if (auth.kind === "user") return Response.json({ success: true, user: formatUserResponse(auth.user) });
+    if (auth.kind === "user") {
+      // PostHog "user_logged_in", once per Clerk session (Redis-deduped); never delays the response.
+      trackLoginOnce(_req, auth.user);
+      return Response.json({ success: true, user: formatUserResponse(auth.user) });
+    }
 
     try {
-      const input = clerkUserInputFromUser(await withClerkRetry(() => clerkClient().users.getUser(auth.clerkId)));
+      const clerkUser = await withClerkRetry(() => clerkClient().users.getUser(auth.clerkId));
+      const input = clerkUserInputFromUser(clerkUser);
       if (!input) return jsonError(400, "No verified email found for user");
 
       const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
@@ -77,6 +84,7 @@ export const GET = withAuth(
       // withAuth checked the ban before this row was linked to the Clerk id, so check it again.
       if (user.isBanned) return jsonError(403, "Your account has been suspended");
       // Not ported yet: the testimonial email (deferred, see @laneta/core/email).
+      if (created) trackSignup(getAnalytics(), user, input.signupMethod, clerkUser.unsafeMetadata?.ph_did);
       if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
@@ -122,7 +130,7 @@ export const GET = withAuth(
  * which counted per IP), on top of the general per-IP limit in proxy.ts. Counted after
  * auth, so people sharing an IP don't use up each other's limit.
  *
- * Not ported yet: PostHog "user_profile_updated" (moves with analytics).
+ * Sends the PostHog event "user_profile_updated" (field names, and values of the non-personal ones).
  */
 export const PATCH = withAuth(
   async (req, auth) => {
@@ -157,6 +165,15 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
       }
     }
     const user = await updateProfile(userId, validation.data);
+    const { data } = validation;
+    getAnalytics().track(userId, "user_profile_updated", {
+      changed_fields: Object.keys(data).filter((key) => data[key as keyof typeof data] !== undefined),
+      ...(data.timeZone !== undefined && { time_zone: data.timeZone }),
+      ...(data.language !== undefined && { language: data.language }),
+      ...(data.amountToBet !== undefined && { amount_to_bet: data.amountToBet }),
+      ...(data.timeToSpendMinutes !== undefined && { time_to_spend_minutes: data.timeToSpendMinutes }),
+      ...(data.alerts !== undefined && { alerts_enabled: data.alerts }),
+    });
     return Response.json({ success: true, user: formatUserResponse(user) });
   } catch (error) {
     if (error instanceof ClerkUpdateError) {

@@ -1,5 +1,6 @@
 import { completeOnboarding, validateOnboarding } from "@laneta/core/onboarding";
 import { formatUserResponse } from "@laneta/core/users";
+import { getAnalytics } from "@/lib/analytics";
 import { withAuth } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
  * shape match laneta-server: 404 user not found, 400 already completed,
  * 400 { error: "Validation failed", details } on bad input.
  *
- * Not ported yet: PostHog "onboarding_completed" (moves with analytics).
+ * Sends the PostHog event "onboarding_completed".
  */
 export const POST = withAuth(
   async (req, auth) => {
@@ -41,6 +42,12 @@ export const POST = withAuth(
       // The user was deleted between our check and the write.
       if (result.status === "not_found") return jsonError(404, "User not found");
 
+      getAnalytics().track(auth.user.id, "onboarding_completed", {
+        amount_to_bet: validation.data.amountToBet,
+        time_to_spend_minutes: validation.data.timeToSpendMinutes,
+        alerts_enabled: validation.data.alerts,
+        existing_accounts: validation.data.existingAccounts ?? [],
+      });
       return Response.json({
         success: true,
         message: "Onboarding completed successfully",

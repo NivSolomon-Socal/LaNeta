@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@clerk/backend": "3.34.0",
+    "@laneta/analytics": "workspace:*",
     "@laneta/core": "workspace:*",
     "@laneta/db": "workspace:*",
     "@laneta/redis": "workspace:*",

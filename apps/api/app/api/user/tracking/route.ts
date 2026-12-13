@@ -1,4 +1,5 @@
 import { saveTracking, validateTracking } from "@laneta/core/profile";
+import { getAnalytics } from "@/lib/analytics";
 import { withAuth } from "@/lib/auth";
 import { jsonError, readJson, validationError } from "@/lib/http";
 
@@ -8,9 +9,9 @@ export const dynamic = "force-dynamic";
  * PATCH /api/user/tracking — first-touch affiliate attribution. Saves clickId,
  * network and area (stored as referredBy), each only while it's still empty.
  *
- * Not ported yet:
- * - PostHog "affiliate_tracking_saved" (moves with analytics).
- * - The organic click fallback (laneta-server middleware/clerkAuth.js →
+ * Sends the PostHog event "affiliate_tracking_saved".
+ *
+ * Not ported yet: the organic click fallback (laneta-server middleware/clerkAuth.js →
  *   services/affiliate/clickFallback.js): on any authenticated request from a user
  *   older than 30s with no clickId and no network, it fetched a billable click from
  *   ORGANIC_URL and saved it. Deferred; tracked in MIGRATION.md.
@@ -33,6 +34,11 @@ export const PATCH = withAuth(
 
     try {
       if (!(await saveTracking(auth.user.id, validation.data))) return jsonError(401, "Not authenticated");
+      getAnalytics().track(auth.user.id, "affiliate_tracking_saved", {
+        click_id: validation.data.clickId ?? null,
+        network: validation.data.network ?? null,
+        area: validation.data.area ?? null,
+      });
       return Response.json({ success: true });
     } catch (error) {
       console.error(`[user/tracking] failed for user ${auth.user.id}:`, error);
