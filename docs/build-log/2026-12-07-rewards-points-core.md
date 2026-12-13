@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `46cf12d` rewards-points-core: admin rewards - audit log rows, write rate limit, idempotent bonus, bonus limits |
-| **Tests** | db 2, redis 38, sports 269, core 488, api 444, all passing (2026-12-13) |
+| **Last logged commit** | `1284d7e` revert-rewards-points-core: admin rewards like laneta-server - no per-admin write limit, bonus reason default, maxPerUser 0 |
+| **Tests** | db 2, redis 40, sports 269, worker 100, core 595, api 475, all passing (2026-12-13, after merging `main` at `4c64f0f`) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -260,6 +260,14 @@ Old code (legacy map plus reading the files):
 - **Conflicts:** `packages/core/package.json` (`./rewards` and `./odds-watchlist` exports both kept), `docs/architecture/current-architecture.md` (sports and rewards rows combined; 35 migrations), `docs/build-log/README.md` (main's rows kept, rewards social tasks renumbered 35).
 - **Commits:** `3c56733` (merge).
 - **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 455, api 428, all passing.
+
+### 2026-12-13: `main` merged in again (worker #34, watchlist #28); admin rewards like the old admin app expects
+- **What:** `origin/main` (`4c64f0f`) merged in (`7ea2c8d`); conflicts only in the architecture doc and the build-log index (rows kept from both sides). Then three gaps a check against the old admin app (`laneta-admin-main`) found (`1284d7e`). **Who asked:** the user ("merge the last main version into 63 & 64 and then make the relevant changes"; the choices below are the user's, 2026-12-13).
+- **No per-admin write limit:** `adminRewardsRoute` no longer applies the `sensitive` 10-a-minute limit to writes. laneta-server limited only the Tremendous payout routes, and reviewing social claims or toggling tasks in bulk answered 429. The global `/api/*` limit still applies.
+- **Bonus reason:** a missing or empty `description` is "Admin bonus" again, as in laneta-server (the admin dialog allows an empty reason). The 10,000-point cap per bonus stays, as a guard against typos.
+- **`maxPerUser: 0`** is accepted again (the task can't be earned any more); laneta-server accepted it, the new validation required at least 1.
+- **Not here:** `audit:action` for these writes and `recordAdminAction` instead of `auditLogWriter`: `admin` #68 wires it after this branch is on `main` (user's decision, 2026-12-13). `referredUsers[].points` in the admin user detail and the `rewards_program` template reset are `admin` #68 code too.
+- **Tests:** core +1 (`maxPerUser` 0, bonus default), api: the rate-limit tests replaced by "12 writes in a row all succeed and are audited"; the bonus test checks the default reason. `pnpm lint`, `test`, `build` ✅.
 
 ## Implementation
 | Path | Role |
