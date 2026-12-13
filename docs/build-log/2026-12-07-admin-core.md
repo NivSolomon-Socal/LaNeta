@@ -7,7 +7,7 @@
 | **PR** | [#68](https://github.com/NivSolomon-Socal/LaNeta/pull/68) → `main` (draft; was #33, reverted in #67) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `d69ca3f` admin: move campaigns and saved segments to the campaign branch |
+| **Last logged commit** | `857d746` admin: engagement list test searches one user by name |
 | **Tests** | core 465 (+3 skipped), api 475, all passing; type-check of every workspace ✅ (2026-12-13, after campaigns and saved segments moved to `campaign`) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
@@ -201,7 +201,8 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **Removed:** `packages/core/src/campaigns/**`, `packages/core/src/segments/**` (with their tests and `test-support.ts`), `apps/api/app/api/admin/campaigns/**` (28 routes), `segments/from-config`, `segments/[id]/preview`, `segments/[id]/refresh-count`, the `./campaigns` and `./segments` exports, `outcomeError` and `NEEDS_ADMIN_USER` from `lib/admin-outcome.ts` (only those routes used them).
 - **Kept, moved:** the engagement half of the segments module. `getEngagementCounts`, `listEngagementUsers` and `isEngagementSegment` now live in `@laneta/core/admin` (`engagement.ts`). `GET /segments` answers only the engagement counts; `GET /segments/:segment` lists an engagement segment's users and answers 400 `Invalid segment. Must be: active, cooling, dead` for anything else, as laneta-server did. `?type=custom`, saved-segment ids and the write routes come back with `campaign`.
 - **Tests:** core 556 → 465 (campaign and segment suites moved; engagement counts and list tests moved into `admin/engagement.test.ts`), api 493 → 475 (campaign route suite moved; `segments/routes.test.ts` keeps access, counts, list and the 400). `pnpm lint` ✅, core and api `pnpm test` ✅.
-- **Commit:** `d69ca3f`.
+- **Fix:** the moved engagement list test expected the older of two users first with `limit=1`; it passed only when both got the same timestamp. It now searches one user by name (`857d746`, 3 runs ✅).
+- **Commits:** `d69ca3f`, `3c20659` (docs), `857d746`.
 
 ## Implementation
 | Path | Role |
