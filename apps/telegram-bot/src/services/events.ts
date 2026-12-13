@@ -1,4 +1,5 @@
 import { getSports } from "../lib/sports";
+import { logger } from "../logger";
 import type { Odds } from "../lib/competitor-odds";
 import { normalizeEvents, pickOdds } from "./normalizeEvent";
 import type { EventInput } from "./render";
@@ -20,10 +21,24 @@ export async function getSportEvents(botSport: string, days = SPORT_DAYS): Promi
   return events.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
 }
 
-/** The hot games (already ranked by the API), with their odds. */
+/**
+ * The hot games (already ranked by the API), with their odds. The AI ranking can
+ * be slow on a cold cache: when it fails or times out, ask once more without it,
+ * and answer an empty list (not an error) if that fails too.
+ */
 export async function getHotEvents(): Promise<EventInput[]> {
-  const body = await getSports().topEvents({ days: HOT_DAYS, odds: true, ai: true });
-  return normalizeEvents(body.hotGames ?? []);
+  const sports = getSports();
+  try {
+    return normalizeEvents((await sports.topEvents({ days: HOT_DAYS, odds: true, ai: true })).hotGames ?? []);
+  } catch (e) {
+    logger.warn(`[hot] ranked top events failed, retrying without AI: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    return normalizeEvents((await sports.topEvents({ days: HOT_DAYS, odds: true, ai: false })).hotGames ?? []);
+  } catch (e) {
+    logger.error(`[hot] top events unavailable: ${e instanceof Error ? e.message : String(e)}`);
+    return [];
+  }
 }
 
 /** One event's home / draw / away odds. Nulls when the API is unreachable or the event has no main market. */

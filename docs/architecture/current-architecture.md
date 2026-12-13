@@ -134,7 +134,7 @@ Plain Node + TypeScript (`tsx`, `tsc --noEmit`), its own Railway service. Ported
 - **Middleware order:** user upsert (`TelegramUser`) → Redis rate limit (20/min, 60/h per user; fail-open without Redis) → PostHog command event; errors: a "blocked" error sets `isBlocked`, anything else answers a generic message.
 - **Commands:** `/start` (deep link `e_`/`c_`/`cp_` → `area`, click fallback for `clickId`/`network`), `/hot` (top 5), `/futbol` `/basquet` `/tenis` `/box` `/americano` `/beisbol` + English aliases (5 days, 10 per page), `/watchlist`, `/menu`, `/settings`, `/help`, `/stop`, `/privacy`. Persistent keyboard taps are routed to the same handlers.
 - **Callbacks:** `ev:<scope>:<id>` (card), `page:<sport>:<n>`, `wl:<add|rm>:<scope>:<id>` (`TelegramWatchlistItem`), `pr:delete` (deletes the user, unlinks `BotClick`).
-- **Data:** events, hot games and odds are read from `apps/api` over HTTP (`LANETA_API_URL`, `X-API-Key` = `INTERNAL_API_KEY`) in the neutral format of `@laneta/sports`; no vendor code in the bot. Winner's odds are generated deterministically as laneta-server did; affiliate URLs carry `var1`/`var2`/`area`.
+- **Data:** events, hot games and odds are read from `apps/api` over HTTP (`LANETA_API_URL`, `X-API-Key` = `INTERNAL_API_KEY`) in the neutral format of `@laneta/sports`; no vendor code in the bot. Top-events answers are cached 45 s in the bot; the AI-ranked `/hot` request waits up to 45 s and falls back to one request without the ranking, then to "no hot games". `/start` clears `isBlocked`; a card opened from `/hot` saves with scope `hot` and shows "Quitar" when already saved. Winner's odds are generated deterministically as laneta-server did; affiliate URLs carry `var1`/`var2`/`area`.
 - **Uses:** `@laneta/db`, `@laneta/redis`. Env vars below.
 
 ## Packages
@@ -244,7 +244,7 @@ Every query by email must filter on `status`.
 | `CLERK_JWT_KEY` | api | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
-| `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers; also skips the general rate limit |
+| `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers; also skips the general rate limit and the `/api/top-events` limit (`withRateLimit(..., { exemptApiKey: true })`); other route limits still count keyed calls |
 | `RESEND_API_KEY` | api | Resend; without it signup emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
 | `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |
@@ -255,10 +255,10 @@ Every query by email must filter on `status`.
 | `REDIS_URL` | api, redis | Redis for rate limits, the cache (incl. sports answers) and webhook dedup; optional |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `TEST_REDIS_URL` | redis (tests) | Test Redis; must use DB 15 |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_PATH_SECRET`, `TELEGRAM_WEBHOOK_HEADER_SECRET`, `BOT_PUBLIC_URL`, `BOT_AREA_SECRET` | telegram-bot | Bot token, the two webhook secrets, the service's public URL, a shared secret (≥ 8 chars; used for channel short ids) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_PATH_SECRET`, `TELEGRAM_WEBHOOK_HEADER_SECRET`, `BOT_PUBLIC_URL`, `BOT_AREA_SECRET` | telegram-bot | Bot token, the two webhook secrets, the service's public URL, a shared secret (≥ 8 chars; optional, not used yet) |
 | `CALIENTE_AFFILIATE_URL`, `WINNER_TRACKING_URL` | telegram-bot | Bases of the bet buttons |
 | `LANETA_API_URL` | telegram-bot | The API the bot reads events and odds from (needs the `sports` API, merged in #10, deployed) |
-| `INTERNAL_API_KEY` | telegram-bot | Sent as `X-API-Key` (the api's value) so the bot skips the per-IP limit; optional |
+| `INTERNAL_API_KEY` | telegram-bot | Sent as `X-API-Key` (the api's value) so the bot skips the per-IP limits; optional |
 | `ORGANIC_URL`, `SITE_URL` | telegram-bot | Click fallback page, and the site URL for its User-Agent; optional |
 | `POSTHOG_API_KEY`, `POSTHOG_HOST` | telegram-bot | PostHog; optional |
 | `BOT_MODE`, `PORT`, `LOG_LEVEL` | telegram-bot | `longpoll` (default) or `webhook`; port (3003); log level |

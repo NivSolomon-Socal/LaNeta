@@ -71,8 +71,8 @@ describe("watchlist", () => {
     await handleWatchlist(list.ctx);
     expect(list.sent.map((m) => m.text)).toEqual([
       "⭐ Tus partidos guardados",
-      "• Game 1 — futbol\n2026-12-15T03:00:00.000Z",
-      "• Game 3 — futbol\n2026-12-17T03:00:00.000Z",
+      "• Game 1 — futbol\n🕖 lun 14 de dic, 21:00 CST",
+      "• Game 3 — futbol\n🕖 mié 16 de dic, 21:00 CST",
     ]);
     expect(JSON.stringify(list.sent[1]!.options)).toContain("wl:rm:e1");
 

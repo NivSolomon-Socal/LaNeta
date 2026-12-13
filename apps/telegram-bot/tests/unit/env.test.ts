@@ -24,6 +24,10 @@ describe("env schema", () => {
     const { TELEGRAM_BOT_TOKEN: _omit, ...rest } = valid;
     expect(() => envSchema.parse(rest)).toThrow();
   });
+  it("does not need BOT_AREA_SECRET", () => {
+    const { BOT_AREA_SECRET: _omit, ...rest } = valid;
+    expect(envSchema.parse(rest).BOT_AREA_SECRET).toBeUndefined();
+  });
   it("rejects a short BOT_AREA_SECRET", () => {
     expect(() => envSchema.parse({ ...valid, BOT_AREA_SECRET: "short" })).toThrow();
   });

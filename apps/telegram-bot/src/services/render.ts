@@ -31,6 +31,8 @@ export interface RenderCtx {
   now: Date;
   ageSeconds: number;
   isSaved?: boolean;
+  /** "hot" for a card opened from /hot, so a save re-reads the hot list; default: the event's sport. */
+  scope?: string;
 }
 
 export interface RenderedCard {
@@ -97,8 +99,8 @@ export function renderEventCard(ev: EventInput, c: RenderCtx): RenderedCard {
   const calienteUrl = buildAffiliateUrl({ base: c.calienteBase, clickId: c.clickId, network: c.network });
   const winnerUrl = buildAffiliateUrl({ base: c.winnerBase, clickId: c.clickId, network: c.network });
 
-  // The sport is in the save callback so the watchlist can re-fetch the event's name and start time.
-  const saveCallback = `wl:${c.isSaved ? "rm" : "add"}:${ev.sport}:${ev.id}`;
+  // The scope is in the save callback so the watchlist can re-fetch the event's name and start time.
+  const saveCallback = `wl:${c.isSaved ? "rm" : "add"}:${c.scope ?? ev.sport}:${ev.id}`;
 
   const keyboard = new InlineKeyboard()
     .url(t("cta.bet", { provider: "Caliente" }), calienteUrl)

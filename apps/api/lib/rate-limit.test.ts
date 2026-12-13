@@ -106,6 +106,30 @@ describe("withRateLimit (sensitive: 10 per minute)", () => {
     expect(handler).toHaveBeenCalledTimes(10); // the 11th never reaches the route
   });
 
+  it("counts calls with a valid API key unless the route opts out (exemptApiKey)", async () => {
+    vi.stubEnv("INTERNAL_API_KEY", "secret-key");
+    try {
+      for (let i = 0; i < 10; i++) await limited(request({ "x-api-key": "secret-key" }), ctx);
+      expect((await limited(request({ "x-api-key": "secret-key" }), ctx)).status).toBe(429);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not count (or limit) calls with a valid internal API key when exemptApiKey is set", async () => {
+    vi.stubEnv("INTERNAL_API_KEY", "secret-key");
+    const limited = withRateLimit(handler, RATE_LIMITS.sensitive, { exemptApiKey: true });
+    try {
+      for (let i = 0; i < 15; i++) expect((await limited(request({ "x-api-key": "secret-key" }), ctx)).status).toBe(200);
+      expect((await limited(request({ "x-api-key": "wrong" }), ctx)).status).toBe(200); // wrong key: counted (1 of 10)
+      expect(handler).toHaveBeenCalledTimes(16);
+      for (let i = 0; i < 9; i++) await limited(request(), ctx);
+      expect((await limited(request(), ctx)).status).toBe(429); // keyed calls left the budget untouched
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("counts each IP separately", async () => {
     for (let i = 0; i < 10; i++) await limited(request(), ctx);
     expect((await limited(request(), ctx)).status).toBe(429);

@@ -13,7 +13,9 @@ export async function handleStart(ctx: BotContext) {
   const area = derivedAreaFromDeepLink(link);
 
   const user = ctx.state.user;
-  const updates: { area?: string; clickId?: string; network?: string } = {};
+  // /start also brings back a user who sent /stop.
+  const updates: { area?: string; clickId?: string; network?: string; isBlocked?: boolean } = {};
+  if (user.isBlocked) updates.isBlocked = false;
   if (!user.area) updates.area = area;
 
   // A user who came without a tracked link still gets a clickId, so their bet buttons are attributed.

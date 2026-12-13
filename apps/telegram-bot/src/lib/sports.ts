@@ -52,14 +52,18 @@ export interface SportsGateway {
 }
 
 const TIMEOUT_MS = 10_000;
+/** A cold top-events answer with the AI ranking can take ~30 s on the API. */
+const AI_TIMEOUT_MS = 45_000;
+/** How long the bot reuses a top-events answer (the API caches it far longer). */
+const TOP_EVENTS_TTL_MS = 45_000;
 
 export function createHttpSportsGateway(options: { baseUrl: string; apiKey?: string; fetchImpl?: typeof fetch }): SportsGateway {
   const doFetch = options.fetchImpl ?? fetch;
   const base = options.baseUrl.replace(/\/+$/, "");
 
-  async function get<T>(path: string): Promise<T> {
+  async function get<T>(path: string, timeoutMs = TIMEOUT_MS): Promise<T> {
     const response = await doFetch(`${base}${path}`, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: { Accept: "application/json", ...(options.apiKey ? { "X-API-Key": options.apiKey } : {}) },
     });
     if (!response.ok) throw new Error(`Sports API ${path} answered ${response.status}`);
@@ -67,8 +71,34 @@ export function createHttpSportsGateway(options: { baseUrl: string; apiKey?: str
   }
 
   return {
-    topEvents: ({ days, odds, ai }) => get(`/api/top-events?days=${days}&odds=${odds}&ai=${ai}`),
+    topEvents: ({ days, odds, ai }) => get(`/api/top-events?days=${days}&odds=${odds}&ai=${ai}`, ai ? AI_TIMEOUT_MS : TIMEOUT_MS),
     eventMarkets: (eventId) => get(`/api/sports/event/${encodeURIComponent(eventId)}/markets`),
+  };
+}
+
+/**
+ * Reuses top-events answers for a short time, and shares one request between
+ * identical calls made at the same moment: every tap in the bot re-reads a list,
+ * and the API limits how often top events can be asked. Failures are not kept.
+ */
+export function withTopEventsCache(inner: SportsGateway, options: { ttlMs?: number; now?: () => number } = {}): SportsGateway {
+  const ttl = options.ttlMs ?? TOP_EVENTS_TTL_MS;
+  const now = options.now ?? Date.now;
+  const entries = new Map<string, { at: number; body: Promise<TopEventsBody> }>();
+  return {
+    eventMarkets: (eventId) => inner.eventMarkets(eventId),
+    topEvents(query) {
+      const key = `${query.days}:${query.odds}:${query.ai}`;
+      const hit = entries.get(key);
+      if (hit && now() - hit.at < ttl) return hit.body;
+      const body = inner.topEvents(query);
+      const entry = { at: now(), body };
+      entries.set(key, entry);
+      body.catch(() => {
+        if (entries.get(key) === entry) entries.delete(key);
+      });
+      return body;
+    },
   };
 }
 
@@ -76,7 +106,7 @@ let gateway: SportsGateway | undefined;
 
 export function getSports(): SportsGateway {
   const env = getEnv();
-  gateway ??= createHttpSportsGateway({ baseUrl: env.LANETA_API_URL, apiKey: env.INTERNAL_API_KEY });
+  gateway ??= withTopEventsCache(createHttpSportsGateway({ baseUrl: env.LANETA_API_URL, apiKey: env.INTERNAL_API_KEY }));
   return gateway;
 }
 

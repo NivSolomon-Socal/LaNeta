@@ -51,6 +51,7 @@ The bot still lives in `laneta-server/telegram-bot` and imports the old server's
 |---|---|
 | `15a35be` | `apps/telegram-bot` (source, tests, README, `.env.example`), lockfile |
 | `0d92ce9` | Merge of `main` (sports #10): conflict resolution |
+| review fixes | `withRateLimit` gets an opt-in `exemptApiKey`, used by `/api/top-events` (it was limited to 20/min for the whole bot; populate keeps counting keyed calls); 45 s top-events cache and 45 s timeout for the AI-ranked `/hot` with a no-AI fallback; `/start` clears `isBlocked`; hot cards save with scope `hot`, saved games show "Quitar"; watchlist times in Mexico City time; `BOT_AREA_SECRET` optional; README notes that league coverage is the API vendor's |
 
 ## Verification
 - Whole repo on a private test DB (`TEST_DATABASE_URL`): db 2, core 276, api 254, redis 38, telegram-bot 104, all passing.

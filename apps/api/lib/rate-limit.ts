@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { hasValidApiKey } from "./api-key";
 import { getSharedRedisClient, MemoryRateLimiter, RedisRateLimiter, type RateLimiter } from "@laneta/redis";
 
 /**
@@ -198,14 +199,19 @@ type Handler<C> = (req: Request, ctx: C) => Promise<Response>;
 
 /**
  * Per-route limit, counted by the caller's IP (or `options.key`). Wraps any
- * route handler, including one already wrapped with withAuth.
+ * route handler, including one already wrapped with withAuth. With
+ * `exemptApiKey`, internal calls with a valid X-API-Key (the bot, the worker)
+ * are not counted, as in proxy.ts for the general limit: they share one
+ * address, so they would use up each other's limit. Off by default: a route
+ * that an API key can reach (e.g. populate) keeps its limit for keyed calls.
  */
 export function withRateLimit<C>(
   handler: Handler<C>,
   policy: RateLimitPolicy,
-  options: { key?: (req: Request) => string } = {},
+  options: { key?: (req: Request) => string; exemptApiKey?: boolean } = {},
 ): Handler<C> {
   return async (req, ctx) => {
+    if (options.exemptApiKey && hasValidApiKey(req)) return handler(req, ctx);
     const { blocked, headers } = await checkRateLimit(req, policy, options.key ? options.key(req) : ipKey(req));
     if (blocked) return blocked;
     return withHeaders(await handler(req, ctx), headers);

@@ -5,6 +5,7 @@ import { fetchEventOdds, getHotEvents } from "../services/events";
 import { t } from "../i18n";
 import { getEnv } from "../env";
 import { capture } from "../posthog";
+import { isEventSaved } from "../services/watchlist";
 
 const HOT_LIMIT = 5;
 
@@ -41,6 +42,8 @@ export async function renderHotEventDetail(ctx: BotContext, eventId: string) {
     winnerBase: env.WINNER_TRACKING_URL,
     now: new Date(),
     ageSeconds: 60,
+    isSaved: await isEventSaved(user.id, eventId),
+    scope: "hot",
   });
   await ctx.reply(card.text, { reply_markup: card.keyboard, link_preview_options: { is_disabled: true } });
   capture({

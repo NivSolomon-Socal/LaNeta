@@ -50,6 +50,14 @@ describe("/start", () => {
     });
   });
 
+  it("brings back a user who sent /stop", async () => {
+    const user = await createTelegramUser();
+    await prisma.telegramUser.update({ where: { id: user.id }, data: { isBlocked: true } });
+    const blocked = await prisma.telegramUser.findUniqueOrThrow({ where: { id: user.id } });
+    await handleStart(makeCtx(blocked, { match: "" }).ctx);
+    expect((await prisma.telegramUser.findUniqueOrThrow({ where: { id: user.id } })).isBlocked).toBe(false);
+  });
+
   it("still greets, and sets the area, when the click fallback fails", async () => {
     fallback(false);
     const user = await createTelegramUser();

@@ -4,6 +4,7 @@ import { buildEventListKeyboard } from "../services/eventList";
 import { fetchEventOdds, getSportEvents, SPORT_DAYS } from "../services/events";
 import { t } from "../i18n";
 import { getEnv } from "../env";
+import { isEventSaved } from "../services/watchlist";
 
 const PAGE_SIZE = 10;
 
@@ -62,6 +63,7 @@ export async function renderEventDetail(ctx: BotContext, sport: SportCode, event
       winnerBase: env.WINNER_TRACKING_URL,
       now: new Date(),
       ageSeconds: 60,
+      isSaved: await isEventSaved(user.id, eventId),
     },
   );
   await ctx.reply(card.text, { reply_markup: card.keyboard, link_preview_options: { is_disabled: true } });

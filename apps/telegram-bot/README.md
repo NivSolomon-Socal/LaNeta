@@ -20,14 +20,18 @@ pnpm --filter @laneta/telegram-bot dev
 | `/futbol` `/basquet` `/tenis` `/box` `/americano` `/beisbol` (and the English aliases) | Upcoming games of the sport, 10 per page; a tap shows the card |
 | `/watchlist` | Saved games, soonest first, each with a remove button |
 | `/menu` `/settings` `/help` | Keyboard, settings, help |
-| `/stop` | Stops messages (`isBlocked`); `/start` brings them back |
+| `/stop` | Stops messages (`isBlocked`); `/start` brings them back (clears `isBlocked`) |
 | `/privacy` | Deletes the user's data (their bet clicks stay, unlinked) |
 
 A card shows Caliente's odds and Winner's, with the implied win probability, "bet" buttons with the user's `var1` / `var2` / `area` tracking, and a save button. Winner's odds are generated as laneta-server did (`src/lib/competitor-odds.ts`).
 
 ## Where the data comes from
 
-Events, hot games and odds come from the La Neta API (`apps/api`) over HTTP: `GET /api/top-events` and `GET /api/sports/event/:id/markets` (the neutral format of `@laneta/sports`). Set `LANETA_API_URL`, and `INTERNAL_API_KEY` (the API's) so the bot's calls skip its per-IP rate limit. The bot has no vendor code: the API's cache and vendor configuration apply to it.
+Events, hot games and odds come from the La Neta API (`apps/api`) over HTTP: `GET /api/top-events` and `GET /api/sports/event/:id/markets` (the neutral format of `@laneta/sports`). Set `LANETA_API_URL`, and `INTERNAL_API_KEY` (the API's): with it the bot's calls are not counted by the API's per-IP rate limits (the general one and the 20 a minute on top events). The bot has no vendor code: the API's cache and vendor configuration apply to it.
+
+The bot keeps each top-events answer for 45 s and shares one request between identical calls, so taps don't each hit the API. `/hot` waits up to 45 s for the AI-ranked list (cold API cache); if that fails it asks once more without the ranking, and answers "no hot games" if that fails too.
+
+**Which games the lists show** is the API vendor's priority leagues (`leaguesSearched` in a top-events answer), not the old bot's full league table. A league missing from a sport's list (e.g. MLB, the European leagues) has to be added on the API side.
 
 Tennis and box have no events in the priority leagues, so their commands answer "no upcoming games", as in the old bot.
 

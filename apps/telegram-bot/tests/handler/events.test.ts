@@ -3,6 +3,7 @@ import { handleHot, renderHotEventDetail } from "../../src/commands/hot";
 import { renderEventDetail, renderSportPage } from "../../src/commands/sport";
 import { handleEventDetail } from "../../src/callbacks/eventDetail";
 import { handlePagination } from "../../src/callbacks/pagination";
+import { prisma } from "@laneta/db";
 import { setSports } from "../../src/lib/sports";
 import { cleanupTestUsers, createTelegramUser, fakeSports, hotGame, makeCtx, topEvent } from "../helpers";
 
@@ -54,6 +55,19 @@ describe("/hot", () => {
     await renderHotEventDetail(ctx, "e1");
     expect(calls).toContain("markets:e1");
     expect(sent[0]!.text).toContain("1.50 (67%)");
+  });
+
+  it("saves from a hot card through the hot scope, and offers to remove a saved game", async () => {
+    setSports(fakeSports({ top: { hotGames: [hotGame(1)] } }).gateway);
+    const user = await createTelegramUser();
+    const first = makeCtx(user);
+    await renderHotEventDetail(first.ctx, "e1");
+    expect(buttons(first.sent[0]!.options).map((b) => b.callback_data).filter(Boolean)).toEqual(["wl:add:hot:e1"]);
+
+    await prisma.telegramWatchlistItem.create({ data: { telegramUserId: user.id, eventId: "e1", sport: "futbol", eventName: "Game 1", startTime: new Date() } });
+    const again = makeCtx(user);
+    await renderHotEventDetail(again.ctx, "e1");
+    expect(buttons(again.sent[0]!.options).map((b) => b.callback_data).filter(Boolean)).toEqual(["wl:rm:hot:e1"]);
   });
 
   it("answers 'no games' for a hot game that is gone", async () => {

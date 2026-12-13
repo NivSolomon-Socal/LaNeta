@@ -486,6 +486,14 @@ describe("GET /api/top-events: rate limit and time zone spellings", () => {
     expect((await topEvents(from("203.0.113.3"))).status).toBe(200);
   });
 
+  it("calls with the internal API key (the bot) are not counted", async () => {
+    vi.stubEnv("INTERNAL_API_KEY", "bot-key");
+    const keyed = () => new Request("http://localhost/api/top-events", { headers: { "x-real-ip": "203.0.113.5", "x-api-key": "bot-key" } });
+    for (let i = 0; i < 25; i++) expect((await topEvents(keyed())).status).toBe(200);
+    expect((await topEvents(from("203.0.113.5"))).status).toBe(200); // the key's calls left the IP's budget untouched
+    vi.unstubAllEnvs();
+  });
+
   it("a blocked request doesn't reach the provider, whatever time zone it asks for", async () => {
     for (let i = 0; i < 20; i++) await topEvents(from("203.0.113.4"));
     api.topEvents.mockClear();

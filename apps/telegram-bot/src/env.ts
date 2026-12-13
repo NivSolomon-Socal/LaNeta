@@ -5,7 +5,8 @@ export const envSchema = z.object({
   TELEGRAM_WEBHOOK_PATH_SECRET: z.string().min(1),
   TELEGRAM_WEBHOOK_HEADER_SECRET: z.string().min(1),
   BOT_PUBLIC_URL: z.url(),
-  BOT_AREA_SECRET: z.string().min(8),
+  /** Not used by the bot yet. */
+  BOT_AREA_SECRET: z.string().min(8).optional(),
   /** Affiliate URL base for the "Apostar Caliente" buttons. */
   CALIENTE_AFFILIATE_URL: z.url(),
   /** Affiliate URL base for the "Apostar Winner" buttons. */

@@ -95,7 +95,16 @@ describe("the bot", () => {
   it("an API failure is answered with the generic error, not a crash", async () => {
     setSports(fakeSports({ fail: true }).gateway);
     const { calls, handle } = botWithRecorder();
-    await handle(message("/hot"));
+    await handle(message("/futbol"));
     expect(calls.filter((c) => c.method === "sendMessage").map((c) => c.payload.text)).toEqual(["Algo salió mal. Inténtalo en un momento."]);
+  });
+
+  it("/hot with the API down says there are no games (after retrying without the AI ranking)", async () => {
+    const { gateway, calls: apiCalls } = fakeSports({ fail: true });
+    setSports(gateway);
+    const { calls, handle } = botWithRecorder();
+    await handle(message("/hot"));
+    expect(calls.filter((c) => c.method === "sendMessage").map((c) => c.payload.text)).toEqual(["No hay partidos disponibles ahora. Intenta de nuevo en un rato."]);
+    expect(apiCalls).toEqual(["top:7:true:true", "top:7:true:false"]);
   });
 });
