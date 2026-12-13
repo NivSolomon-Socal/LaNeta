@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMENT_MODERATION_JOB, COMMENT_MODERATION_JOB_OPTIONS } from "./moderation";
+vi.mock("./moderation", async (orig) => ({ ...(await orig<typeof import("./moderation")>()), moderateComment: vi.fn(async () => "clean") }));
+vi.mock("@laneta/redis", () => ({ getSharedRedisClient: vi.fn(), waitForRedis: vi.fn(async () => false) }));
+import { moderateComment } from "./moderation";
 import { closeModerationQueue, queueCommentModeration, setModerationQueue } from "./queue";
 
 afterEach(async () => {
@@ -20,6 +23,17 @@ describe("queueCommentModeration", () => {
   it("propagates a queue failure so the effects wrapper can log it", async () => {
     setModerationQueue({ add: async () => { throw new Error("redis down"); }, close: async () => undefined });
     await expect(queueCommentModeration("c1")).rejects.toThrow("redis down");
+  });
+
+  it("moderates in this process when Redis does not answer", async () => {
+    vi.useFakeTimers();
+    const add = vi.fn();
+    setModerationQueue({ add, close: async () => undefined }, {} as never);
+    await expect(queueCommentModeration("c9")).resolves.toEqual({ queued: false });
+    expect(add).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(COMMENT_MODERATION_JOB_OPTIONS.delay);
+    expect(moderateComment).toHaveBeenCalledWith("c9");
+    vi.useRealTimers();
   });
 
   it("closes the queue it was given", async () => {
