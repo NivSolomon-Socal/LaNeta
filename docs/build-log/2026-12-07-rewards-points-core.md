@@ -7,8 +7,8 @@
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `3c56733` merge main in (sports #10) |
-| **Tests** | db 2, redis 38, sports 269, core 455, api 428, all passing (2026-12-13, after merging `main`) |
+| **Last logged commit** | `46cf12d` rewards-points-core: admin rewards - audit log rows, write rate limit, idempotent bonus, bonus limits |
+| **Tests** | db 2, redis 38, sports 269, core 488, api 444, all passing (2026-12-13) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -105,9 +105,10 @@ Old code (legacy map plus reading the files):
 - Claims: list by status (default `claimed`), station, user, `claimedAt` range, sort and pages (≤ 200), with station, user and the raw Tremendous order.
 - Social claims: `verified` awards `social_follow` (dedup `social_follow:<userId>:<platform>`, description `Followed on <platform>`) through `awardPointsInTx`, in the same transaction as the status change.
 - Post submissions: only a still-`pending` row is reviewed (conditional update); `approved` awards `upload_post` (dedup `upload_post:<userId>`, the URLs in metadata, `Post about Laneta approved`).
-- Bonus: `awardBonusPoints` writes a `bonus` transaction (`metadata.awardedBy`), raises the total and unlocks stations, under `lockUserPoints`; only for an `ACTIVE` user.
+- Bonus: `awardBonusPoints` writes a `bonus` transaction (`metadata.awardedBy`), raises the total and unlocks stations, under `lockUserPoints`; only for an `ACTIVE` user. The reason (`description`) is required and one bonus is at most 10,000 points. With the `Idempotency-Key` header (or `idempotencyKey` in the body; 1-100 letters, digits or `_.:-`) the transaction's `dedupKey` is `bonus:<userId>:<key>`: a repeat of the same bonus answers 200 with the first one (header `Idempotent-Replayed: true`) and adds nothing; the same key with other points or another reason is 409.
 - Stats and users: as laneta-server, points as numbers.
-- Audit: every write calls a `RewardsAudit` hook inside its transaction, with laneta-server's action names (`rewards.task.update`, `rewards.station.create|update|delete`, `rewards.social_claim.<status>`, `rewards.post_submission.<status>`, `rewards.bonus`). The API passes a no-op until admin-core (#33) merges; then `recordAdminAction(tx, adminActor(req, auth), action)`.
+- Audit: every write calls a `RewardsAudit` inside its transaction, with laneta-server's action names (`rewards.task.update`, `rewards.station.create|update|delete`, `rewards.social_claim.<status>`, `rewards.post_submission.<status>`, `rewards.bonus`). The API passes `auditLogWriter`, which writes one `AuditLog` row (admin id, request IP from `X-Real-IP`, action, target, details) in the same transaction: the change and its row commit or roll back together. Same table and columns as admin-core's `recordAdminAction`, so the admin audit log shows these rows once admin-core (#33) is back.
+- Rate limit: writes (every method except GET and HEAD) are limited to 10 a minute per admin (`sensitive` policy, key `user:<id>`, shared with the other admin actions), answered 429 with `Retry-After`; reads keep the general limit.
 
 ### Changes from laneta-server
 - Awards and claims are race-free; a dedup collision is a skip.
@@ -142,10 +143,19 @@ Old code (legacy map plus reading the files):
 - Public exports trimmed to what callers use (2026-12-07).
 - Social tasks left out of this branch for a later one (2026-12-07). Undone by the user on 2026-12-09: they were built on `rewards-social` and merged in, for one review.
 - Genius: the oldest `ACTIVE` user wins when two share a click id (laneta-server took any); the secret is hashed before comparing so its length doesn't leak (2026-12-09).
-- Admin rewards: the new 400/404/409 messages; the audit hook (no-op until #33); claims `?format=csv` left for #33's CSV helper; a separate `lib/rewards-admin.ts` so it doesn't conflict with admin-core's `lib/admin.ts`; points accepted as numbers or numeric strings, rounded to 2 decimals, at most 1,000,000 (2026-12-09).
+- Admin rewards: the new 400/404/409 messages; the audit rows (a first version left it a no-op until #33); claims `?format=csv` left for #33's CSV helper; a separate `lib/rewards-admin.ts` so it doesn't conflict with admin-core's `lib/admin.ts`; points accepted as numbers or numeric strings, rounded to 2 decimals, at most 1,000,000 (2026-12-09).
 - Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+
+### 2026-12-13: admin rewards - audit rows, write rate limit, idempotent bonus, bonus limits
+- **Why:** a review of the 14 admin routes against best practice found four gaps: the audit hook was a no-op, writes had only the general rate limit while the other admin actions use the `sensitive` one, `POST /bonus` could award twice on a double click or retry, and a bonus needed no reason and could be up to 1,000,000 points. **Asked by:** the user ("fix all of the gaps").
+- **Changed:** (1) every admin rewards write records an `AuditLog` row in its transaction (`auditLogWriter`); (2) writes are limited to 10 a minute per admin; (3) `POST /bonus` accepts an idempotency key; (4) `POST /bonus` requires `description` (400 "description is required"; the old admin app always sent one) and allows at most 10,000 points per bonus (400 "points must be at most 10000 per bonus"; the biggest station asks for 10,000). Design rewritten.
+- **Commits:** `46cf12d` rewards-points-core: admin rewards - audit log rows, write rate limit, idempotent bonus, bonus limits
+- **Files:** `packages/core/src/rewards/audit.ts`, `admin.ts` (`awardBonusPoints`), `admin-validation.ts` (`validateBonus`, `MAX_BONUS_POINTS`), `apps/api/lib/rewards-admin.ts`, `apps/api/app/api/admin/rewards/bonus/route.ts`, tests.
+- **Tests:** core 455 → 488 and api 428 → 444 on the merged branch (+ the audit writer, idempotent bonus including 5 in parallel, the key conflict, the validators, the audit rows through the routes, the 429 after 10 writes with reads and other admins unaffected).
+- **Checked:** type-check, build and all tests pass (sports 269, db 2, redis 38, core 488, api 444).
+
 ### 2026-12-10: referral pays on onboarding completion instead of the first deposit
 - **Why:** a first deposit needs the Genius postback and a `clickId`, so organic referees never qualified and the wait was long. **Asked by:** the user ("pay after signup + onboarding completion", then "go ahead with your recommendations"); spec `docs/specs/referral-pay-on-onboarding.md` supersedes `referral-pay-on-first-deposit.md`.
 - **Changed:** `awardReferrerInTx` requires `onboardingCompleted` and pays with `trigger: "onboarding"`; `completeOnboarding` calls it in its transaction; `payReferrerForDeposit` removed from `creditGeniusConversion`; the onboarding route repeats the payout on an already-completed retry. Decisions: onboarding alone is the signal, no retroactive payout when the task is switched on, no per-referrer cap (an abuse risk: the phone is not verified).
@@ -326,5 +336,5 @@ Old code (legacy map plus reading the files):
 - Points scale: tasks give 0.01–50 points while the first station needs 100 (kept from laneta-server).
 - `telegram-join` success (200 with points) has no route test: the seeded task is inactive and tests don't change seeded tasks; `awardPoints` itself is tested in core.
 - Genius postbacks still go to laneta-server until the switch-over (Ops 4); not tried with a real Genius postback yet.
-- Admin rewards follow-ups: wire the audit hook to `recordAdminAction` when #33 merges; claims `?format=csv` with #33's CSV helper; Tremendous order display fields and the 11 payout routes (`tremendous` branch, built on an older #32); the `rewards:post_submission_reviewed` socket (worker).
+- Admin rewards follow-ups: use admin-core's `recordAdminAction` instead of `auditLogWriter` when #33 is back (optional: same table); claims `?format=csv` with #33's CSV helper; Tremendous order display fields and the 11 payout routes (`tremendous` branch, built on an older #32); the `rewards:post_submission_reviewed` socket (worker).
 - Shared-file overlap with open PRs: `packages/core/package.json` (#28), `MIGRATION.md`, the architecture doc and the build-log index.
