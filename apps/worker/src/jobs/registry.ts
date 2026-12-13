@@ -4,6 +4,7 @@ import { campaignStepsJob } from "./campaign-steps";
 import type { CronJob } from "./cron";
 import { emailConsumer } from "./email";
 import { hotGameAlertsJob } from "./hot-game-alerts";
+import { moderationConsumer } from "./moderation";
 import { oddsWatchlistJob } from "./odds-watchlist";
 import type { QueueConsumer } from "./queues";
 
@@ -14,7 +15,7 @@ import type { QueueConsumer } from "./queues";
  *   { name: "tremendous-stuck-orders", schedule: "*\/30 * * * *", run: () => recoverStuckOrders() }
  *
  * Still in laneta-server: digestScheduler (suppression),
- * tremendousStuckOrderScheduler; the comment-moderation consumer. (topEventsScheduler:
+ * tremendousStuckOrderScheduler. (topEventsScheduler:
  * its AI selection moved to the sports service; its alerts are hot-game-alerts.
  * oddsWatchlistScheduler is odds-watchlist.)
  * (dailyStatsSnapshot is not ported: daily stats were removed from the new system.)
@@ -39,4 +40,6 @@ export const queueConsumers: QueueConsumer<any, any>[] = [
   // Campaigns (@laneta/core/campaigns): step fan-out, then one email per recipient.
   campaignStartConsumer(),
   campaignEmailConsumer(),
+  // AI check of new comments, queued by @laneta/core/comments (needs OPENAI_API_KEY; without it jobs are skipped).
+  moderationConsumer(),
 ];
