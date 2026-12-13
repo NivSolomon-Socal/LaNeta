@@ -97,7 +97,7 @@ describe("sendStep", () => {
     for (const r of recipients) {
       expect(r.status).toBe("queued");
       expect(r.campaignStepId).toBe(steps[0]!.id);
-      expect(r.emailLog).toMatchObject({ status: "queued", campaignId: campaign.id, campaignStepId: steps[0]!.id, recipient: r.email });
+      expect(r.emailLog).toMatchObject({ status: "queued", campaignId: campaign.id, campaignStepId: steps[0]!.id });
       expect(r.paramsSnapshot).toMatchObject({ email: r.email, userId: r.userId, language: "spanish" });
     }
     expect(jobs).toHaveLength(2);
@@ -363,7 +363,7 @@ describe("recordRecipientResult", () => {
     const u = await fx.makeUser();
     const { campaign } = await seed([u.email], []);
     await db.campaign.update({ where: { id: campaign.id }, data: { status: "sending" } });
-    const log = await db.emailLog.create({ data: { userId: u.id, subject: "s", recipient: u.email, campaignId: campaign.id } });
+    const log = await db.emailLog.create({ data: { userId: u.id, subject: "s", campaignId: campaign.id } });
     await db.campaignRecipient.create({ data: { campaignId: campaign.id, email: u.email, userId: u.id, emailLogId: log.id, status: "queued" } });
     await recordRecipientResult(log.id, "sent", null, db);
     expect((await db.campaign.findUniqueOrThrow({ where: { id: campaign.id } })).status).toBe("sent");

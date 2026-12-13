@@ -34,7 +34,7 @@ async function makeLogs(token: string, rows: { status: EmailStatus; openedAt?: D
   clerkIds.push(clerkId);
   const user = await db.user.create({ data: { clerkId, email: `${token}-${clerkId}@example.com`, preferences: { create: {} } } });
   for (const row of rows) {
-    await db.emailLog.create({ data: { userId: user.id, subject: `subj ${token}`, recipient: user.email, ...row } });
+    await db.emailLog.create({ data: { userId: user.id, subject: `subj ${token}`, ...row } });
   }
   return user;
 }
@@ -87,7 +87,7 @@ describe("listEmailLogs", () => {
     expect((await list("days=1")).total).toBe(3);
 
     const csv = emailLogsCsv(all.logs).split("\n");
-    expect(csv[0]).toBe("id,recipient,subject,status,sentAt,deliveredAt,openedAt,clickedAt,errorMessage,userId,userEmail,createdAt");
+    expect(csv[0]).toBe("id,subject,status,sentAt,deliveredAt,openedAt,clickedAt,errorMessage,userId,userEmail,createdAt");
     expect(csv).toHaveLength(4);
   });
 });

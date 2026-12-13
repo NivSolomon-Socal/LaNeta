@@ -69,7 +69,7 @@ describe("POST /email/suppress", () => {
     const admin = await signIn();
     const dead = await createTestUser();
     await testDb.emailLog.create({
-      data: { userId: dead.id, subject: "s", recipient: dead.email, status: "delivered", deliveredAt: new Date(Date.now() - 5 * 86_400_000), createdAt: new Date(Date.now() - 5 * 86_400_000) },
+      data: { userId: dead.id, subject: "s", status: "delivered", deliveredAt: new Date(Date.now() - 5 * 86_400_000), createdAt: new Date(Date.now() - 5 * 86_400_000) },
     });
     const res = await suppress.POST(req("/admin/email/suppress", { method: "POST" }), routeCtx);
     const body = (await res.json()) as { success: boolean; suppressed: number };
@@ -129,7 +129,7 @@ describe("GET /email/stats and /email/logs", () => {
     await signIn();
     const u = await createTestUser();
     const subject = `route-${u.id}`;
-    await testDb.emailLog.create({ data: { userId: u.id, subject, recipient: u.email, status: "sent" } });
+    await testDb.emailLog.create({ data: { userId: u.id, subject, status: "sent" } });
     const json = (await (await logs.GET(req(`/admin/email/logs?search=${subject}`), routeCtx)).json()) as { total: number; logs: { subject: string }[] };
     expect(json).toMatchObject({ total: 1, page: 1, limit: 20, totalPages: 1, logs: [{ subject }] });
 

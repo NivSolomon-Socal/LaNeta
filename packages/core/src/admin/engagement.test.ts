@@ -17,7 +17,7 @@ async function makeUser(token: string, mail?: { status?: EmailStatus; openedAt?:
   });
   if (mail) {
     await db.emailLog.create({
-      data: { userId: user.id, subject: "s", recipient: user.email, status: mail.status ?? "delivered", ...mail },
+      data: { userId: user.id, subject: "s", status: mail.status ?? "delivered", ...mail },
     });
   }
   return user;

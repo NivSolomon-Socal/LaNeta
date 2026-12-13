@@ -99,9 +99,12 @@ export async function getEmailStats(params: URLSearchParams, db: PrismaClient = 
 }
 
 const STATUSES = ["queued", "sent", "delivered", "bounced", "complained", "failed"] as const satisfies readonly EmailStatus[];
-const SORTABLE = ["createdAt", "sentAt", "deliveredAt", "openedAt", "recipient", "status"] as const;
+const SORTABLE = ["createdAt", "sentAt", "deliveredAt", "openedAt", "status"] as const;
 
-/** GET /api/admin/email/logs: filters status (list), search (recipient/subject), from/to/days; sort; paging. */
+/**
+ * GET /api/admin/email/logs: filters status (list), search (the user's email or the subject; EmailLog
+ * no longer stores the recipient address), from/to/days; sort; paging.
+ */
 export async function listEmailLogs(params: URLSearchParams, db: PrismaClient = prisma) {
   const { page, limit } = parseAdminPaging(params);
   const where: Prisma.EmailLogWhereInput = {};
@@ -112,7 +115,7 @@ export async function listEmailLogs(params: URLSearchParams, db: PrismaClient = 
   const search = params.get("search");
   if (search) {
     where.OR = [
-      { recipient: { contains: search, mode: "insensitive" } },
+      { user: { email: { contains: search, mode: "insensitive" } } },
       { subject: { contains: search, mode: "insensitive" } },
     ];
   }
@@ -128,7 +131,6 @@ export async function listEmailLogs(params: URLSearchParams, db: PrismaClient = 
       select: {
         id: true,
         subject: true,
-        recipient: true,
         status: true,
         sentAt: true,
         deliveredAt: true,
@@ -148,7 +150,7 @@ export async function listEmailLogs(params: URLSearchParams, db: PrismaClient = 
 type EmailLogRow = Awaited<ReturnType<typeof listEmailLogs>>["logs"][number];
 
 const EMAIL_LOGS_CSV: CsvColumn<EmailLogRow>[] = [
-  ...(["id", "recipient", "subject", "status", "sentAt", "deliveredAt", "openedAt", "clickedAt", "errorMessage"] as const).map(
+  ...(["id", "subject", "status", "sentAt", "deliveredAt", "openedAt", "clickedAt", "errorMessage"] as const).map(
     (key): CsvColumn<EmailLogRow> => ({ label: key, value: (l) => l[key] }),
   ),
   { label: "userId", value: (l) => l.user?.id },

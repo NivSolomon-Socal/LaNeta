@@ -123,7 +123,6 @@ export async function enqueueStep(
           campaignId: step.campaignId,
           campaignStepId: step.id,
           subject,
-          recipient: recipient.email,
           status: "queued",
         });
         links.push({ recipientId: recipient.id, emailLogId });
