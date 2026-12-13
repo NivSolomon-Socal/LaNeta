@@ -7,8 +7,8 @@
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `03c5858` docs and Postman collection for the review fixes |
-| **Tests** | db 2, redis 38, sports 269, core 344, api 414, all passing (2026-12-13, after the review fixes) |
+| **Last logged commit** | `73e3f12` merge main in (worker #34) |
+| **Tests** | db 2, redis 40, sports 269, worker 100, core 408, api 414, all passing (2026-12-13, after merging `main` with worker #34) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
 ## Why
@@ -102,6 +102,12 @@ The user approved all 4 on 2026-12-07. Added on 2026-12-13 (approved by the user
 - The expired-item cleanup on GET stays fire-and-forget. The API is a long-running Node server on Railway, so it finishes after the response. (2026-12-07)
 
 ## Changelog
+
+### 2026-12-13: `main` merged in (worker #34)
+- **What:** `origin/main` (`d377124`, worker #34 merged) merged into the branch. **Who asked:** the user ("resolve conflicts").
+- **Conflicts (docs and exports only, no code):** `MIGRATION.md` (kept this branch's Watchlist row, took main's odds-movement alerts row; the row now says the job came from #34), `docs/architecture/current-architecture.md` (took main's worker, realtime, email-queue, hot-games and env content and added back the watchlist routes, the `@laneta/core/watchlist` module, CORS and `ALLOWED_ORIGINS`), `packages/core/package.json` (all exports kept: `./realtime`, `./email-queue`, `./hot-games`, `./watchlist`).
+- **Commits:** `73e3f12` (merge).
+- **Checked:** `pnpm lint`, `test`, `build` for the whole repo pass: db 2, redis 40, sports 269, worker 100 (32 skipped), core 408 (3 skipped), api 414. The skipped tests are the worker's and core's own; they are not watchlist tests.
 
 ### 2026-12-13: review fixes (limit, input checks, CORS)
 - **Why:** a parity review against `laneta-server/routes/watchlist.js` found 5 points. **Asked by:** the user ("fix 1-5 and run tests", then "cors in #28").
@@ -204,6 +210,8 @@ Commits:
 - `8a8b3bc` 2026-12-13 watchlist: review fixes - limit counts upcoming events, input checks, already-started events refused
 - `0f74a16` 2026-12-13 watchlist: CORS for apps/api (ALLOWED_ORIGINS), preflight before the rate limit
 - `03c5858` 2026-12-13 watchlist: docs and Postman collection for the review fixes
+- `7b92d0f` 2026-12-13 watchlist: build log - correct the docs commit hash
+- `73e3f12` 2026-12-13 watchlist: merge main in (worker #34)
 
 ## Verification
 `/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08, last at `ddd457f`): type-check and build clean, db 2, redis 38, core 308, api 271 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
