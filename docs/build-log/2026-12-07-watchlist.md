@@ -7,7 +7,7 @@
 | **PR** | [#28](https://github.com/NivSolomon-Socal/LaNeta/pull/28) → `main` |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `124516f` docs and Postman collection for the review fixes |
+| **Last logged commit** | `03c5858` docs and Postman collection for the review fixes |
 | **Tests** | db 2, redis 38, sports 269, core 344, api 414, all passing (2026-12-13, after the review fixes) |
 | **Depends on** | auth (#3, `withAuth`), db (#2, `WatchlistItem` model) |
 
@@ -111,7 +111,7 @@ The user approved all 4 on 2026-12-07. Added on 2026-12-13 (approved by the user
 - **Decoding of `%`:** checked in the source, not changed: Next 16.4.6's route matcher runs `decodeURIComponent` once on each path segment (`shared/lib/router/utils/route-matcher.js`), as the handlers assume. The route test with `Más de 50% posesión` passes decoded params, as Next does.
 - **Postman:** the two requests that added events in the past now expect 400 and the cleanup requests are gone; 4 validation requests added (86 requests). Not run: needs a server and a Clerk token.
 - **Checked:** after `pnpm install --frozen-lockfile` and `prisma generate`: `pnpm lint`, `test` and `build` for the whole repo pass (db 2, redis 38, sports 269, core 344, api 414).
-- **Commits:** `8a8b3bc` review fixes, `0f74a16` CORS, `124516f` docs and Postman
+- **Commits:** `8a8b3bc` review fixes, `0f74a16` CORS, `03c5858` docs and Postman
 - **Files:** `packages/core/src/watchlist/{validation,service,index}.ts` and tests, `apps/api/app/api/watchlist/route.ts` and test, `apps/api/lib/cors.ts` and test, `apps/api/proxy.ts` and test, `e2e/postman/generate-watchlist.mjs` and the generated collection.
 
 ### 2026-12-08: main merged in again (#7 user-profile)
@@ -203,7 +203,7 @@ Commits:
 - `a242128` 2026-12-08 watchlist: expired-item cleanup skips a selection re-added in the meantime
 - `8a8b3bc` 2026-12-13 watchlist: review fixes - limit counts upcoming events, input checks, already-started events refused
 - `0f74a16` 2026-12-13 watchlist: CORS for apps/api (ALLOWED_ORIGINS), preflight before the rate limit
-- `124516f` 2026-12-13 watchlist: docs and Postman collection for the review fixes
+- `03c5858` 2026-12-13 watchlist: docs and Postman collection for the review fixes
 
 ## Verification
 `/verify` on 2026-12-07 passed: db 2, core 153, api 101 tests; type-check and build clean. After `main` was merged in (2026-12-08, last at `ddd457f`): type-check and build clean, db 2, redis 38, core 308, api 271 tests pass. Newman (85 requests, 104 assertions) passes; see the Changelog. The k6 load test that was added here was removed.
