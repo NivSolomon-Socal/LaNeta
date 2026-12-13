@@ -6,9 +6,9 @@
 | **Branch** | `tremendous` (created from `tremendous-core`, which holds the core's first commits and stays until the user decides to delete it) |
 | **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `main`, ready for review (was a draft → `rewards-points-core` until 2026-12-09) |
 | **Dates** | started 2026-12-09 |
-| **Last updated** | 2026-12-09 |
-| **Last logged commit** | `f04cafb` tremendous: architecture, MIGRATION.md and build-log index - on main, not stacked |
-| **Tests** | db 2, redis 38, core 425, api 313 (2026-12-09, on `main`) |
+| **Last updated** | 2026-12-13 |
+| **Last logged commit** | `707b940` tremendous: reward-delivered email log without the recipient |
+| **Tests** | db 2, redis 38, sports 269, core 454, api 445, all passing (2026-12-13, after merging `main`) |
 | **Depends on** | db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete), email (Resend sender): all on `main`. In production, claims come from rewards-points-core's claim route (#32); the code doesn't need it |
 | **Stacked on** | was stacked on `rewards-points-core` (#32); rebuilt on `main` 2026-12-09 |
 
@@ -227,6 +227,12 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - **Tests:** core 398 → 523 (125 new in `src/tremendous`: mappers 30, client 15, orders 53, webhook 27); api 296 unchanged.
 - **Checked:** `pnpm lint` and `pnpm test` in every workspace, green (2026-12-09).
 
+### 2026-12-13: `main` merged in (sports #10)
+- **What:** `origin/main` (`37269e8`, sports #10) merged into the branch. **Who asked:** the user ("update main version & resolve conflicts in all of the branches").
+- **Conflicts:** `apps/api/.env.example` (sports and Tremendous blocks both kept), `docs/architecture/current-architecture.md` (sports and Tremendous rows combined). After the merge, 7 `core` tests failed: `main` dropped `EmailLog.recipient` (migration `20261210100000_remove_email_log_recipient`), and `sendRewardDeliveredEmail` still wrote it; `707b940` removes the field from the log row and from the test, as `main` did for its emails.
+- **Commits:** `0234e1d` (merge), `707b940` (fix).
+- **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 454, api 445, all passing.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -241,6 +247,8 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 | `apps/api/app/api/webhooks/tremendous/route.ts` | Webhook route |
 | `apps/api/app/api/admin/rewards/**/route.ts`, `apps/api/lib/tremendous-admin.ts` | Admin routes and their wrapper |
 | `packages/core/src/tremendous/*.test.ts`, `test-utils.ts`, `apps/api/test/tremendous.ts`, route tests | Tests |
+| `0234e1d` | Merge of `main` (sports #10): conflict resolution |
+| `707b940` | `reward-delivered.ts`: no `recipient` in the `EmailLog` row (column dropped on `main`) |
 - Commits, oldest first:
   - `c483cba` 2026-12-09 tremendous-core: @laneta/core/tremendous - client, order service, webhook handling
   - `6c33e64` 2026-12-09 tremendous-core: build log - first version
