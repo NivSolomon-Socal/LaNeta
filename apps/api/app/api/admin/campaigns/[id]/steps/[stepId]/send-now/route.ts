@@ -1,4 +1,4 @@
-import { sendStepNow } from "@laneta/core/campaigns";
+import { sendStepNow, CampaignQueueUnavailableError } from "@laneta/core/campaigns";
 import { ADMIN_ROLES, adminActor, withAdminRateLimit } from "@/lib/admin";
 import { outcomeError, routeParam } from "@/lib/admin-outcome";
 import { withRole } from "@/lib/auth";
@@ -21,6 +21,7 @@ export const POST = withRole(
       if (result.status !== "ok") return jsonError(500, "Failed to send step");
       return Response.json({ success: true, created: result.created, enqueued: result.enqueued });
     } catch (error) {
+      if (error instanceof CampaignQueueUnavailableError) return jsonError(503, error.message);
       console.error("[admin/campaigns/:id/steps/:stepId/send-now] failed:", error);
       return jsonError(500, "Failed to send step");
     }

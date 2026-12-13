@@ -14,6 +14,9 @@ vi.mock("@laneta/core/email", async (importOriginal) => {
   return { ...actual, resendSender: () => ({ send: resendSend }) };
 });
 
+const { runStepFanOut, setCampaignDispatcher } = await import("@laneta/core/campaigns");
+/** No Redis here: the campaign queues only record (removing a job "removes" it). */
+const recordingQueues = { startStep: async () => {}, enqueueRecipients: async () => {}, removeRecipientJobs: async (ids: string[]) => ids.length };
 const campaigns = await import("./route");
 const templates = await import("./templates/list/route");
 const fromTemplate = await import("./from-template/route");
@@ -65,9 +68,11 @@ beforeEach(() => {
   verifyToken.mockReset();
   resendSend.mockReset();
   setRateLimiter(new MemoryRateLimiter());
+  setCampaignDispatcher(recordingQueues);
 });
 afterEach(async () => {
   setRateLimiter(undefined);
+  setCampaignDispatcher();
   const ids = adminIds.splice(0);
   await testDb.auditLog.deleteMany({ where: { adminId: { in: ids } } });
   await testDb.campaign.deleteMany({ where: { createdById: { in: ids } } });
@@ -215,13 +220,26 @@ describe("preview and test", () => {
 });
 
 describe("send, schedule, cancel", () => {
-  it("send creates queued recipients (default dispatcher), then cancel closes it", async () => {
+  it("without Redis, send answers 503 and the campaign stays a draft", async () => {
+    await signIn();
+    const target = await createTestUser();
+    const c = await makeCampaign([target.email]);
+    setCampaignDispatcher(); // the default: BullMQ on REDIS_URL, which tests don't set
+    const res = await send.POST(post("/x"), idCtx(c.id));
+    expect(res.status).toBe(503);
+    expect(await json(res)).toEqual({ success: false, error: "Campaign sending needs Redis (REDIS_URL is not set)" });
+    expect(await json(await campaign.GET(req("/x"), idCtx(c.id)))).toMatchObject({ status: "draft" });
+  });
+
+  it("send claims the step (the worker's fan-out creates queued recipients), then cancel closes it", async () => {
     await signIn();
     const target = await createTestUser();
     const c = await makeCampaign([target.email]);
 
     const sent = await send.POST(post("/x"), idCtx(c.id));
     expect(await json(sent)).toEqual({ success: true, recipientsCreated: 1, enqueued: 1 });
+    const [first] = (await json(await steps.GET(req("/x"), idCtx(c.id)))).items;
+    await runStepFanOut(first.id);
     const again = await send.POST(post("/x"), idCtx(c.id));
     expect(again.status).toBe(409);
     expect(await json(again)).toEqual({ success: false, error: "Cannot send step in status sending" });
@@ -236,7 +254,7 @@ describe("send, schedule, cancel", () => {
     expect((await stats.GET(req("/x"), idCtx(NOBODY))).status).toBe(404);
 
     const cancelled = await cancel.POST(post("/x"), idCtx(c.id));
-    expect(await json(cancelled)).toEqual({ success: true, drained: 0 });
+    expect(await json(cancelled)).toEqual({ success: true, drained: 1 });
     const again2 = await cancel.POST(post("/x"), idCtx(c.id));
     expect(again2.status).toBe(409);
     expect(await json(again2)).toEqual({ success: false, error: "Cannot cancel campaign in status canceled" });
@@ -306,7 +324,9 @@ describe("steps", () => {
     expect(await json(relSched)).toEqual({ success: false, error: "Only absolute-trigger steps can be scheduled directly" });
 
     setRateLimiter(new MemoryRateLimiter()); // the admin limit is 10 changes a minute
-    const order = [third.id, second.id, first.id];
+    const order = [second.id, first.id, third.id];
+    const relFirst = await reorder.POST(post("/x", { stepIds: [third.id, second.id, first.id] }), idCtx(c.id));
+    expect(await json(relFirst)).toEqual({ success: false, error: "Step 1 must have an absolute trigger" });
     const bad = await reorder.POST(post("/x", { stepIds: [first.id] }), idCtx(c.id));
     expect(await json(bad)).toEqual({ success: false, error: "stepIds must contain all 3 step(s) of the campaign" });
     expect(await json(await reorder.POST(post("/x", { stepIds: order }), idCtx(c.id)))).toEqual({ success: true });
@@ -319,6 +339,9 @@ describe("steps", () => {
     expect(await json(tst)).toEqual({ success: true, resendId: "re_s" });
     expect(resendSend.mock.calls[0]![0].tags).toContainEqual({ name: "campaign_step_id", value: second.id });
 
+    const followed = await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, second.id));
+    expect(await json(followed)).toEqual({ success: false, error: "1 step(s) follow this step; change or delete them first" });
+    await step.PATCH(req("/x", { method: "PATCH", body: { triggerType: "absolute" } }), idCtx(c.id, third.id));
     const del = await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, second.id));
     expect(await json(del)).toEqual({ success: true });
     expect((await json(await steps.GET(req("/x"), idCtx(c.id)))).items.map((s: { ordinal: number }) => s.ordinal)).toEqual([1, 2]);
@@ -339,7 +362,8 @@ describe("steps", () => {
     expect(await json(await stepSendNow.POST(post("/x"), idCtx(c.id, first.id)))).toEqual({ success: true, created: 1, enqueued: 1 });
     expect((await stepSendNow.POST(post("/x"), idCtx(c.id, NOBODY))).status).toBe(404);
 
-    expect(await json(await stepCancel.POST(post("/x"), idCtx(c.id, first.id)))).toEqual({ success: true, drained: 0 });
+    expect(await json(await stepCancel.POST(post("/x"), idCtx(c.id, first.id)))).toEqual({ success: true, drained: 0 }); // fan-out not run: nothing queued
+    expect(await json(await step.GET(req("/x"), idCtx(c.id, rel.id)))).toMatchObject({ status: "canceled" }); // it followed the canceled step
     const twice = await stepCancel.POST(post("/x"), idCtx(c.id, first.id));
     expect(twice.status).toBe(409);
     expect(await json(twice)).toEqual({ success: false, error: "Cannot cancel step in status canceled" });

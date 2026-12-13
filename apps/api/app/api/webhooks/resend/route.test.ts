@@ -190,6 +190,31 @@ describe("POST /api/webhooks/resend — events", () => {
   });
 });
 
+describe("POST /api/webhooks/resend — campaign counters", () => {
+  it("moves the campaign recipient forward and counts once; a late or repeated event changes nothing", async () => {
+    const { user, log, resendId } = await newLog();
+    const campaign = await testDb.campaign.create({
+      data: { name: "c", subject: "s", html: "h", audienceType: "email_list", audienceConfig: { emails: [user.email] }, createdById: user.id, status: "sending" },
+    });
+    const step = await testDb.campaignStep.create({ data: { campaignId: campaign.id, ordinal: 1, subject: "s", html: "h", status: "sending", totalRecipients: 2 } });
+    await testDb.emailLog.update({ where: { id: log.id }, data: { campaignId: campaign.id, campaignStepId: step.id } });
+    const recipient = await testDb.campaignRecipient.create({
+      data: { campaignId: campaign.id, campaignStepId: step.id, userId: user.id, email: user.email, status: "sent", emailLogId: log.id },
+    });
+    // a second recipient still queued, so the step stays open
+    await testDb.campaignRecipient.create({ data: { campaignId: campaign.id, campaignStepId: step.id, email: `other-${randomUUID()}@example.com`, status: "queued" } });
+    await testDb.campaignStep.update({ where: { id: step.id }, data: { sentCount: 1 } });
+
+    expect((await POST(signedRequest(emailEvent("email.clicked", resendId)))).status).toBe(200); // the click came first
+    expect((await POST(signedRequest(emailEvent("email.delivered", resendId)))).status).toBe(200);
+    expect((await POST(signedRequest(emailEvent("email.opened", resendId)))).status).toBe(200);
+    expect((await testDb.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).status).toBe("clicked");
+    expect(await testDb.campaignStep.findUniqueOrThrow({ where: { id: step.id } })).toMatchObject({ sentCount: 1, deliveredCount: 1, openedCount: 1, clickedCount: 1 });
+    expect(await testDb.campaign.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({ deliveredCount: 1, openedCount: 1, clickedCount: 1 });
+    await testDb.campaign.delete({ where: { id: campaign.id } });
+  });
+});
+
 describe("POST /api/webhooks/resend — dedup by svix-id", () => {
   const suppressed = { alerts: false, sportsAlerts: false, oddsAlerts: false, weeklyDigest: false, promotions: false };
 

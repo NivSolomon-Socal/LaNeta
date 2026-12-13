@@ -1,3 +1,4 @@
+import { campaignStatusForEvent, recordRecipientResult } from "@laneta/core/campaigns";
 import { applyResendEmailEvent } from "@laneta/core/email-events";
 import { Webhook } from "svix";
 import { jsonError } from "@/lib/http";
@@ -27,9 +28,14 @@ export const dynamic = "force-dynamic";
  * - What the event does (statuses only move forward, first open/click kept, hard-bounce
  *   suppression fixed) is in @laneta/core/email-events.
  *
+ * Campaign emails also move their CampaignRecipient forward and update the campaign and
+ * step counters (sent, delivered, opened, clicked; a bounce or complaint counts as
+ * bounced). Safe on a retried or late delivery: a recipient never moves back and a
+ * counter is added to only once.
+ *
  * Not ported yet:
- * - email.received (inbound support tickets, removed), contact.unsubscribed, campaign
- *   counters and the admin socket events.
+ * - email.received (inbound support tickets, removed), contact.unsubscribed and the
+ *   admin socket events.
  */
 export async function POST(req: Request): Promise<Response> {
   const secret = process.env.RESEND_WEBHOOK_SECRET;
@@ -83,6 +89,10 @@ export async function POST(req: Request): Promise<Response> {
           `[resend-webhook] delivery ${svixId}: EmailLog ${result.emailLogId} ${result.changed ? "updated" : "unchanged (already applied)"}` +
             (result.suppressedUserId ? `; email preferences turned off for user ${result.suppressedUserId}` : ""),
         );
+        {
+          const campaignStatus = campaignStatusForEvent(String((payload as { type?: unknown }).type ?? ""));
+          if (campaignStatus) await recordRecipientResult(result.emailLogId, campaignStatus);
+        }
         break;
     }
   } catch (error) {
