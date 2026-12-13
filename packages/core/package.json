@@ -15,7 +15,11 @@
     "./campaigns": "./src/campaigns/index.ts",
     "./segments": "./src/segments/index.ts",
     "./comments-admin": "./src/comments-admin/index.ts",
-    "./admin-ops": "./src/admin-ops/index.ts"
+    "./admin-ops": "./src/admin-ops/index.ts",
+    "./realtime": "./src/realtime/index.ts",
+    "./email-queue": "./src/email-queue/index.ts",
+    "./hot-games": "./src/hot-games/index.ts",
+    "./watchlist": "./src/watchlist/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",
@@ -23,6 +27,10 @@
   },
   "dependencies": {
     "@laneta/db": "workspace:*",
+    "@laneta/redis": "workspace:*",
+    "@laneta/types": "workspace:*",
+    "@socket.io/redis-emitter": "5.1.0",
+    "bullmq": "5.81.6",
     "libphonenumber-js": "1.13.17",
     "resend": "6.42.0",
     "zod": "4.6.7"
