@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-10, branch `sports` (#10, with `top-events` #66 merged in at `f24f0a1`).
+**Last updated:** 2026-12-13, branch `telegram-bot` (with `main` merged in at `37269e8`, after `sports` #10).
 
 ## Summary
 
@@ -17,8 +17,9 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 | `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription seed, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `odds-watchlist` (odds-movement check and email) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
+| `apps/telegram-bot` | Telegram bot (grammY, Node): `/start`, `/hot`, six sport lists, `/watchlist`, `/menu`, `/settings`, `/help`, `/stop`, `/privacy`; long polling or webhook; `/healthz` | channel posting (`TelegramChannel`, `ChannelPost`) is not ported |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
-| `apps/client`, `apps/admin`, `apps/worker`, `apps/telegram-bot` | — | all |
+| `apps/client`, `apps/admin`, `apps/worker` | — | all |
 | `packages/types`, `markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL, Redis | — |
 | Deployment / CI | none in repo | Railway services, Cloudflare, GitHub Actions, Sentry, Better Stack |
@@ -27,6 +28,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
+      BOT[apps/telegram-bot<br/>Node · grammY · :3003<br/>long polling or webhook · /healthz]
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: rate limit /api/*]
     end
     subgraph packages
@@ -48,6 +50,10 @@ flowchart TB
   DB -- SQL --> PG[(PostgreSQL)]
   CORE -- emails.send · idempotency key --> RESEND[Resend]
   API --> REDISPKG
+  TG[Telegram] <-- long polling / webhook --> BOT
+  BOT --> DB
+  BOT --> REDISPKG
+  BOT -- GET /api/top-events · /api/sports/event/:id/markets · X-API-Key --> API
   REDISPKG -- RESP --> REDIS[(Redis)]
   API --> SPORTSPKG
   SPORTSPKG -- HTTPS · X-API-Key · ?vendor= --> SPORTSSVC[La Neta sports service]
@@ -119,6 +125,17 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 Sports routes (`lib/sports.ts`): `?vendor=` is optional and case-insensitive (default `SPORTS_DEFAULT_VENDOR`, else the first configured vendor; unknown 400). `?mktSort=` still works as the old name of `?marketType=`. Path and query values are validated before they reach upstream URLs. Upstream 401/403 → 502; 429, timeout or unreachable → 503 with `Retry-After`; missing config → 503. With `REDIS_URL` set, answers are cached with laneta-server's rules (see `@laneta/sports`); events for a sport or league come back soonest first.
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event.
+
+## apps/telegram-bot
+
+Plain Node + TypeScript (`tsx`, `tsc --noEmit`), its own Railway service. Ported from `laneta-server/telegram-bot`; see its [README](../../apps/telegram-bot/README.md).
+
+- **Entry:** `src/index.ts` builds the bot (`bot.ts`) and an HTTP server (`server.ts`). `BOT_MODE=longpoll` starts polling; `webhook` serves `POST /telegram/webhook/<path secret>` (wrong path secret: 404; grammY checks the `X-Telegram-Bot-Api-Secret-Token` header). `GET /healthz`: 200 `{ ok, redis }` when Postgres answers, else 503. `scripts/rotate-webhook.ts` registers the webhook with Telegram.
+- **Middleware order:** user upsert (`TelegramUser`) → Redis rate limit (20/min, 60/h per user; fail-open without Redis) → PostHog command event; errors: a "blocked" error sets `isBlocked`, anything else answers a generic message.
+- **Commands:** `/start` (deep link `e_`/`c_`/`cp_` → `area`, click fallback for `clickId`/`network`), `/hot` (top 5), `/futbol` `/basquet` `/tenis` `/box` `/americano` `/beisbol` + English aliases (5 days, 10 per page), `/watchlist`, `/menu`, `/settings`, `/help`, `/stop`, `/privacy`. Persistent keyboard taps are routed to the same handlers.
+- **Callbacks:** `ev:<scope>:<id>` (card), `page:<sport>:<n>`, `wl:<add|rm>:<scope>:<id>` (`TelegramWatchlistItem`), `pr:delete` (deletes the user, unlinks `BotClick`).
+- **Data:** events, hot games and odds are read from `apps/api` over HTTP (`LANETA_API_URL`, `X-API-Key` = `INTERNAL_API_KEY`) in the neutral format of `@laneta/sports`; no vendor code in the bot. Top-events answers are cached 45 s in the bot; the AI-ranked `/hot` request waits up to 45 s and falls back to one request without the ranking, then to "no hot games". `/start` clears `isBlocked`; a card opened from `/hot` saves with scope `hot` and shows "Quitar" when already saved. Winner's odds are generated deterministically as laneta-server did; affiliate URLs carry `var1`/`var2`/`area`.
+- **Uses:** `@laneta/db`, `@laneta/redis`. Env vars below.
 
 ## Packages
 
@@ -211,9 +228,11 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`, `/api/webhooks/resend`) | Welcome email and new-signup notification; delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
+| Telegram (Bot API) | In use (`apps/telegram-bot`) | Bot long polling / webhook, `setMyCommands` |
+| PostHog | In use by the bot only (`posthog-node`, optional key) | Bot events |
 | La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
 | Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
-| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -225,7 +244,7 @@ Every query by email must filter on `status`.
 | `CLERK_JWT_KEY` | api | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api | Allowed `azp` origins, comma-separated |
-| `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers; also skips the general rate limit |
+| `INTERNAL_API_KEY` | api | `X-API-Key` for internal callers; also skips the general rate limit and the `/api/top-events` limit (`withRateLimit(..., { exemptApiKey: true })`); other route limits still count keyed calls |
 | `RESEND_API_KEY` | api | Resend; without it signup emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
 | `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |
@@ -236,6 +255,13 @@ Every query by email must filter on `status`.
 | `REDIS_URL` | api, redis | Redis for rate limits, the cache (incl. sports answers) and webhook dedup; optional |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `TEST_REDIS_URL` | redis (tests) | Test Redis; must use DB 15 |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_PATH_SECRET`, `TELEGRAM_WEBHOOK_HEADER_SECRET`, `BOT_PUBLIC_URL`, `BOT_AREA_SECRET` | telegram-bot | Bot token, the two webhook secrets, the service's public URL, a shared secret (≥ 8 chars; optional, not used yet) |
+| `CALIENTE_AFFILIATE_URL`, `WINNER_TRACKING_URL` | telegram-bot | Bases of the bet buttons |
+| `LANETA_API_URL` | telegram-bot | The API the bot reads events and odds from (needs the `sports` API, merged in #10, deployed) |
+| `INTERNAL_API_KEY` | telegram-bot | Sent as `X-API-Key` (the api's value) so the bot skips the per-IP limits; optional |
+| `ORGANIC_URL`, `SITE_URL` | telegram-bot | Click fallback page, and the site URL for its User-Agent; optional |
+| `POSTHOG_API_KEY`, `POSTHOG_HOST` | telegram-bot | PostHog; optional |
+| `BOT_MODE`, `PORT`, `LOG_LEVEL` | telegram-bot | `longpoll` (default) or `webhook`; port (3003); log level |
 | `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; the key is server-side only. Not needed when every vendor is in `SPORTS_FEED_VENDORS` |
 | `SPORTS_FEED_VENDORS`, `SPORTS_FEED_URL`, `PERPLEXITY_API_KEY` | api | Optional: vendors read from the odds feed directly, its URL, and the key for ranking hot games (without it, the first events by priority) |
 | `SPORTS_VENDORS`, `SPORTS_DEFAULT_VENDOR` | api | Comma-separated vendor ids offered; the default for requests without `?vendor=` |
@@ -263,7 +289,8 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | `withErrors` | Not started |
 | `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial, queued alerts), campaigns, segments, rewards, tremendous, reports, topEvents, comments, affiliate, cacheService, sportsbook adapters (begin in `sports` #10 as `@laneta/sports`), support, notifications/audit | Not started |
 | `apps/worker` (Socket.io, cron, BullMQ) | Not started; the old server still runs all background work |
-| `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
+| `apps/client`, `apps/admin` | Not started; the old frontends are still in use |
+| `apps/telegram-bot` | Ported, except channel posting (the `TelegramChannel`/`ChannelPost` models exist, the old bot did not use them either). Needs the `sports` API (merged in #10) deployed for events and odds |
 | `packages/types`, `markets`, `ui`, `config` | Not started; created when a functionality first needs them |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
 | `DailyStats`, `TelegramDailyStats` models, laneta-server's `dailyStatsSnapshot` job and the admin trends | **Deliberately removed** by the user (2026-12-09) in `remove-daily-stats`: not part of the new system; tables dropped |
