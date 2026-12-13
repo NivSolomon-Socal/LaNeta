@@ -13,9 +13,9 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`), `/api/admin/*` (users, stats, audit log, search, email, email templates, engagement segments, comment moderation, watchlist, notifications, system health, hot games) | rewards, comments, support, other admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`), `/api/admin/*` (users, stats, audit log, search, email, email templates, segments, campaigns, comment moderation, watchlist, notifications, system health, hot games) | rewards, comments, support, other admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist`, `admin`, `email-templates`, `comments-admin`, `admin-ops` | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist`, `admin`, `email-templates`, `segments`, `campaigns`, `comments-admin`, `admin-ops` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` queue consumer; the `hot-game-alerts` and `odds-watchlist` cron jobs | the other jobs themselves (schedulers, moderation consumer) |
@@ -33,7 +33,7 @@ flowchart TB
       WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers<br/>hot-game alerts Mon/Thu 09:00]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · realtime · watchlist · admin · admin-ops]
+      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · realtime · watchlist · admin · admin-ops · campaigns · segments]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
@@ -162,13 +162,14 @@ All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system h
 |---|---|---|
 | `POST /email/suppress`, `POST /email/test`, `GET /email/stats`, `GET /email/logs` (CSV) | `admin` (`engagement.ts`, `email-ops.ts`) | Engagement segment (active/cooling/dead) from `EmailLog`, active users only. Test send: `welcome`, `admin_notification` |
 | `GET/PUT/DELETE /email-templates/:type`, `GET /email-templates`, `POST /email-templates/:type/reset` | `email-templates` | Overrides cached in-process + Redis `email_template:<type>`, cleared after commit |
-| `GET /segments`, `GET /segments/:segment` | `admin` (`engagement.ts`) | Engagement counts, and one engagement segment's users (`active`/`cooling`/`dead`, else 400). Saved segments and campaigns are on `campaign` (#71) |
+| `/segments` (8 saved-segment routes + engagement counts and lists) | `segments` (saved), `admin` `engagement.ts` (engagement) | `GET /segments` = engagement counts, `?type=custom` = saved segments; `GET /segments/:id` = engagement list or saved segment (added on `campaign`) |
+| `/campaigns` (28 routes: campaigns, steps, preview/test/send/schedule/cancel, recipients, stats) | `campaigns` | Added on `campaign`. Delivery via `CampaignDispatcher` (no-op until delivery is built on this branch); test sends via Resend |
 | `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; the status change keeps the parent's `repliesCount` right (a reply removed or restored moves it by one); banned-word cache shared with the future player comments code |
 | `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway`, default `realtimeAdminGateway` on `@laneta/core/realtime` (presence, `notification` to everyone); health: BullMQ email queue counts, `scheduler` in laneta-server's shape with status unknown until the worker publishes it |
 
 **`audit:action`:** `recordAdminAction` announces each AuditLog row to the admin room (`{ id, action, targetType, targetId, adminId, createdAt }`). `withRole` runs every handler inside `withAuditEvents` (AsyncLocalStorage), so the events go out after the handler returns (its transactions committed) and only for a 2xx response; outside a request they go out right away. Hot games list each game with laneta-server's field names too (`event_id`, `league_name`, `sport_code`, `event_start_time`).
 
-Deferred: campaigns and saved segments (with their delivery) to `campaign` (#71); cron status for `system/health` and the hot-games scheduler card.
+Deferred: campaign delivery (dispatcher, due steps, results, webhook counters), still to build on `campaign`; cron status for `system/health` and the hot-games scheduler card.
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`).
 
@@ -346,6 +347,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
 | #32 | `rewards-points-core` | Single points writer, stations, referrals, social tasks, 11 `/api/rewards` routes |
 | #68 | `admin` | Admin API: users, stats, audit log, search, email, templates, engagement segments, moderation, ops |
+| #71 | `campaign` | Campaigns and saved segments (stacked on #68); delivery to come |
 | #57 | `comments` | 7 comment routes, whole-word banned-word filter, likes, reports, replies |
 
 ## Gaps against the target
