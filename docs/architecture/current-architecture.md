@@ -7,15 +7,15 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-13, branch `worker` (with `email-queue`, `hot-game-alerts` and `odds-jobs` merged in; `main` merged in at `37269e8`, after `sports` #10).
+**Last updated:** 2026-12-13, branch `watchlist` (with `main` merged in at `d377124`, after `worker` #34).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, watchlist, comments, support, other admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`) | rewards, comments, support, other admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 33 migrations, subscription seed, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads) | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` queue consumer; the `hot-game-alerts` and `odds-watchlist` cron jobs | the other jobs themselves (schedulers, moderation consumer) |
@@ -29,11 +29,11 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: rate limit /api/*]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · watchlist · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: CORS + rate limit /api/*]
       WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers<br/>hot-game alerts Mon/Thu 09:00]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · realtime]
+      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · realtime · watchlist]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
@@ -77,7 +77,7 @@ flowchart TB
 | Node | `>=20.9.0` |
 | TypeScript | 6.0.3, shared `tsconfig.base.json` (ES2022, `moduleResolution: Bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`) |
 | Lint | `tsc --noEmit` per workspace (no ESLint yet) |
-| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). |
+| Tests | Vitest 5 per workspace; DB tests run migrations against `TEST_DATABASE_URL` (its name must contain `test`). A Postman collection per functionality in `e2e/postman/` (generated by `generate-<functionality>.mjs`, run with Newman) |
 | Packages | Consumed as TypeScript source (`exports` → `./src/*.ts`); no build step |
 | Claude workflow | `.claude/` skills (`/migrate`, `/next`, `/verify`, `/pr-check`, `/build-log`, `/architecture`, …), hooks, `docs/build-log/`, `docs/architecture/` |
 
@@ -94,6 +94,10 @@ Per-route wrappers on the Node runtime (not edge middleware), replacing the old 
 | `withAuth(handler, { allowApiKey?, allowMissingUser? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
 | `withRole(roles, handler, { allowApiKey? })` | `withAuth` + role check (403) |
 | `withApiKey(handler)` | Internal only: timing-safe `X-API-Key` vs `INTERNAL_API_KEY` |
+
+### CORS (`lib/cors.ts`, `proxy.ts`)
+
+As in laneta-server: `ALLOWED_ORIGINS` (comma separated), else its default list (localhost 3000-3002 and the Railway and laneta.ai domains). Credentials allowed; methods `GET POST PUT DELETE OPTIONS PATCH`; headers `Content-Type Authorization X-API-Key X-Requested-With Accept Origin`. A preflight is answered in `proxy.ts` (204; 403 for an origin that isn't allowed) before the rate limit and isn't counted. Responses to allowed origins carry the headers, a 429 too; other origins get none, so the browser blocks them. Requests without an `Origin` (server to server, curl) are untouched.
 
 ### Rate limits (`lib/rate-limit.ts`, `proxy.ts`)
 
@@ -122,6 +126,10 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/user/subscription` | Signed in | Subscription status | — |
 | `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
 | `POST /api/unsubscribe` | Public, signed link token (`UNSUBSCRIBE_SECRET`) | The link in every email's footer (via the client's `/unsubscribe` page). Body `{ uid, token }`; token = laneta-server's hex HMAC-SHA256 of the user id. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` (`oddsAlerts` stays, as before); creates the preferences row if missing. 400 missing / non-string fields or non-JSON body, 403 invalid token, 404 unknown or `DELETED` user, 200 `{ success: true }`, 500 on errors (incl. no secret). General rate limit applies | `email` |
+| `GET /api/watchlist` | Signed in | `{ success, items, finished }`: watched selections whose event hasn't started (soonest first) and ones that started in the last 24h. Older items are deleted in the background. 404 no user | `watchlist` |
+| `POST /api/watchlist` | Signed in | Watch a selection (`eventId, eventName, sportCode, selectionName, currentOdds, targetOdds?, startTime`). 201 `{ success, item }`. Max 10 per user, applied only to new selections and held under concurrency (user row locked); adding again updates odds, `eventName` and `startTime`. 400 with laneta-server's error strings | `watchlist` |
+| `PATCH /api/watchlist/:eventId/:selectionName` | Signed in | Set or clear (`null`) `targetOdds`. `{ success, updated }`, 0 when not watched. The selection name is decoded once | `watchlist` |
+| `DELETE /api/watchlist/:eventId/:selectionName` | Signed in | Stop watching. `{ success: true }`, also when not watched | `watchlist` |
 | `POST /api/webhooks/clerk` | Signed webhook (Svix, `CLERK_WEBHOOK_SECRET`) | `user.created` / `user.updated` / `user.deleted` keep `User` in sync, from the user Clerk has now (not the payload); a `user.updated` that finds no row creates it. Whichever event creates the row sends the signup emails (welcome + team notification), waiting at most 3s (`SIGNUP_EMAIL_WAIT_MS`) before answering; what is still sending finishes in the background. An email failure never fails the webhook. `user.deleted` is a **soft delete**: the row stays as `DELETED` with its details, onboarding is reset, the user's comments become `removed`, and everything else the user owns is deleted. Known unfixable cases answer 200; other errors 500 so Svix retries. Idempotent | `users`, `email` |
 | `POST /api/webhooks/resend` | Signed webhook (Svix, `RESEND_WEBHOOK_SECRET`) | Delivery events → `EmailLog` (found by `resendMessageId`, or the `email_log_id` tag, backfilled): `sent`, `delivered`, `bounced`, `failed`, `complained` set the status (only forward), `delivered`/`opened`/`clicked` set the first `deliveredAt`/`openedAt`/`clickedAt`. A hard (`Permanent`) bounce or complaint turns off all the user's email preferences. 400 bad/missing signature, 500 unexpected error (Resend retries), 200 `{ received: true }` (+ `skipped`). Idempotent. Deliveries are deduplicated by `svix-id` in Redis (`lib/webhook-dedup.ts`: claimed as `processing` for 5 min, `done` for 24h once handled, released on a 500). A repeat of a handled delivery answers 200 `skipped: "duplicate"`; a repeat while the first attempt is still running answers 409 so Resend retries later; without Redis every delivery is handled | `email-events` |
 | `GET /api/admin/hot-games?search=&sport=&page=&limit=&vendor=` | `admin` / `superadmin` role, or `X-API-Key` | The sports service's hot games, filtered, sorted by score and paged, with `metadata`, `sports` and the service's accumulation info (`lib/admin-hot-games.ts`) | — |
@@ -133,7 +141,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 
 Sports routes (`lib/sports.ts`): `?vendor=` is optional and case-insensitive (default `SPORTS_DEFAULT_VENDOR`, else the first configured vendor; unknown 400). `?mktSort=` still works as the old name of `?marketType=`. Path and query values are validated before they reach upstream URLs. Upstream 401/403 → 502; 429, timeout or unreachable → 503 with `Retry-After`; missing config → 503. With `REDIS_URL` set, answers are cached with laneta-server's rules (see `@laneta/sports`); events for a sport or league come back soonest first.
 
-Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event.
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`).
 
 ## apps/worker
 
@@ -177,6 +185,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/email-queue` | BullMQ `email` queue (laneta-server `emailQueue.js` / `emailWorker.js`). Producer: `enqueueEmail(job, opts?)`, `enqueueEmailBulk(jobs)` on the shared `@laneta/redis` client, job `send-email`, defaults 3 attempts, exponential backoff from 5 s, completed kept 7 days, failed 30; without `REDIS_URL` the job is processed right away (failures returned, not thrown); Redis set but unreachable for 3 s → `EmailQueueUnavailableError`. `setEmailQueue`, `createEmailQueue`, `closeEmailQueue`. Job data: one email `{ emailLogId, to, subject, html, headers?, tags?, campaignId? }` (the caller creates the `queued` EmailLog and renders the HTML) or `{ batch: [...] }`. `processEmailJob(data, deps)`: idempotency key `email:<emailLogId>` (batch: sorted ids, SHA-256 above 256 chars); one Resend batch call, falling back to one call per email; `EmailLog` writes only while the row is `queued` (a webhook status is never moved back; a webhook that got there first keeps its status and gets the id and `sentAt` filled in); a retryable failure with attempts left records only `errorMessage`, the last attempt or a non-retryable error sets `failed` (`UnrecoverableError`, no retry); a 429 rate limit throws `EmailRateLimitedError` (60 s); `onCampaignResult` hook once per outcome (TODO until campaigns). No producer calls it yet |
 | `@laneta/core/hot-games` | Hot-game alerts (laneta-server `topEventsScheduler` alert half, `sendHotGameAlertBurst`). `runHotGameAlerts({ games, store, startup?, send? })`: a startup run with nothing recorded records the listed games without emailing (`seeded`), a startup run after that does nothing (`skipped`), any other run (also the first, if the startup run never recorded) uses `selectNewHotGames` (not alerted, 3-7 UTC calendar days out, top 10 by `excitement_score`), records them, then sends (`alerted`). `redisAlertedGamesStore(redis, vendor)`: sorted set `hot-games:alerted:<vendor>` (id → start time, pruned a day after start) and marker `hot-games:alerted:<vendor>:seeded`; `memoryAlertedGamesStore()` for tests. `sendHotGameAlertBurst(games, deps)`: `ACTIVE` users with `alerts` + `sportsAlerts`, subject via `resolveSubject("hot_game_alert")` ("Alerta: <name>" / "<n> Juegos Calientes"), one `queued` `EmailLog` each (`createMany`), `enqueueEmail({ batch })` per 100 with unsubscribe headers; rows of batches that can't be queued are marked `failed`. `hotGameAlertContent` (laneta-server's template; shared helpers `ctaButtonHero`, `confidenceBar` in `email/html.ts`) |
 | `@laneta/core/odds-watchlist` | Watchlist odds-movement alerts (laneta-server `oddsWatchlistScheduler`, `sendOddsMovementEmail`). `checkOddsWatchlist(deps)`: watched games not started (5000 at most, `ACTIVE` users); per event, 3 at a time, `fetchOdds(eventId, marketType)` (market type by sport, MRES by default), a snapshot stored, compared with the previous one; notifies when a price moves by 0.15 or more (absolute decimal odds, with float tolerance) or crosses the user's target (the target message wins), unless `oddsAlerts` is off; offline users get one email with all their movements (`sendEmail`); snapshots over 24 h and watched games over 24 h past their start are deleted. `notify`, `fetchOdds` and `sendEmail` are injected; the `odds-watchlist` job in `apps/worker` supplies them (presence and socket, the email queue behind a per-user limit). `extractSelections(body, marketType?)` reads the raw feed shape and takes the first market whose `mkt_sort` is the asked type (the sports service returns every market of the event whatever type is asked: 293 for a football match), else the first market with prices. `sendOddsMovementEmail(user, movements, { enqueue })`: `resolveSubject("odds_movement_alert")`, a `queued` `EmailLog`, one queued email with unsubscribe headers (row `failed` if queuing throws); `oddsMovementAlertContent`, `oddsToAmount` (what a $1,000 stake returns) |
+| `@laneta/core/watchlist` | `validateAddToWatchlist`, `validateTargetOdds` (zod), `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist` (locked transaction, `MAX_WATCHLIST_ITEMS` 10), `updateTargetOdds`, `removeFromWatchlist` |
 | `@laneta/core/realtime` | Publishing side of live events: `emitToUser`, `emitToRoom`, `emitToAdmins`, `emitToAll` (typed by `@laneta/types`, delivered by the worker through Redis; they never throw and do nothing without `REDIS_URL`), and presence reads `isUserOnline`, `getOnlineUserIds`, `getOnlineUsersCount`, `getUserSocketCount`, `getConnectionCount` (all open sockets, the old `totalConnections`). Uses the shared `@laneta/redis` client and `@socket.io/redis-emitter`; its publish is wrapped because the emitter drops the promise, so a Redis outage would otherwise be an unhandled rejection. |
 
 ### @laneta/types
@@ -273,6 +282,7 @@ Every query by email must filter on `status`.
 | `CLERK_JWT_KEY` | api, worker | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
+| `ALLOWED_ORIGINS` | api | Browser origins allowed by CORS, comma separated; optional (laneta-server's default list) |
 | `INTERNAL_API_KEY` | api, worker | `X-API-Key` for internal callers; also skips the general rate limit. The worker sends it to `/api/top-events` and `/api/sports/event/:id/odds` |
 | `API_URL` | worker | The API's (internal) base URL, for `GET /api/top-events` and `GET /api/sports/event/:id/odds`; without it the hot-game alert and odds watchlist jobs aren't scheduled |
 | `ODDS_MOVEMENT_EMAILS` | worker | `on` (default) or `off`: the odds email to offline users. Off: none is sent or kept; online users still get the live event. Another value fails the odds job run |
@@ -303,7 +313,6 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 
 | PR | Branch | Adds |
 |---|---|---|
-| #28 | `watchlist` | `GET`/`POST /api/watchlist`, `PATCH`/`DELETE /api/watchlist/:eventId/:selectionName` |
 | #30 | `errors` | Sentry error reporting, `withErrors`, JSON 404 for unknown `/api` paths |
 | #32 | `rewards-points-core` | Single points writer, stations, referrals, social tasks, 11 `/api/rewards` routes |
 | #33 | `admin-core` | Admin users, role, ban, preferences, soft delete, stats, audit log, search |
