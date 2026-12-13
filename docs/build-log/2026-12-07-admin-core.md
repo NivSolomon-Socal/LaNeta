@@ -7,8 +7,8 @@
 | **PR** | [#68](https://github.com/NivSolomon-Socal/LaNeta/pull/68) → `main` (draft; was #33, reverted in #67) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `857d746` admin: engagement list test searches one user by name |
-| **Tests** | core 465 (+3 skipped), api 475, all passing; type-check of every workspace ✅ (2026-12-13, after campaigns and saved segments moved to `campaign`) |
+| **Last logged commit** | `b3f4018` admin: banned-word changes also clear the player comment filter's cache |
+| **Tests** | db 2, redis 40, sports 269, worker 103, core 680, api 514, all passing; type-check and build of every workspace ✅ (2026-12-13, after merging `main` at `107e207`) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -180,7 +180,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **What:** `setCommentStatus` (`PATCH /api/admin/comments/:id/status`) now lowers the parent's `repliesCount` when a reply becomes removed and raises it when a removed reply is approved; repeating a status or approving a flagged reply leaves it alone. The change is a conditional update in the same transaction, so concurrent admins can't move the count twice. laneta-server never adjusted it, so the count shown on the client drifted after admin removals. **Who asked:** the user (comments review follow-up, PR #57).
 - **Tests:** api `ops.test.ts` +1 (remove, repeat, restore, repeat, approve flagged, remove flagged).
 - **Checked:** `pnpm turbo run lint test` ✅ (11 of 11 tasks).
-- **Follow-up:** once `comments` (#57) is on `main`, the banned-word routes must clear `@laneta/core/comments`' filter cache (`invalidateBannedWordsCache`); `comments-admin/word-filter.ts` is a separate cache today.
+- **Follow-up (done 2026-12-13, see below):** once `comments` (#57) is on `main`, the banned-word routes must clear `@laneta/core/comments`' filter cache.
 
 ### 2026-12-13: `main` merged in again (worker #34, watchlist #28)
 - **What:** `origin/main` (`4c64f0f`) merged in, bringing `@laneta/core/realtime`, the BullMQ email queue and the worker. **Who asked:** the user ("merge the last version of main into admin").
@@ -203,6 +203,11 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **Tests:** core 556 → 465 (campaign and segment suites moved; engagement counts and list tests moved into `admin/engagement.test.ts`), api 493 → 475 (campaign route suite moved; `segments/routes.test.ts` keeps access, counts, list and the 400). `pnpm lint` ✅, core and api `pnpm test` ✅.
 - **Fix:** the moved engagement list test expected the older of two users first with `limit=1`; it passed only when both got the same timestamp. It now searches one user by name (`857d746`, 3 runs ✅).
 - **Commits:** `d69ca3f`, `3c20659` (docs), `857d746`.
+
+### 2026-12-13: `main` merged in (comments #57); banned-word changes clear the comment filter's cache
+- **What:** `origin/main` (`107e207`) merged in (`671149d`); the only conflict was the architecture doc (rows from both sides kept; `segments` is no longer a core module here). **Who asked:** the user ("resolve conflicts").
+- **Fix (`b3f4018`):** `comments` #57 compiles its own banned-word matcher (`@laneta/core/comments` `invalidateBannedWordsCache`), separate from this branch's `comments-admin/word-filter.ts` cache. Adding or removing a word through `/banned-words` only cleared the admin cache, so the player comment filter kept the old list for up to its cache time (laneta-server had one shared cache). `invalidateBannedWordCache` now clears both. Test: `comments-admin/word-filter.test.ts` (fails without the fix).
+- **Checked:** `pnpm lint`, `test`, `build` ✅ (core 680, api 514, worker 103).
 
 ## Implementation
 | Path | Role |
