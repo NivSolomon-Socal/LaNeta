@@ -103,13 +103,14 @@ describe("sendWelcomeEmail", () => {
     const log = await db.emailLog.findUniqueOrThrow({ where: { id: emailLogId } });
     expect(log).toMatchObject({
       userId: user.id,
-      recipient: user.email,
       subject: WELCOME_SUBJECT,
       status: "sent",
       resendMessageId: "re_123",
       contentJson: { type: "welcome", firstName: "Ana" },
     });
     expect(log.sentAt).toBeInstanceOf(Date);
+    // The log keeps no address: the row has userId, and the address lives on the user.
+    expect(JSON.stringify(log)).not.toContain(user.email);
   });
 
   it("uses the admin-edited subject when there is one", async () => {

@@ -1,0 +1,163 @@
+{
+ "success": true,
+ "vendor": "vendor-a",
+ "total": 6,
+ "leaguesSearched": "Liga mx (football), NFL (american_football), NBA (basketball)",
+ "days": 7,
+ "leaguesFailed": 3,
+ "events": [
+  {
+   "id": "34406241",
+   "name": "Cruz Azul v Guadalajara Chivas",
+   "start_time": "2026-12-11T02:00:00Z",
+   "sport": "football",
+   "league": "Liga MX",
+   "league_key": "liga_mx",
+   "region": null,
+   "priority": 1,
+   "is_womens": false
+  },
+  {
+   "id": "34406226",
+   "name": "Guadalajara Chivas v Cruz Azul",
+   "start_time": "2026-12-14T02:07:00Z",
+   "sport": "football",
+   "league": "Liga MX",
+   "league_key": "liga_mx",
+   "region": null,
+   "priority": 1,
+   "is_womens": false
+  },
+  {
+   "id": "34322966",
+   "name": "Minnesota Vikings @ New England Patriots",
+   "start_time": "2026-12-11T01:15:00Z",
+   "sport": "american_football",
+   "league": "NFL",
+   "league_key": "nfl",
+   "region": null,
+   "priority": 3,
+   "is_womens": false
+  },
+  {
+   "id": "34322963",
+   "name": "Denver Broncos @ New York Jets",
+   "start_time": "2026-12-13T18:00:00Z",
+   "sport": "american_football",
+   "league": "NFL",
+   "league_key": "nfl",
+   "region": null,
+   "priority": 3,
+   "is_womens": false
+  },
+  {
+   "id": "34409295",
+   "name": "New York Knicks @ Charlotte Hornets",
+   "start_time": "2026-12-11T00:00:00Z",
+   "sport": "basketball",
+   "league": "NBA",
+   "league_key": "nba",
+   "region": null,
+   "priority": 8,
+   "is_womens": false
+  },
+  {
+   "id": "34409296",
+   "name": "Indiana Pacers @ Washington Wizards",
+   "start_time": "2026-12-11T00:00:00Z",
+   "sport": "basketball",
+   "league": "NBA",
+   "league_key": "nba",
+   "region": null,
+   "priority": 8,
+   "is_womens": false
+  }
+ ],
+ "byLeague": {
+  "Liga mx (football)": [
+   {
+    "id": "34406241",
+    "name": "Cruz Azul v Guadalajara Chivas",
+    "start_time": "2026-12-11T02:00:00Z",
+    "sport": "football",
+    "league": "Liga MX",
+    "league_key": "liga_mx",
+    "region": null,
+    "priority": 1,
+    "is_womens": false
+   },
+   {
+    "id": "34406226",
+    "name": "Guadalajara Chivas v Cruz Azul",
+    "start_time": "2026-12-14T02:07:00Z",
+    "sport": "football",
+    "league": "Liga MX",
+    "league_key": "liga_mx",
+    "region": null,
+    "priority": 1,
+    "is_womens": false
+   }
+  ],
+  "NFL (american_football)": [
+   {
+    "id": "34322966",
+    "name": "Minnesota Vikings @ New England Patriots",
+    "start_time": "2026-12-11T01:15:00Z",
+    "sport": "american_football",
+    "league": "NFL",
+    "league_key": "nfl",
+    "region": null,
+    "priority": 3,
+    "is_womens": false
+   },
+   {
+    "id": "34322963",
+    "name": "Denver Broncos @ New York Jets",
+    "start_time": "2026-12-13T18:00:00Z",
+    "sport": "american_football",
+    "league": "NFL",
+    "league_key": "nfl",
+    "region": null,
+    "priority": 3,
+    "is_womens": false
+   }
+  ],
+  "NBA (basketball)": [
+   {
+    "id": "34409295",
+    "name": "New York Knicks @ Charlotte Hornets",
+    "start_time": "2026-12-11T00:00:00Z",
+    "sport": "basketball",
+    "league": "NBA",
+    "league_key": "nba",
+    "region": null,
+    "priority": 8,
+    "is_womens": false
+   },
+   {
+    "id": "34409296",
+    "name": "Indiana Pacers @ Washington Wizards",
+    "start_time": "2026-12-11T00:00:00Z",
+    "sport": "basketball",
+    "league": "NBA",
+    "league_key": "nba",
+    "region": null,
+    "priority": 8,
+    "is_womens": false
+   }
+  ]
+ },
+ "hotGames": [],
+ "hotGamesCount": 0,
+ "_accumulation": {
+  "lastUpdated": null,
+  "message": "Hot games were not requested (ai=false)."
+ },
+ "cache": {
+  "cached": false,
+  "ttl": 0,
+  "ttlHours": 0,
+  "ttlMinutes": 0
+ },
+ "fallbackUsed": false
+}
