@@ -7,8 +7,8 @@
 | **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `main`, ready for review (was a draft → `rewards-points-core` until 2026-12-09) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `8b38007` revert-tremendous: worker schedules the stuck-order sweep every 30 minutes |
-| **Tests** | db 2, redis 40, sports 269, worker 101, core 561, api 483, all passing (2026-12-13, after merging `main` at `4c64f0f`) |
+| **Last logged commit** | `673cb69` revert-tremendous: merge main in (comments #57) |
+| **Tests** | db 2, redis 40, sports 269, worker 104, core 775, api 522, all passing (2026-12-13, after merging `main` at `107e207`) |
 | **Depends on** | db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete), email (Resend sender): all on `main`. In production, claims come from rewards-points-core's claim route (#32); the code doesn't need it |
 | **Stacked on** | was stacked on `rewards-points-core` (#32); rebuilt on `main` 2026-12-09 |
 
@@ -240,6 +240,11 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - **Sweep (`8b38007`):** `apps/worker` registry schedules `tremendousStuckOrdersJob({ sweep: runStuckOrderSweep })` every 30 minutes; each run does nothing while `TREMENDOUS_ENABLED` isn't `true`.
 - **Not here:** the audit rows (`tremendousAdminAudit.write` stays a no-op): `admin` #68 wires it to `adminAuditWriter` after this branch is on `main` (user's decision, 2026-12-13). The player socket events (`rewards:claim_*`).
 - **Tests:** core +4 (`notify.test.ts`: event on every change, not when unchanged, detached order), api +7 (`tremendous.test.ts`: event per admin action, none when refused or unchanged; balance without currency), worker +1 (`registry.test.ts`). `pnpm lint`, `test`, `build` ✅.
+
+### 2026-12-13: `main` merged in (comments #57)
+- **What:** `origin/main` (`107e207`) merged in (`673cb69`). **Who asked:** the user ("resolve conflicts").
+- **Conflicts:** `apps/worker/src/jobs/registry.ts` (only the header comment: the moderation consumer and the stuck-order sweep are both registered now, so neither is listed as "still in laneta-server"; the code lines merged cleanly) and the architecture doc (rows combined).
+- **Checked:** `pnpm lint`, `test`, `build` ✅ (core 775, api 522, worker 104).
 
 ## Implementation
 | Path | Role |
