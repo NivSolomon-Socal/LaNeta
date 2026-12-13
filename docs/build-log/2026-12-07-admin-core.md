@@ -6,9 +6,9 @@
 | **Branch** | `admin-core` |
 | **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-09 |
-| **Last logged commit** | `2bd4bcd` admin-core: architecture - trends route removed |
-| **Tests** | db 2, redis 38, core 298, api 272 (2026-12-09) |
+| **Last updated** | 2026-12-13 |
+| **Last logged commit** | `0cc50c2` admin: email logs and campaign sends without EmailLog.recipient |
+| **Tests** | db 2, redis 38, sports 269, core 437, api 452, all passing (2026-12-13, after merging `main`) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -170,6 +170,12 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **Tests:** core 122 → 142 (`admin/users.test.ts`, `admin/audit-stats.test.ts`), api 84 → 96 (`app/api/admin/routes.test.ts`).
 - **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, core 142, api 96), `pnpm build` ✅.
 
+### 2026-12-13: `main` merged in (sports #10)
+- **What:** `origin/main` (`37269e8`, sports #10) merged into the branch. **Who asked:** the user ("update main version & resolve conflicts in all of the branches").
+- **Conflicts:** `apps/api/app/api/admin/hot-games/route.ts` and `trigger/route.ts` (add/add: `main`'s routes kept, as the user chose; this branch's `packages/core/src/admin-ops/hot-games.ts`, its `admin-ops` exports and `app/api/admin/hot-games.test.ts` removed), `docs/architecture/current-architecture.md` (sports and admin rows combined; the `HotGamesAdminGateway` row removed), `MIGRATION.md` admin row updated. After the merge, `core` did not type-check: `main` dropped `EmailLog.recipient`. `0cc50c2`: the email-log search matches the user's email instead, the `recipient` sort key and CSV column are gone (`userEmail` stays), campaign `EmailLog` rows no longer carry it; tests updated.
+- **Commits:** `bb72f5a` (merge), `0cc50c2` (fix).
+- **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 437, api 452, all passing.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -179,6 +185,8 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 | `packages/core/src/admin/filters.ts`, `csv.ts` | query parsing, CSV |
 | `apps/api/lib/admin.ts` | actor, CSV response, body and id helpers |
 | `apps/api/app/api/admin/**/route.ts` | the 10 routes |
+| `bb72f5a` | Merge of `main` (sports #10): conflict resolution, admin's hot-games gateway removed |
+| `0cc50c2` | Email logs and campaign sends without `EmailLog.recipient` |
 
 - No new dependencies.
 - Tests scope their data by a unique token or their own ids, because other workspaces' tests share the database.
