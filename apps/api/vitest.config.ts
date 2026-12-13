@@ -7,6 +7,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Never send events to the real PostHog project from a developer's shell.
+    env: { POSTHOG_API_KEY: "" },
     include: ["**/*.test.ts"],
     exclude: ["node_modules", ".next"],
     // Migrates + seeds laneta_test and points DATABASE_URL at it.

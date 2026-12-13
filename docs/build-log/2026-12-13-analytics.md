@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 draft PR |
 | **Branch** | `analytics` |
-| **PR** | none yet (asked before opening) → `main` |
+| **PR** | [#72](https://github.com/NivSolomon-Socal/LaNeta/pull/72) → `main` (draft) |
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-13 |
 | **Last logged commit** | `c2ab123` analytics: flush every second; no exception capture in PostHog (errors go to Sentry) |
