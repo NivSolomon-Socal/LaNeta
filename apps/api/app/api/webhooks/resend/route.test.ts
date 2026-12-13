@@ -44,7 +44,7 @@ async function newLog() {
   const user = await createTestUser();
   const resendId = `re_${randomUUID()}`;
   const log = await testDb.emailLog.create({
-    data: { userId: user.id, subject: "Hola", recipient: user.email, status: "sent", resendMessageId: resendId },
+    data: { userId: user.id, subject: "Hola", status: "sent", resendMessageId: resendId },
   });
   return { user, log, resendId };
 }
