@@ -7,8 +7,8 @@
 | **PR** | [#68](https://github.com/NivSolomon-Socal/LaNeta/pull/68) → `main` (draft; was #33, reverted in #67) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `29714a4` admin: hot games also carry laneta-server's field names |
-| **Tests** | db 2, redis 40, sports 269, worker 100, core 556, api 493, all passing (2026-12-13, after merging `main` at `4c64f0f`) |
+| **Last logged commit** | `d69ca3f` admin: move campaigns and saved segments to the campaign branch |
+| **Tests** | core 465 (+3 skipped), api 475, all passing; type-check of every workspace ✅ (2026-12-13, after campaigns and saved segments moved to `campaign`) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -195,6 +195,13 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **Comment moderation paging (`80d1e0c`):** the three cursor-paged lists sort by `createdAt`/`updatedAt` then `id`, so rows with the same timestamp can't be skipped or repeated across pages (a flaky test caught it).
 - **Tests:** core 540 → 556 (`realtime/presence.test.ts`, `admin-ops/gateway.test.ts`, `admin/audit-events.test.ts`, email-queue counts), api 485 → 493 (`ops.test.ts`: health shape and queue counts, `audit:action` sent after a committed change and not on a failed request; paging with tied timestamps). `pnpm lint`, `pnpm test`, `pnpm build` ✅.
 - **Left for other branches:** scheduler status and the hot-games scheduler card and trigger (worker publishes cron status; manual run), `tremendous:order:updated` and Tremendous audit rows (#63), rewards `audit:action`, bonus/task validation, rate limit, referred-user points and the `rewards_program` template (#64).
+
+### 2026-12-13: campaigns and saved segments moved to the `campaign` branch
+- **Why:** campaign delivery (dispatcher, scheduler, worker results, webhook counters) is not on this branch, so merging #68 as it was would put 28 campaign routes on `main` whose send leaves every recipient `queued`. Campaigns and the saved segments that only serve them now land together with delivery on `campaign` (#71), which merges after this PR. **Asked by:** the user ("transfer the campaign relevant data from admin to campaign service").
+- **Removed:** `packages/core/src/campaigns/**`, `packages/core/src/segments/**` (with their tests and `test-support.ts`), `apps/api/app/api/admin/campaigns/**` (28 routes), `segments/from-config`, `segments/[id]/preview`, `segments/[id]/refresh-count`, the `./campaigns` and `./segments` exports, `outcomeError` and `NEEDS_ADMIN_USER` from `lib/admin-outcome.ts` (only those routes used them).
+- **Kept, moved:** the engagement half of the segments module. `getEngagementCounts`, `listEngagementUsers` and `isEngagementSegment` now live in `@laneta/core/admin` (`engagement.ts`). `GET /segments` answers only the engagement counts; `GET /segments/:segment` lists an engagement segment's users and answers 400 `Invalid segment. Must be: active, cooling, dead` for anything else, as laneta-server did. `?type=custom`, saved-segment ids and the write routes come back with `campaign`.
+- **Tests:** core 556 → 465 (campaign and segment suites moved; engagement counts and list tests moved into `admin/engagement.test.ts`), api 493 → 475 (campaign route suite moved; `segments/routes.test.ts` keeps access, counts, list and the 400). `pnpm lint` ✅, core and api `pnpm test` ✅.
+- **Commit:** `d69ca3f`.
 
 ## Implementation
 | Path | Role |
