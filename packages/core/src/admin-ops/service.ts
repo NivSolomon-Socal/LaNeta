@@ -1,5 +1,6 @@
 import { prisma, type PrismaClient } from "@laneta/db";
 import { recordAdminAction, type AdminActor } from "../admin/audit";
+import { getEmailQueueCounts } from "../email-queue/producer";
 import { getRealtimeAdminGateway } from "./gateway";
 
 const ACTIVE = { status: "ACTIVE" } as const;
@@ -10,8 +11,8 @@ const upcoming = () => ({ startTime: { gt: new Date() }, user: ACTIVE });
 
 /**
  * GET /watchlist/stats. Same fields as laneta-server except `scheduler`: the
- * odds watchlist scheduler lives in the worker (not merged), so it is
- * `{ available: false, status: "unknown" }` until then.
+ * odds watchlist scheduler runs in apps/worker, which doesn't publish its
+ * status yet, so it is `{ available: false, status: "unknown" }`.
  */
 export async function getWatchlistStats(db: PrismaClient = prisma) {
   const where = upcoming();
@@ -74,12 +75,39 @@ export async function listWatchlistItems(params: URLSearchParams, db: PrismaClie
   return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 
-/** What the worker would report (schedulers, queues) and this app can't know yet. */
+/** What only the worker knows (its schedulers) and doesn't publish yet. */
 export const UNAVAILABLE_WORKER_PART = {
   available: false,
   status: "unknown",
-  reason: "Reported by the worker, which is not connected to the API yet",
+  reason: "The worker doesn't publish its scheduler status yet",
 } as const;
+
+/**
+ * `scheduler` in laneta-server's shape, which the admin app's System page reads
+ * without null checks (`scheduler.topEvents.isActive`, `scheduler.digest.schedule`).
+ * The cron jobs run in apps/worker, which doesn't publish their status yet, so
+ * nothing is claimed: not active, not running, plus the unknown marker.
+ * topEvents is now the worker's hot-game-alerts job; the digest isn't ported.
+ */
+export const SCHEDULER_STATUS_UNKNOWN = {
+  ...UNAVAILABLE_WORKER_PART,
+  topEvents: { isActive: false, isRunning: false, schedule: "Mon and Thu 09:00 (hot-game alerts, apps/worker): status not reported" },
+  digest: { isActive: false, schedule: "Not ported yet (still in laneta-server)", timezone: "America/Mexico_City" },
+} as const;
+
+type EmailQueueHealth =
+  | { available: true; waiting: number; active: number; completed: number; failed: number }
+  | { available: false; reason?: string; error?: string };
+
+/** laneta-server's emailQueue block: the BullMQ `email` queue's counts, or why there are none. */
+async function emailQueueHealth(): Promise<EmailQueueHealth> {
+  try {
+    const counts = await getEmailQueueCounts();
+    return counts ? { available: true, ...counts } : { available: false, reason: "REDIS_URL is not set: emails are sent without a queue" };
+  } catch (error) {
+    return { available: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 export interface RedisHealth {
   connected: boolean;
@@ -91,10 +119,9 @@ export interface RedisHealth {
 
 /**
  * GET /system/health. `redis` comes from the caller (the Redis client lives in
- * the API app). `server` and `postgres` as in laneta-server. `scheduler` and
- * `emailQueue` (BullMQ, schedulers) belong to the worker: each is
- * UNAVAILABLE_WORKER_PART, never made-up numbers. `sockets` come from the
- * realtime gateway (0 and 0 with the no-op default).
+ * the API app). `server` and `postgres` as in laneta-server. `emailQueue`: the
+ * BullMQ queue's counts. `scheduler`: SCHEDULER_STATUS_UNKNOWN until the worker
+ * publishes it. `sockets`: presence in Redis (0 and 0 when Redis is down).
  */
 export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = prisma) {
   const mem = process.memoryUsage();
@@ -106,7 +133,11 @@ export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = pri
     postgres = { connected: false, error: error instanceof Error ? error.message : String(error) };
   }
   const gateway = getRealtimeAdminGateway();
-  const [online, totalConnections] = await Promise.all([gateway.getOnlineUsers(), gateway.getConnectionCount()]);
+  const [online, totalConnections, emailQueue] = await Promise.all([
+    gateway.getOnlineUsers(),
+    gateway.getConnectionCount(),
+    emailQueueHealth(),
+  ]);
   return {
     server: {
       uptime: process.uptime(),
@@ -116,8 +147,8 @@ export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = pri
     },
     redis,
     postgres,
-    scheduler: UNAVAILABLE_WORKER_PART,
-    emailQueue: UNAVAILABLE_WORKER_PART,
+    scheduler: SCHEDULER_STATUS_UNKNOWN,
+    emailQueue,
     sockets: { onlineUsers: online.length, totalConnections },
   };
 }
@@ -134,7 +165,7 @@ export async function getOnlineUsers(db: PrismaClient = prisma) {
   return { count: online.length, users: rows.map((u) => ({ ...u, socketCount: sockets.get(u.clerkId) ?? 0 })) };
 }
 
-/** POST /notifications/broadcast: audited as notification.broadcast. `recipientCount` is whoever is connected (0 with the no-op gateway). */
+/** POST /notifications/broadcast: audited as notification.broadcast. `recipientCount`: users online when it was sent. */
 export async function broadcastNotification(
   actor: AdminActor,
   input: { title: string; message: string; type?: string },

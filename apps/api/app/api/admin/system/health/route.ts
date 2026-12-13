@@ -7,9 +7,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/admin/system/health — superadmin only, as in laneta-server.
- * { server, redis, postgres, scheduler, emailQueue, sockets }. scheduler and
- * emailQueue are { available: false, status: "unknown", reason } until the
- * worker reports them; sockets are 0 until its realtime gateway is registered.
+ * { server, redis, postgres, scheduler, emailQueue, sockets }: emailQueue has the
+ * BullMQ email queue's counts, sockets come from presence in Redis; scheduler
+ * keeps laneta-server's shape but says "unknown" until the worker publishes it.
  */
 export const GET = withRole(
   SUPERADMIN,

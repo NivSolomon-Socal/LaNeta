@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { loadBannedWords } from "@laneta/core/comments-admin";
-import { type RealtimeAdminGateway, setRealtimeAdminGateway } from "@laneta/core/admin-ops";
+import { noopRealtimeGateway, type RealtimeAdminGateway, setRealtimeAdminGateway } from "@laneta/core/admin-ops";
+import { type EmailQueueLike, setEmailQueue } from "@laneta/core/email-queue";
 import { MemoryRateLimiter } from "@laneta/redis";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setRateLimiter } from "@/lib/rate-limit";
@@ -292,7 +293,7 @@ describe("watchlist", () => {
 });
 
 describe("system health", () => {
-  it("reports server and postgres, and marks worker parts as unknown", async () => {
+  it("reports server and postgres; scheduler in the admin app's shape but unknown; no queue without REDIS_URL", async () => {
     await signIn("superadmin");
     const res = await health.GET(req("/x"), routeCtx);
     expect(res.status).toBe(200);
@@ -300,13 +301,60 @@ describe("system health", () => {
     expect(body.postgres).toEqual({ connected: true });
     expect(body.server.nodeVersion).toBe(process.version);
     expect(typeof body.redis.connected).toBe("boolean");
-    expect(body.scheduler).toMatchObject({ available: false, status: "unknown" });
-    expect(body.emailQueue).toMatchObject({ available: false, status: "unknown" });
+    // The admin app's System page reads these without null checks.
+    expect(body.scheduler).toMatchObject({
+      available: false,
+      status: "unknown",
+      topEvents: { isActive: false, isRunning: false },
+      digest: { isActive: false, timezone: "America/Mexico_City" },
+    });
+    expect(typeof body.scheduler.topEvents.schedule).toBe("string");
+    expect(typeof body.scheduler.digest.schedule).toBe("string");
+    expect(body.emailQueue).toEqual({ available: false, reason: "REDIS_URL is not set: emails are sent without a queue" });
     expect(body.sockets).toEqual({ onlineUsers: 0, totalConnections: 0 });
+  });
+
+  const fakeQueue = (counts: Partial<Record<"waiting" | "active" | "completed" | "failed", number>> | Error): EmailQueueLike => {
+    const count = (n: keyof Exclude<typeof counts, Error>) => async () => {
+      if (counts instanceof Error) throw counts;
+      return counts[n] ?? 0;
+    };
+    return {
+      add: async () => ({}),
+      addBulk: async () => [],
+      close: async () => {},
+      getWaitingCount: count("waiting"),
+      getActiveCount: count("active"),
+      getCompletedCount: count("completed"),
+      getFailedCount: count("failed"),
+    };
+  };
+
+  it("emailQueue has the BullMQ email queue's counts", async () => {
+    await signIn("superadmin");
+    setEmailQueue(fakeQueue({ waiting: 4, active: 1, completed: 120, failed: 2 }));
+    try {
+      const body = await (await health.GET(req("/x"), routeCtx)).json();
+      expect(body.emailQueue).toEqual({ available: true, waiting: 4, active: 1, completed: 120, failed: 2 });
+    } finally {
+      setEmailQueue(undefined);
+    }
+  });
+
+  it("emailQueue is unavailable, with the error, when the queue can't be read", async () => {
+    await signIn("superadmin");
+    setEmailQueue(fakeQueue(new Error("Connection is closed.")));
+    try {
+      const res = await health.GET(req("/x"), routeCtx);
+      expect(res.status).toBe(200);
+      expect((await res.json()).emailQueue).toEqual({ available: false, error: "Connection is closed." });
+    } finally {
+      setEmailQueue(undefined);
+    }
   });
 });
 
-describe("realtime (no-op gateway by default)", () => {
+describe("realtime (no Redis in tests: nobody connected)", () => {
   it("nobody is online and a broadcast reaches no one but is audited", async () => {
     const admin = await signIn("admin");
     expect(await (await onlineUsers.GET(req("/x"), routeCtx)).json()).toEqual({ count: 0, users: [] });
@@ -348,5 +396,42 @@ describe("realtime (no-op gateway by default)", () => {
     const res = await broadcast.POST(req("/x", { method: "POST", body: { title: "A", message: "B", type: "warning" } }), routeCtx);
     expect(await res.json()).toEqual({ success: true, recipientCount: 5 });
     expect(sent).toHaveBeenCalledWith({ title: "A", message: "B", type: "warning", sentBy: admin.email });
+  });
+});
+
+describe("audit:action", () => {
+  const recording = () => {
+    const events: Parameters<RealtimeAdminGateway["emitAuditAction"]>[0][] = [];
+    setRealtimeAdminGateway({ ...noopRealtimeGateway, emitAuditAction: async (e) => void events.push(e) });
+    return events;
+  };
+
+  it("is sent to the admin room for the AuditLog row a successful admin change wrote", async () => {
+    const admin = await signIn("admin");
+    const events = recording();
+    const res = await broadcast.POST(req("/x", { method: "POST", body: { title: "Hi", message: "There" } }), routeCtx);
+    expect(res.status).toBe(200);
+    const [row] = await testDb.auditLog.findMany({ where: { adminId: admin.id, action: "notification.broadcast" } });
+    expect(events).toEqual([{ id: row!.id, action: "notification.broadcast", targetType: null, targetId: null, adminId: admin.id, createdAt: row!.createdAt }]);
+  });
+
+  it("is sent after the change's transaction, with the row's target", async () => {
+    const admin = await signIn("admin");
+    const target = await makeUser();
+    const events = recording();
+    const res = await commentBan.POST(req("/x", { method: "POST", body: { userId: target.id, reason: "spam" } }), routeCtx);
+    expect(res.ok).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ action: "comment.ban", targetId: target.id, adminId: admin.id });
+    // The row is committed by the time the event goes out.
+    expect(await testDb.auditLog.count({ where: { id: events[0]!.id } })).toBe(1);
+  });
+
+  it("is not sent when the request fails", async () => {
+    await signIn("admin");
+    const events = recording();
+    const bad = await broadcast.POST(req("/x", { method: "POST", body: { title: "t" } }), routeCtx);
+    expect(bad.status).toBe(400);
+    expect(events).toEqual([]);
   });
 });
