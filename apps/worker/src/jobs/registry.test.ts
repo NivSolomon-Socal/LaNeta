@@ -26,3 +26,10 @@ describe("buildCronJobs", () => {
     }
   });
 });
+
+describe("queueConsumers", () => {
+  it("runs the email and comment-moderation queues", async () => {
+    const { queueConsumers } = await import("./registry");
+    expect(queueConsumers.map((consumer) => consumer.queue)).toEqual(["email", "comment-moderation"]);
+  });
+});
