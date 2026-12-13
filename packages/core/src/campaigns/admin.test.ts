@@ -28,7 +28,8 @@ import {
   updateCampaign,
   updateStep,
 } from "./admin";
-import { setCampaignDispatcher } from "./dispatcher";
+import { setCampaignDispatcher, type CampaignDispatcher } from "./dispatcher";
+import { runStepFanOut } from "./service";
 import { auditFor, createFixture, db } from "./test-support";
 
 const fx = createFixture();
@@ -38,7 +39,17 @@ const future = () => new Date(Date.now() + 86_400_000).toISOString();
 beforeAll(() => {
   process.env.UNSUBSCRIBE_SECRET = "test-unsubscribe-secret";
 });
-beforeEach(() => setCampaignDispatcher());
+/** No Redis in these tests: the queues only record. */
+const recording: CampaignDispatcher = { startStep: async () => {}, enqueueRecipients: async () => {}, removeRecipientJobs: async (ids) => ids.length };
+beforeEach(() => setCampaignDispatcher(recording));
+
+/** /send, then what the worker does for it (the fan-out). */
+async function sendAndFanOut(actor: Parameters<typeof sendCampaign>[0], campaignId: string) {
+  const result = await sendCampaign(actor, campaignId, db);
+  const [step1] = await listSteps(campaignId, db);
+  await runStepFanOut(step1!.id, db);
+  return result;
+}
 afterEach(() => fx.cleanup());
 afterAll(() => db.$disconnect());
 
@@ -291,10 +302,10 @@ describe("test send", () => {
   });
 
   it("uses the step's own from address; params override", async () => {
-    const { actor, campaign } = await newCampaign({ fromEmail: "promo@example.com", fromName: "Promo" });
+    const { actor, campaign } = await newCampaign({ fromEmail: "promo@lanetamailer.com", fromName: "Promo" });
     const { sent, sender } = fakeSender();
-    await sendCampaignTest(actor, campaign.id, { email: "me@example.com", params: { firstName: "Zed" } }, { sender }, db);
-    expect(sent[0]).toMatchObject({ from: "Promo <promo@example.com>", subject: "[TEST] Hola Zed" });
+    await sendCampaignTest(actor, campaign.id, { email: "me@example.com", params: { firstName: "Zed & Co" } }, { sender }, db);
+    expect(sent[0]).toMatchObject({ from: '"Promo" <promo@lanetamailer.com>', subject: "[TEST] Hola Zed & Co" });
   });
 
   it("validates the address, reports a refusal and sends nothing for unknown ids", async () => {
@@ -330,7 +341,7 @@ describe("send", () => {
     expect(await sendCampaign(actor, NOBODY, db)).toEqual({ status: "not_found", what: "Campaign or step 1" });
     const audit = (await auditFor(campaign.id)).at(-1)!;
     expect(audit).toMatchObject({ action: "campaign.send" });
-    expect(audit.details).toMatchObject({ recipientsCreated: 1, enqueued: 1 });
+    expect(audit.details).toMatchObject({ audience: 1 });
   });
 
   it("an empty audience is a conflict and the campaign fails", async () => {
@@ -352,7 +363,7 @@ describe("send", () => {
     expect(await sendStepNow(actor, campaign.id, created.step.id, db)).toEqual({ status: "ok", created: 1, enqueued: 1 });
     expect(await sendStepNow(actor, campaign.id, created.step.id, db)).toEqual({ status: "conflict", error: "Cannot send step in status sending" });
     expect(await sendStepNow(actor, campaign.id, NOBODY, db)).toEqual({ status: "not_found" });
-    expect((await auditFor(created.step.id)).at(-1)).toMatchObject({ action: "campaign_step.send_now", details: { created: 1, enqueued: 1 } });
+    expect((await auditFor(created.step.id)).at(-1)).toMatchObject({ action: "campaign_step.send_now", details: { audience: 1 } });
   });
 });
 
@@ -393,13 +404,48 @@ describe("steps", () => {
     expect(await createStep(actor, campaign.id, { subject: "s", html: "h" }, db)).toEqual({ status: "conflict", error: "Cannot add steps to a canceled campaign" });
   });
 
-  it("a finished campaign goes back to draft when a step is added", async () => {
+  it("a finished campaign takes no new steps (laneta-server put it back to draft)", async () => {
     const { actor, campaign } = await newCampaign();
     const [step1] = await listSteps(campaign.id, db);
     await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "sent", completedAt: new Date() } });
     await db.campaign.update({ where: { id: campaign.id }, data: { status: "sent" } });
-    await createStep(actor, campaign.id, { subject: "follow-up", html: "h" }, db);
-    expect((await getCampaign(campaign.id, db))!.status).toBe("draft");
+    expect(await createStep(actor, campaign.id, { subject: "follow-up", html: "h" }, db)).toEqual({ status: "conflict", error: "Cannot add steps to a sent campaign" });
+    expect((await getCampaign(campaign.id, db))!.status).toBe("sent");
+  });
+
+  it("a step following one that was already sent is scheduled right away; one following a failed step is canceled", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step1] = await listSteps(campaign.id, db);
+    const done = new Date(Date.now() - 60_000);
+    await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "sent", completedAt: done } });
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "sending" } });
+    const made = await createStep(actor, campaign.id, { subject: "f", html: "h", triggerType: "relative_to_previous", offsetFromStepId: step1!.id, offsetMinutes: 30 }, db);
+    expect(made).toMatchObject({ status: "ok", step: { status: "scheduled" } });
+    expect((made as { step: { scheduledFor: Date } }).step.scheduledFor.getTime()).toBe(done.getTime() + 30 * 60_000);
+
+    await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "failed" } });
+    const after = await createStep(actor, campaign.id, { subject: "g", html: "h", triggerType: "relative_to_previous", offsetFromStepId: step1!.id, offsetMinutes: 30 }, db);
+    expect(after).toMatchObject({ status: "ok", step: { status: "canceled" } });
+  });
+
+  it("schedule times must be in the future and the sender on the sending domain", async () => {
+    const { actor, campaign } = await newCampaign();
+    const past = new Date(Date.now() - 60_000).toISOString();
+    expect(await updateCampaign(actor, campaign.id, { scheduledFor: past }, db)).toEqual({ status: "invalid", error: "scheduledFor must be in the future" });
+    expect(await createStep(actor, campaign.id, { subject: "s", html: "h", scheduledFor: past }, db)).toEqual({ status: "invalid", error: "scheduledFor must be in the future" });
+    expect(await createStep(actor, campaign.id, { subject: "s", html: "h", fromEmail: "x@gmail.com" }, db)).toEqual({
+      status: "invalid", error: "fromEmail must use the sending domain @lanetamailer.com",
+    });
+    expect(await updateCampaign(actor, campaign.id, { fromEmail: "not-an-email" }, db)).toEqual({ status: "invalid", error: "fromEmail is not a valid email address" });
+  });
+
+  it("an absolute step's status follows its time when edited", async () => {
+    const { actor, campaign } = await newCampaign();
+    const made = await createStep(actor, campaign.id, { subject: "s2", html: "h" }, db);
+    const id = (made as { step: { id: string } }).step.id;
+    expect(await updateStep(actor, campaign.id, id, { scheduledFor: future() }, db)).toMatchObject({ step: { status: "scheduled" } });
+    expect(await updateStep(actor, campaign.id, id, { scheduledFor: null }, db)).toMatchObject({ step: { status: "draft", scheduledFor: null } });
+    expect(await updateStep(actor, campaign.id, id, { subject: "only the subject" }, db)).toMatchObject({ step: { status: "draft" } });
   });
 
   it("updateStep: edits, trigger flips and status rules", async () => {
@@ -436,13 +482,17 @@ describe("steps", () => {
     const two = await createStep(actor, campaign.id, { subject: "2", html: "h" }, db);
     const three = await createStep(actor, campaign.id, { subject: "3", html: "h" }, db);
     const child = await createStep(actor, campaign.id, { subject: "c", html: "h", triggerType: "relative_to_previous", offsetFromStepId: (two as { step: { id: string } }).step.id, offsetMinutes: 5 }, db);
-    void step1; void three; void child;
+    void step1; void three;
 
     const twoId = (two as { step: { id: string } }).step.id;
+    const childId = (child as { step: { id: string } }).step.id;
+    // a step others follow can't be deleted (laneta-server left them waiting forever)
+    expect(await deleteStep(actor, campaign.id, twoId, db)).toEqual({ status: "conflict", error: "1 step(s) follow this step; change or delete them first" });
+    await db.campaignStep.update({ where: { id: childId }, data: { status: "draft" } });
+    expect(await deleteStep(actor, campaign.id, childId, db)).toEqual({ status: "ok" });
     expect(await deleteStep(actor, campaign.id, twoId, db)).toEqual({ status: "ok" });
     const steps = await listSteps(campaign.id, db);
-    expect(steps.map((s) => s.ordinal)).toEqual([1, 2, 3]);
-    expect(steps[2]!.offsetFromStepId).toBeNull();
+    expect(steps.map((s) => s.ordinal)).toEqual([1, 2]);
     expect((await auditFor(twoId)).at(-1)).toMatchObject({ action: "campaign_step.delete", details: { campaignId: campaign.id, ordinal: 2 } });
 
     await db.campaignStep.update({ where: { id: steps[1]!.id }, data: { status: "scheduled" } });
@@ -465,6 +515,11 @@ describe("steps", () => {
     expect(await reorderSteps(actor, campaign.id, { stepIds: [s3.step.id, s1!.id, s2.step.id] }, db)).toEqual({ status: "ok" });
     expect((await listSteps(campaign.id, db)).map((s) => [s.id, s.ordinal])).toEqual([[s3.step.id, 1], [s1!.id, 2], [s2.step.id, 3]]);
     expect((await auditFor(campaign.id)).at(-1)).toMatchObject({ action: "campaign_step.reorder", details: { stepIds: [s3.step.id, s1!.id, s2.step.id] } });
+
+    // a step that follows another can't move before it, and step 1 must be absolute
+    await updateStep(actor, campaign.id, s2.step.id, { triggerType: "relative_to_previous", offsetFromStepId: s1!.id, offsetMinutes: 5 }, db);
+    expect(await reorderSteps(actor, campaign.id, { stepIds: [s2.step.id, s3.step.id, s1!.id] }, db)).toEqual({ status: "invalid", error: "Step 1 must have an absolute trigger" });
+    expect(await reorderSteps(actor, campaign.id, { stepIds: [s3.step.id, s2.step.id, s1!.id] }, db)).toEqual({ status: "invalid", error: "Step 2 follows step 3, so it must come after it" });
 
     await db.campaignStep.update({ where: { id: s2.step.id }, data: { status: "failed" } });
     expect(await reorderSteps(actor, campaign.id, { stepIds: [s1!.id, s2.step.id, s3.step.id] }, db)).toEqual({
@@ -501,12 +556,13 @@ describe("recipients and stats views", () => {
   it("lists recipients with filters, sorting, paging, email log times and CSV", async () => {
     const u = await fx.makeUser();
     const { actor, campaign } = await newCampaign({}, [u.email]);
-    await sendCampaign(actor, campaign.id, db);
+    await sendAndFanOut(actor, campaign.id);
     await db.campaignRecipient.create({ data: { campaignId: campaign.id, email: `zeta-${fx.token}@example.com`, status: "failed", errorMessage: "bad" } });
 
     const all = await listCampaignRecipients(campaign.id, new URLSearchParams(), db);
     expect(all).toMatchObject({ total: 2, page: 1, limit: 50, totalPages: 1 });
     expect(all.items[0]!.emailLog).toMatchObject({ status: "queued" });
+    expect(all.items[0]).not.toHaveProperty("paramsSnapshot"); // holds the personal unsubscribe link
     expect((await listCampaignRecipients(campaign.id, new URLSearchParams("status=failed"), db)).items.map((r) => r.errorMessage)).toEqual(["bad"]);
     expect((await listCampaignRecipients(campaign.id, new URLSearchParams("search=ZETA"), db)).total).toBe(1);
     expect((await listCampaignRecipients(campaign.id, new URLSearchParams("sortBy=email&sortDir=desc&limit=1"), db)).items[0]!.email).toContain("zeta");
@@ -526,10 +582,11 @@ describe("recipients and stats views", () => {
     const before = await getCampaignStatsView(campaign.id, db);
     expect(before).toMatchObject({ timeseries: [], stats: { total: 0 }, stepAggregate: { totalRecipients: 0 } });
 
-    await sendCampaign(actor, campaign.id, db);
+    await sendAndFanOut(actor, campaign.id);
     const started = (await getCampaign(campaign.id, db))!.startedAt!;
     const log = await db.emailLog.findFirstOrThrow({ where: { campaignId: campaign.id } });
-    await db.emailLog.update({ where: { id: log.id }, data: { openedAt: new Date(started.getTime() + 60_000), clickedAt: new Date() } });
+    const at = new Date(started.getTime() + 60_000);
+    await db.emailLog.update({ where: { id: log.id }, data: { openedAt: at, clickedAt: at } });
     const view = await getCampaignStatsView(campaign.id, db);
     expect(view!.stats).toMatchObject({ total: 1, queued: 1 });
     expect(view!.steps).toHaveLength(1);

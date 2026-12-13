@@ -30,8 +30,10 @@ export interface EmailJobItem {
   html: string;
   headers?: Record<string, string>;
   tags?: { name: string; value: string }[];
-  /** Set for campaign emails; passed to the campaign hook (campaigns aren't ported yet). */
+  /** Set for campaign emails; passed to the campaign hook. */
   campaignId?: string;
+  /** Sender for this email; default the configured EMAIL_FROM (campaign steps have their own). */
+  from?: string;
 }
 
 export type SingleEmailJob = EmailJobItem;

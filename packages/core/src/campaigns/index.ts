@@ -1,6 +1,9 @@
 export {
   AUDIENCE_TYPES,
+  audienceWhere,
   buildFilterWhere,
+  countStepAudience,
+  MARKETING_AUDIENCE_BASE,
   previewAudience,
   resolveAudience,
   resolveStepAudience,
@@ -12,16 +15,35 @@ export {
 } from "./audience";
 export { buildParamsSnapshot, getVariableDefaults } from "./params";
 export {
+  bullmqDispatcher,
+  closeCampaignQueues,
+  createCampaignQueues,
   getCampaignDispatcher,
-  noopDispatcher,
+  recipientJobId,
   setCampaignDispatcher,
+  startJobId,
+  CampaignQueueUnavailableError,
+  CAMPAIGN_EMAIL_JOB_OPTIONS,
+  CAMPAIGN_EMAIL_QUEUE,
+  CAMPAIGN_START_QUEUE,
   type CampaignDispatcher,
   type CampaignEmailJob,
+  type CampaignStartJob,
 } from "./dispatcher";
 export {
+  campaignStatusForEvent,
   cancelCampaign,
+  cancelDependents,
   cancelStep,
   computeStepScheduledFor,
+  countersFor,
+  finishStepIfDone,
+  recoverStuckCampaigns,
+  runDueSteps,
+  runStepFanOut,
+  settleWaitingStep,
+  DUE_STEPS_PER_TICK,
+  type RecipientResultStatus,
   createStepRecipients,
   enqueueStep,
   getCampaignStats,
@@ -66,3 +88,4 @@ export {
   type TestDeps,
 } from "./admin";
 export { validateTestEmail } from "./validation";
+export { formatFrom, renderSubject } from "./templates";

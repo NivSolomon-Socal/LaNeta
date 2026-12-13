@@ -1,4 +1,5 @@
 import { isValidEmail, validateAudienceConfig, validateStepFilter, AUDIENCE_TYPES, type AudienceConfig } from "./audience";
+import { emailDomain, senderAddress } from "./templates";
 
 // Request-body rules of the campaign routes, from laneta-server routes/adminCampaigns.js
 // (sanitizeCampaignBody, validateForCreate, sanitizeStepBody, validateStepBody).
@@ -140,4 +141,23 @@ export function validateTestEmail(email: unknown): string | null {
   if (!email || typeof email !== "string") return "email is required";
   if (!isValidEmail(email)) return "email is invalid";
   return null;
+}
+
+/**
+ * fromEmail must be a valid address on the sending domain (the domain of EMAIL_FROM):
+ * Resend refuses any other domain, which laneta-server only found out when every email
+ * of the send failed. null when fine (or not given).
+ */
+export function validateFromEmail(fromEmail: string | null | undefined, defaultFrom: string): string | null {
+  if (!fromEmail) return null;
+  if (!isValidEmail(fromEmail)) return "fromEmail is not a valid email address";
+  const allowed = emailDomain(senderAddress(defaultFrom));
+  if (allowed && emailDomain(fromEmail) !== allowed) return `fromEmail must use the sending domain @${allowed}`;
+  return null;
+}
+
+/** A schedule time must be in the future (laneta-server accepted a past one on create and edit). */
+export function validateFutureDate(date: Date | null | undefined, field = "scheduledFor", now = Date.now()): string | null {
+  if (!date) return null;
+  return date.getTime() <= now ? `${field} must be in the future` : null;
 }

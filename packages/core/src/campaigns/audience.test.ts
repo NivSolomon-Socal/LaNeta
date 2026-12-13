@@ -36,10 +36,10 @@ describe("validateAudienceConfig", () => {
 });
 
 describe("buildFilterWhere", () => {
-  it("always excludes banned and deleted users and requires alerts unless alertsEnabled is false", () => {
+  it("always excludes banned and deleted users and requires marketing consent (alerts and promotions), whatever the filter says", () => {
     const where = buildFilterWhere({});
-    expect(where).toMatchObject({ isBanned: false, status: "ACTIVE", preferences: { is: { alerts: true } } });
-    expect(buildFilterWhere({ alertsEnabled: false }).preferences).toEqual({ is: {} });
+    expect(where).toMatchObject({ isBanned: false, status: "ACTIVE", preferences: { is: { alerts: true, promotions: true } } });
+    expect(buildFilterWhere({ alertsEnabled: false, promotionsEnabled: false }).preferences).toEqual({ is: { alerts: true, promotions: true } });
   });
 
   it("turns day filters into cutoffs from `now`", () => {
@@ -61,6 +61,7 @@ describe("resolveAudience", () => {
     const ok = await fx.makeUser();
     await fx.makeUser({ isBanned: true });
     await fx.makeUser({ alerts: false });
+    await fx.makeUser({ promotions: false });
     await fx.makeUser({ status: "DELETED" });
     await fx.makeUser({ network: "other-network" });
 
@@ -68,8 +69,8 @@ describe("resolveAudience", () => {
     expect(out.map((r) => r.email)).toEqual([ok.email]);
     expect(out[0]).toMatchObject({ id: ok.id, firstName: "Ana" });
 
-    const withOptOut = await resolveAudience("filter", { filter: { network: fx.token, alertsEnabled: false } }, db);
-    expect(withOptOut).toHaveLength(2); // the opted-out user too
+    // alertsEnabled:false no longer lets opted-out users in
+    expect(await resolveAudience("filter", { filter: { network: fx.token, alertsEnabled: false } }, db)).toHaveLength(1);
   });
 
   it("filter: createdAfterDays and language", async () => {
@@ -97,17 +98,23 @@ describe("resolveAudience", () => {
     expect(ids).toContain(u.id);
   });
 
-  it("email_list: opt-outs respected by default, allowUnregistered adds bare addresses, lowercased", async () => {
+  it("email_list: only users with an account who accept marketing, case-insensitive; the bypass options are refused", async () => {
     const a = await fx.makeUser();
     const optedOut = await fx.makeUser({ alerts: false });
-    const emails = [a.email.toUpperCase(), optedOut.email, `ghost-${fx.token}@example.com`];
+    const noPromo = await fx.makeUser({ promotions: false });
+    const emails = [a.email.toUpperCase(), optedOut.email, noPromo.email, `ghost-${fx.token}@example.com`];
 
-    const plain = await resolveAudience("email_list", { emails }, db);
-    expect(plain.map((r) => r.id)).toEqual([a.id]);
+    expect((await resolveAudience("email_list", { emails }, db)).map((r) => r.id)).toEqual([a.id]);
+    expect(validateAudienceConfig("email_list", { emails, respectOptOuts: false })).toBe("respectOptOuts:false is not supported: users who unsubscribed are never emailed");
+    expect(validateAudienceConfig("email_list", { emails, allowUnregistered: true })).toBe("allowUnregistered is not supported: every recipient needs an account");
+    // a campaign saved before keeps sending only to those allowed
+    expect((await resolveAudience("email_list", { emails, respectOptOuts: false, allowUnregistered: true }, db)).map((r) => r.id)).toEqual([a.id]);
+  });
 
-    const all = await resolveAudience("email_list", { emails, respectOptOuts: false, allowUnregistered: true }, db);
-    expect(all.map((r) => r.email).sort()).toEqual([a.email, optedOut.email, `ghost-${fx.token}@example.com`].sort());
-    expect(all.find((r) => r.id === null)).toMatchObject({ firstName: "", preferences: null });
+  it("filter values outside their enums are refused instead of failing the query", () => {
+    expect(validateStepFilter({ roleIn: ["admin", "boss"] })).toMatch(/^roleIn has unknown values: boss/);
+    expect(validateStepFilter({ subscriptionType: "gold" })).toMatch(/^subscriptionType must be one of/);
+    expect(validateAudienceConfig("filter", { filter: { signupMethodIn: ["fax"] } })).toMatch(/^signupMethodIn has unknown values: fax/);
   });
 
   it("email_list never includes a deleted or banned user, even with respectOptOuts false", async () => {

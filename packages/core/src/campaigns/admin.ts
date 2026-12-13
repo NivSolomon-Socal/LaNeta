@@ -5,8 +5,8 @@ import { parseAdminPaging, parseDateRange, parseList, parseSort } from "../admin
 import { getEmailConfig } from "../email/config";
 import { resendSender, type EmailSender } from "../email";
 import { validateAudienceConfig } from "./audience";
-import { getCampaignStats, getCampaignStepStats, rollUpCampaignStatus, sendStep } from "./service";
-import { extractVariables, getRenderer, listRenderers, renderForCampaign, renderTemplate } from "./templates";
+import { getCampaignStats, getCampaignStepStats, rollUpCampaignStatus, sendStep, settleWaitingStep } from "./service";
+import { extractVariables, formatFrom, getRenderer, listRenderers, renderForCampaign, renderSubject, renderTemplate } from "./templates";
 import {
   bodyObject,
   isObject,
@@ -14,6 +14,8 @@ import {
   sanitizeCampaignBody,
   sanitizeStepBody,
   validateCampaignForCreate,
+  validateFromEmail,
+  validateFutureDate,
   validateStepBody,
   validateTestEmail,
   HTML_SCRIPT_REGEX,
@@ -24,6 +26,9 @@ import {
 // routes/adminCampaigns.js. Each change and its AuditLog row commit together.
 // Outcomes that were an HTTP status in laneta-server come back as a `status` for
 // the route to map: invalid (400), not_found (404), conflict (409).
+//
+// Every status change is conditional on the status it was checked against, so an edit
+// racing the scheduler or a send gets a 409 instead of putting a sending step back.
 
 const CAMPAIGN_STATUSES = ["draft", "scheduled", "sending", "sent", "failed", "canceled"] as const satisfies readonly CampaignStatus[];
 const RECIPIENT_STATUSES = ["pending", "queued", "sent", "delivered", "bounced", "failed", "opened", "clicked"] as const;
@@ -36,6 +41,13 @@ const invalid = (error: string): Invalid => ({ status: "invalid", error });
 const conflict = (error: string): Conflict => ({ status: "conflict", error });
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
+
+/** The sender and schedule checks every create and edit shares; null when fine. */
+function checkSendFields(fields: { fromEmail?: string | null; scheduledFor?: Date | null }): string | null {
+  return validateFromEmail(fields.fromEmail, getEmailConfig().from) ?? validateFutureDate(fields.scheduledFor);
+}
+
+const changed = (what: string) => conflict(`The ${what} changed status while saving; reload and try again`);
 
 // ---------------------------------------------------------------------------
 // List
@@ -103,7 +115,7 @@ export async function createCampaign(actor: AdminActor, rawBody: unknown, db: Pr
   if (!actor.adminId) return { status: "no_admin" } satisfies NoAdmin;
   const { fields: body, error } = sanitizeCampaignBody(rawBody);
   if (error) return invalid(error);
-  const problem = validateCampaignForCreate(body);
+  const problem = validateCampaignForCreate(body) ?? checkSendFields(body);
   if (problem) return invalid(problem);
 
   const scheduledFor = body.scheduledFor ?? null;
@@ -182,6 +194,8 @@ export async function createCampaignFromTemplate(actor: AdminActor, rawBody: unk
 
   const fromName = (body.fromName as string) || "LA NETA";
   const fromEmail = (body.fromEmail as string) || null;
+  const sendProblem = checkSendFields({ fromEmail, scheduledFor: sched.value });
+  if (sendProblem) return invalid(sendProblem);
   const variables = json(rendered.variables || []);
   const staticParams = json(body.staticParams || {});
   const declaredSteps = rendered.steps?.length
@@ -279,6 +293,8 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
   const { fields: body, error } = sanitizeCampaignBody(rawBody);
   if (error) return invalid(error);
   if (body.html && HTML_SCRIPT_REGEX.test(body.html)) return invalid("html must not contain <script> tags");
+  const sendProblem = checkSendFields(body);
+  if (sendProblem) return invalid(sendProblem);
   if (body.audienceType || body.audienceConfig) {
     const problem = validateAudienceConfig(
       body.audienceType || existing.audienceType,
@@ -296,7 +312,7 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
   if ("scheduledFor" in body) stepData.status = body.scheduledFor ? "scheduled" : "draft";
 
   const { variables, staticParams, audienceConfig, audienceType, ...plain } = body;
-  const data: Prisma.CampaignUncheckedUpdateInput = {
+  const data: Prisma.CampaignUncheckedUpdateManyInput = {
     ...plain,
     ...(audienceType && { audienceType: audienceType as never }),
     ...(variables && { variables: json(variables) }),
@@ -304,7 +320,9 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
     ...(audienceConfig && { audienceConfig: json(audienceConfig) }),
   };
   const campaign = await db.$transaction(async (tx) => {
-    const c = await tx.campaign.update({ where: { id }, data });
+    const { count } = await tx.campaign.updateMany({ where: { id, status: { in: ["draft", "scheduled"] } }, data });
+    if (count === 0) return null;
+    const c = await tx.campaign.findUniqueOrThrow({ where: { id } });
     if (Object.keys(stepData).length > 0) {
       // never overwrite a step that is already running
       await tx.campaignStep.updateMany({ where: { campaignId: id, ordinal: 1, status: { in: ["draft", "scheduled"] } }, data: stepData });
@@ -312,6 +330,7 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
     await recordAdminAction(tx, actor, { action: "campaign.update", targetId: id, targetType: "Campaign", details: { fields: Object.keys(body) } });
     return c;
   });
+  if (!campaign) return changed("campaign");
   return { status: "ok", campaign } as const;
 }
 
@@ -320,10 +339,13 @@ export async function deleteCampaign(actor: AdminActor, id: string, db: PrismaCl
   const existing = await db.campaign.findUnique({ where: { id } });
   if (!existing) return { status: "not_found" } as const;
   if (!["draft", "canceled", "failed"].includes(existing.status)) return conflict(`Cannot delete campaign in status ${existing.status}`);
-  await db.$transaction(async (tx) => {
-    await tx.campaign.delete({ where: { id } });
+  const deleted = await db.$transaction(async (tx) => {
+    const { count } = await tx.campaign.deleteMany({ where: { id, status: { in: ["draft", "canceled", "failed"] } } });
+    if (count === 0) return false;
     await recordAdminAction(tx, actor, { action: "campaign.delete", targetId: id, targetType: "Campaign", details: { name: existing.name } });
+    return true;
   });
+  if (!deleted) return changed("campaign");
   return { status: "ok" } as const;
 }
 
@@ -350,7 +372,7 @@ function renderPreview(source: Pick<Source, "html" | "subject" | "staticParams">
   const merged = { ...(isObject(source.staticParams) ? source.staticParams : {}), ...bodyParams(rawBody) };
   return {
     html: renderTemplate(source.html, merged),
-    subject: renderTemplate(source.subject, merged),
+    subject: renderSubject(source.subject, merged),
     detectedVariables: extractVariables(source.html),
   };
 }
@@ -390,10 +412,10 @@ async function sendTest(
   const merged = { ...(isObject(source.staticParams) ? source.staticParams : {}), email: to, firstName: params.firstName || "Test", ...params };
   const config = getEmailConfig();
   const result = await (sender ?? resendSender()).send({
-    from: source.fromEmail ? `${source.fromName || "LA NETA"} <${source.fromEmail}>` : config.from,
+    from: source.fromEmail ? formatFrom(source.fromName, source.fromEmail) : config.from,
     to,
     replyTo: config.replyTo,
-    subject: `[TEST] ${renderTemplate(source.subject, merged)}`,
+    subject: `[TEST] ${renderSubject(source.subject, merged)}`,
     html: renderTemplate(source.html, merged),
     tags,
   });
@@ -456,9 +478,12 @@ function parseRunAt(rawBody: unknown, sendNow: string): Invalid | { runAt: Date 
 }
 
 /**
- * POST /api/admin/campaigns/:id/send: sends step 1 now (draft or scheduled). Later steps
- * go through sendStepNow or their schedule. 409 when it can't be sent, or when the audience is
- * empty (laneta-server answered 500 for that; the step is marked failed either way).
+ * POST /api/admin/campaigns/:id/send: sends step 1 now (draft or scheduled); the worker
+ * creates the recipients and sends. `recipientsCreated` and `enqueued` are the audience
+ * size (laneta-server created and queued them inside the request; the admin app shows
+ * `enqueued`). Later steps go through sendStepNow or their schedule. 409 when it can't be
+ * sent, or when the audience is empty (the step is marked failed). Throws
+ * CampaignQueueUnavailableError without Redis.
  */
 export async function sendCampaign(actor: AdminActor, campaignId: string, db: PrismaClient = prisma) {
   const step1 = await db.campaignStep.findFirst({ where: { campaignId, ordinal: 1 }, select: { id: true, status: true } });
@@ -471,11 +496,11 @@ export async function sendCampaign(actor: AdminActor, campaignId: string, db: Pr
       action: "campaign.send",
       targetId: campaignId,
       targetType: "Campaign",
-      details: (r) => ({ stepId: step1.id, recipientsCreated: r.created, enqueued: r.enqueued }),
+      details: (r) => ({ stepId: step1.id, audience: r.audience }),
     },
     db,
   );
-  if (result.status === "ok") return { status: "ok", recipientsCreated: result.created, enqueued: result.enqueued } as const;
+  if (result.status === "ok") return { status: "ok", recipientsCreated: result.audience, enqueued: result.audience } as const;
   if (result.status === "bad_status") return conflict(`Cannot send step in status ${result.current}`);
   if (result.status === "no_recipients") return conflict("Audience resolved to 0 recipients");
   return { status: "not_found", what: "Campaign or step 1" } as const;
@@ -488,10 +513,10 @@ export async function sendStepNow(actor: AdminActor, campaignId: string, stepId:
   if (!["draft", "scheduled"].includes(step.status)) return conflict(`Cannot send step in status ${step.status}`);
   const result = await sendStep(
     stepId,
-    { actor, action: "campaign_step.send_now", targetId: stepId, targetType: "CampaignStep", details: (r) => ({ created: r.created, enqueued: r.enqueued }) },
+    { actor, action: "campaign_step.send_now", targetId: stepId, targetType: "CampaignStep", details: (r) => ({ audience: r.audience }) },
     db,
   );
-  if (result.status === "ok") return { status: "ok", created: result.created, enqueued: result.enqueued } as const;
+  if (result.status === "ok") return { status: "ok", created: result.audience, enqueued: result.audience } as const;
   if (result.status === "bad_status") return conflict(`Cannot send step in status ${result.current}`);
   if (result.status === "no_recipients") return conflict("Audience resolved to 0 recipients");
   return { status: "not_found" } as const;
@@ -515,8 +540,10 @@ export async function scheduleCampaign(actor: AdminActor, id: string, rawBody: u
   if (!["draft", "scheduled"].includes(step1.status)) return conflict(`Cannot schedule step in status ${step1.status}`);
 
   const campaign = await db.$transaction(async (tx) => {
-    const c = await tx.campaign.update({ where: { id }, data: { status: "scheduled", scheduledFor: parsed.runAt } });
-    await tx.campaignStep.update({ where: { id: step1.id }, data: { status: "scheduled", scheduledFor: parsed.runAt } });
+    const moved = await tx.campaignStep.updateMany({ where: { id: step1.id, status: { in: ["draft", "scheduled"] } }, data: { status: "scheduled", scheduledFor: parsed.runAt } });
+    const updated = await tx.campaign.updateMany({ where: { id, status: { in: ["draft", "scheduled"] } }, data: { status: "scheduled", scheduledFor: parsed.runAt } });
+    if (moved.count === 0 || updated.count === 0) throw new StatusChanged();
+    const c = await tx.campaign.findUniqueOrThrow({ where: { id } });
     await recordAdminAction(tx, actor, {
       action: "campaign.schedule",
       targetId: id,
@@ -524,7 +551,8 @@ export async function scheduleCampaign(actor: AdminActor, id: string, rawBody: u
       details: { scheduledFor: parsed.runAt.toISOString(), stepId: step1.id },
     });
     return c;
-  });
+  }).catch(onStatusChanged);
+  if (!campaign) return changed("campaign");
   return { status: "ok", campaign } as const;
 }
 
@@ -534,11 +562,14 @@ export async function unscheduleCampaign(actor: AdminActor, id: string, db: Pris
   if (!existing) return { status: "not_found" } as const;
   if (existing.status !== "scheduled") return conflict(`Cannot unschedule campaign in status ${existing.status}`);
   const campaign = await db.$transaction(async (tx) => {
-    const c = await tx.campaign.update({ where: { id }, data: { status: "draft", scheduledFor: null } });
+    const { count } = await tx.campaign.updateMany({ where: { id, status: "scheduled" }, data: { status: "draft", scheduledFor: null } });
+    if (count === 0) return null;
     await tx.campaignStep.updateMany({ where: { campaignId: id, ordinal: 1, status: "scheduled" }, data: { status: "draft", scheduledFor: null } });
+    await rollUpCampaignStatus(id, tx);
     await recordAdminAction(tx, actor, { action: "campaign.unschedule", targetId: id, targetType: "Campaign" });
-    return c;
+    return tx.campaign.findUniqueOrThrow({ where: { id } });
   });
+  if (!campaign) return changed("campaign");
   return { status: "ok", campaign } as const;
 }
 
@@ -574,7 +605,12 @@ export async function listCampaignRecipients(campaignId: string, params: URLSear
       orderBy,
       skip: (page - 1) * limit,
       take: limit,
-      include: { emailLog: { select: { sentAt: true, deliveredAt: true, openedAt: true, clickedAt: true, errorMessage: true, status: true } } },
+      // Not paramsSnapshot: it holds each recipient's personal unsubscribe link.
+      select: {
+        id: true, campaignId: true, campaignStepId: true, userId: true, email: true, status: true, errorMessage: true,
+        emailLogId: true, createdAt: true, updatedAt: true,
+        emailLog: { select: { sentAt: true, deliveredAt: true, openedAt: true, clickedAt: true, errorMessage: true, status: true } },
+      },
     }),
     db.campaignRecipient.count({ where }),
   ]);
@@ -598,15 +634,17 @@ export function campaignRecipientsCsv(items: readonly ListedRecipient[]): string
 
 /** Opens and clicks per hour over the 24 hours after the campaign started. */
 async function openClickSeries(campaignId: string, startedAt: Date, db: PrismaClient) {
+  // Opens by openedAt and clicks by clickedAt (laneta-server counted only the clicks of
+  // emails also opened in the window, in the hour of the open).
+  const end = new Date(startedAt.getTime() + 24 * 3600 * 1000);
   const rows = await db.$queryRaw<{ bucket: Date; opened: bigint; clicked: bigint }[]>`
-    SELECT
-      DATE_TRUNC('hour', "openedAt") AS bucket,
-      COUNT(*) FILTER (WHERE "openedAt" IS NOT NULL) AS opened,
-      COUNT(*) FILTER (WHERE "clickedAt" IS NOT NULL) AS clicked
-    FROM "EmailLog"
-    WHERE "campaignId" = ${campaignId}
-      AND "openedAt" >= ${startedAt}
-      AND "openedAt" < ${new Date(startedAt.getTime() + 24 * 3600 * 1000)}
+    SELECT bucket, SUM(opened)::bigint AS opened, SUM(clicked)::bigint AS clicked FROM (
+      SELECT DATE_TRUNC('hour', "openedAt") AS bucket, 1 AS opened, 0 AS clicked FROM "EmailLog"
+      WHERE "campaignId" = ${campaignId} AND "openedAt" >= ${startedAt} AND "openedAt" < ${end}
+      UNION ALL
+      SELECT DATE_TRUNC('hour', "clickedAt") AS bucket, 0 AS opened, 1 AS clicked FROM "EmailLog"
+      WHERE "campaignId" = ${campaignId} AND "clickedAt" >= ${startedAt} AND "clickedAt" < ${end}
+    ) events
     GROUP BY bucket
     ORDER BY bucket ASC
   `;
@@ -649,20 +687,43 @@ const stepData = (fields: StepFields): Prisma.CampaignStepUncheckedUpdateInput =
   };
 };
 
+/** Thrown inside a transaction when a conditional update matched nothing; becomes a 409. */
+class StatusChanged extends Error {}
+const onStatusChanged = (error: unknown) => {
+  if (error instanceof StatusChanged) return null;
+  throw error;
+};
+
+/** Relative steps must come after the step they follow (by ordinal). Null when fine. */
+function checkStepOrder(steps: { id: string; ordinal: number; triggerType: string; offsetFromStepId: string | null }[]): string | null {
+  const ordinalOf = new Map(steps.map((s) => [s.id, s.ordinal]));
+  for (const step of steps) {
+    if (step.triggerType !== "relative_to_previous" || !step.offsetFromStepId) continue;
+    const parent = ordinalOf.get(step.offsetFromStepId);
+    if (parent !== undefined && parent >= step.ordinal) return `Step ${step.ordinal} follows step ${parent}, so it must come after it`;
+  }
+  return null;
+}
+
 /**
- * POST /api/admin/campaigns/:id/steps: appends a step (any campaign but a canceled
- * one; the campaign status is rolled up again). Starts "waiting" when relative,
- * "scheduled" when absolute with scheduledFor, else "draft".
+ * POST /api/admin/campaigns/:id/steps: appends a step to a draft, scheduled or sending
+ * campaign (laneta-server also allowed sent and failed ones, which put a finished
+ * campaign back to "draft"). Starts "waiting" when relative ("scheduled" right away if
+ * the step it follows was already sent, "canceled" if it failed), "scheduled" when
+ * absolute with scheduledFor, else "draft".
  */
 export async function createStep(actor: AdminActor, campaignId: string, rawBody: unknown, db: PrismaClient = prisma) {
   const campaign = await db.campaign.findUnique({ where: { id: campaignId }, select: { status: true } });
   if (!campaign) return { status: "not_found" } as const;
-  if (campaign.status === "canceled") return conflict("Cannot add steps to a canceled campaign");
+  if (!["draft", "scheduled", "sending"].includes(campaign.status)) return conflict(`Cannot add steps to a ${campaign.status} campaign`);
 
   const { fields: body, error } = sanitizeStepBody(rawBody);
   if (error) return invalid(error);
   if (!body.subject) return invalid("subject is required");
   if (!body.html) return invalid("html is required");
+  const relative = body.triggerType === "relative_to_previous";
+  const sendProblem = checkSendFields({ fromEmail: body.fromEmail, scheduledFor: relative ? null : body.scheduledFor });
+  if (sendProblem) return invalid(sendProblem);
 
   try {
     return await db.$transaction(async (tx) => {
@@ -671,8 +732,7 @@ export async function createStep(actor: AdminActor, campaignId: string, rawBody:
       if (problem) return invalid(problem);
 
       const triggerType = (body.triggerType || "absolute") as "absolute" | "relative_to_previous";
-      const relative = triggerType === "relative_to_previous";
-      const step = await tx.campaignStep.create({
+      let step = await tx.campaignStep.create({
         data: {
           campaignId,
           ordinal: (allSteps.at(-1)?.ordinal ?? 0) + 1,
@@ -691,6 +751,7 @@ export async function createStep(actor: AdminActor, campaignId: string, rawBody:
           status: relative ? "waiting" : body.scheduledFor ? "scheduled" : "draft",
         },
       });
+      if (relative && (await settleWaitingStep(step.id, tx))) step = await tx.campaignStep.findUniqueOrThrow({ where: { id: step.id } });
       await rollUpCampaignStatus(campaignId, tx);
       await recordAdminAction(tx, actor, {
         action: "campaign_step.create",
@@ -710,13 +771,16 @@ export async function createStep(actor: AdminActor, campaignId: string, rawBody:
 
 /**
  * PATCH /api/admin/campaigns/:id/steps/:stepId: in draft, scheduled or waiting.
- * Switching to absolute clears the offset (scheduledFor -> "scheduled"; a waiting step
- * -> "draft"); switching to relative clears scheduledFor and makes it "waiting".
+ * An absolute step's status follows its time: scheduledFor set -> "scheduled", cleared
+ * -> "draft" (laneta-server left a draft with a time unsent, and a scheduled step with
+ * no time). Switching to absolute clears the offset; switching to relative clears
+ * scheduledFor and makes it "waiting" (or settles it if the step it follows already ran).
  */
 export async function updateStep(actor: AdminActor, campaignId: string, stepId: string, rawBody: unknown, db: PrismaClient = prisma) {
   const existing = await db.campaignStep.findFirst({ where: { id: stepId, campaignId } });
   if (!existing) return { status: "not_found" } as const;
-  if (!["draft", "scheduled", "waiting"].includes(existing.status)) return conflict(`Cannot edit step in status ${existing.status}`);
+  const editable = ["draft", "scheduled", "waiting"] as const;
+  if (!(editable as readonly string[]).includes(existing.status)) return conflict(`Cannot edit step in status ${existing.status}`);
 
   const { fields: body, error } = sanitizeStepBody(rawBody);
   if (error) return invalid(error);
@@ -729,38 +793,56 @@ export async function updateStep(actor: AdminActor, campaignId: string, stepId: 
   const problem = validateStepBody(merged, { existingStepId: stepId, allSteps });
   if (problem) return invalid(problem);
 
+  const triggerType = body.triggerType ?? existing.triggerType;
   const data: StepFields & { status?: "draft" | "waiting" | "scheduled" } = { ...body };
-  if (body.triggerType === "absolute") {
-    data.offsetFromStepId = null;
-    data.offsetMinutes = null;
-    if (body.scheduledFor) data.status = "scheduled";
-    else if (existing.status === "waiting") data.status = "draft";
-  }
-  if (body.triggerType === "relative_to_previous" && existing.triggerType !== "relative_to_previous") {
-    data.scheduledFor = null;
-    data.status = "waiting";
+  if (triggerType === "absolute") {
+    if (body.triggerType === "absolute") {
+      data.offsetFromStepId = null;
+      data.offsetMinutes = null;
+    }
+    const scheduledFor = "scheduledFor" in body ? body.scheduledFor : existing.status === "waiting" ? null : existing.scheduledFor;
+    const sendProblem = checkSendFields({ fromEmail: body.fromEmail, scheduledFor: "scheduledFor" in body ? body.scheduledFor : null });
+    if (sendProblem) return invalid(sendProblem);
+    data.scheduledFor = scheduledFor ?? null;
+    data.status = scheduledFor ? "scheduled" : "draft";
+  } else {
+    const sendProblem = checkSendFields({ fromEmail: body.fromEmail });
+    if (sendProblem) return invalid(sendProblem);
+    if (existing.triggerType !== "relative_to_previous") {
+      data.scheduledFor = null;
+      data.status = "waiting";
+    } else {
+      delete data.scheduledFor; // a relative step's time comes from the step it follows
+    }
   }
 
   const step = await db.$transaction(async (tx) => {
-    const s = await tx.campaignStep.update({ where: { id: stepId }, data: stepData(data) });
+    const { count } = await tx.campaignStep.updateMany({ where: { id: stepId, status: { in: [...editable] } }, data: stepData(data) as Prisma.CampaignStepUncheckedUpdateManyInput });
+    if (count === 0) return null;
+    if (triggerType === "relative_to_previous") await settleWaitingStep(stepId, tx);
     await rollUpCampaignStatus(campaignId, tx);
     await recordAdminAction(tx, actor, { action: "campaign_step.update", targetId: stepId, targetType: "CampaignStep", details: { fields: Object.keys(data) } });
-    return s;
+    return tx.campaignStep.findUniqueOrThrow({ where: { id: stepId } });
   });
+  if (!step) return changed("step");
   return { status: "ok", step } as const;
 }
 
 /**
- * DELETE /api/admin/campaigns/:id/steps/:stepId: only a draft step. Steps that
- * pointed at it lose their offsetFromStepId; the rest are renumbered 1..N.
+ * DELETE /api/admin/campaigns/:id/steps/:stepId: only a draft step that no other step
+ * follows (laneta-server cut those loose, and they waited forever). The rest are
+ * renumbered 1..N.
  */
 export async function deleteStep(actor: AdminActor, campaignId: string, stepId: string, db: PrismaClient = prisma) {
   const existing = await db.campaignStep.findFirst({ where: { id: stepId, campaignId } });
   if (!existing) return { status: "not_found" } as const;
   if (existing.status !== "draft") return conflict(`Cannot delete step in status ${existing.status}`);
+  const followers = await db.campaignStep.count({ where: { offsetFromStepId: stepId } });
+  if (followers > 0) return conflict(`${followers} step(s) follow this step; change or delete them first`);
 
-  await db.$transaction(async (tx) => {
-    await tx.campaignStep.delete({ where: { id: stepId } });
+  const deleted = await db.$transaction(async (tx) => {
+    const { count } = await tx.campaignStep.deleteMany({ where: { id: stepId, status: "draft" } });
+    if (count === 0) return false;
     const surviving = await tx.campaignStep.findMany({ where: { campaignId }, orderBy: { ordinal: "asc" }, select: { id: true, ordinal: true } });
     for (const [index, step] of surviving.entries()) {
       if (step.ordinal !== index + 1) await tx.campaignStep.update({ where: { id: step.id }, data: { ordinal: index + 1 } });
@@ -772,13 +854,17 @@ export async function deleteStep(actor: AdminActor, campaignId: string, stepId: 
       targetType: "CampaignStep",
       details: { campaignId, ordinal: existing.ordinal },
     });
+    return true;
   });
+  if (!deleted) return changed("step");
   return { status: "ok" } as const;
 }
 
 /**
  * POST /api/admin/campaigns/:id/steps/reorder { stepIds }: every step, in the new
- * order. Refused once a step is sending, sent or failed.
+ * order. Refused once a step has started, and when a relative step would come before
+ * the step it follows. Step 1 must be absolute (the campaign's own fields, /send and
+ * /schedule act on step 1).
  */
 export async function reorderSteps(actor: AdminActor, campaignId: string, rawBody: unknown, db: PrismaClient = prisma) {
   const stepIds = bodyObject(rawBody).stepIds;
@@ -786,21 +872,31 @@ export async function reorderSteps(actor: AdminActor, campaignId: string, rawBod
   const campaign = await db.campaign.findUnique({ where: { id: campaignId }, select: { id: true } });
   if (!campaign) return { status: "not_found" } as const;
 
-  const all = await db.campaignStep.findMany({ where: { campaignId }, select: { id: true, status: true } });
+  const all = await db.campaignStep.findMany({ where: { campaignId }, select: { id: true, status: true, triggerType: true, offsetFromStepId: true } });
   if (all.length !== stepIds.length) return invalid(`stepIds must contain all ${all.length} step(s) of the campaign`);
-  const known = new Set(all.map((s) => s.id));
+  const known = new Map(all.map((s) => [s.id, s]));
   for (const id of stepIds) if (!known.has(id)) return invalid(`Unknown stepId: ${id}`);
   if (new Set(stepIds).size !== stepIds.length) return invalid("stepIds must not repeat a step");
-  if (all.some((s) => ["sending", "sent", "failed"].includes(s.status))) {
+  const startedStatuses = ["sending", "sent", "failed", "canceled"];
+  if (all.some((s) => startedStatuses.includes(s.status))) {
     return conflict("Cannot reorder once any step has run; clone the campaign instead");
   }
+  const reordered = (stepIds as string[]).map((id, index) => ({ ...known.get(id)!, ordinal: index + 1 }));
+  if (reordered[0]?.triggerType === "relative_to_previous") return invalid("Step 1 must have an absolute trigger");
+  const orderProblem = checkStepOrder(reordered);
+  if (orderProblem) return invalid(orderProblem);
 
-  await db.$transaction(async (tx) => {
+  const done = await db.$transaction(async (tx) => {
+    // The steps must still be unstarted (a send may have claimed one meanwhile).
+    const started = await tx.campaignStep.count({ where: { campaignId, status: { in: startedStatuses as never[] } } });
+    if (started > 0) return false;
     // Two phases to dodge the (campaignId, ordinal) unique: negative first, then the real ordinals.
     for (const [index, id] of (stepIds as string[]).entries()) await tx.campaignStep.update({ where: { id }, data: { ordinal: -(index + 1) } });
     for (const [index, id] of (stepIds as string[]).entries()) await tx.campaignStep.update({ where: { id }, data: { ordinal: index + 1 } });
     await recordAdminAction(tx, actor, { action: "campaign_step.reorder", targetId: campaignId, targetType: "Campaign", details: { stepIds: stepIds as string[] } });
+    return true;
   });
+  if (!done) return conflict("Cannot reorder once any step has run; clone the campaign instead");
   return { status: "ok" } as const;
 }
 
@@ -814,7 +910,8 @@ export async function scheduleStep(actor: AdminActor, campaignId: string, stepId
   if ("status" in parsed) return parsed;
 
   const updated = await db.$transaction(async (tx) => {
-    const s = await tx.campaignStep.update({ where: { id: stepId }, data: { status: "scheduled", scheduledFor: parsed.runAt } });
+    const { count } = await tx.campaignStep.updateMany({ where: { id: stepId, status: { in: ["draft", "scheduled"] } }, data: { status: "scheduled", scheduledFor: parsed.runAt } });
+    if (count === 0) return null;
     await rollUpCampaignStatus(campaignId, tx);
     await recordAdminAction(tx, actor, {
       action: "campaign_step.schedule",
@@ -822,8 +919,9 @@ export async function scheduleStep(actor: AdminActor, campaignId: string, stepId
       targetType: "CampaignStep",
       details: { scheduledFor: parsed.runAt.toISOString() },
     });
-    return s;
+    return tx.campaignStep.findUniqueOrThrow({ where: { id: stepId } });
   });
+  if (!updated) return changed("step");
   return { status: "ok", step: updated } as const;
 }
 
@@ -834,10 +932,15 @@ export async function unscheduleStep(actor: AdminActor, campaignId: string, step
   if (step.status !== "scheduled") return conflict(`Cannot unschedule step in status ${step.status}`);
   const next = step.triggerType === "relative_to_previous" ? "waiting" : "draft";
   const updated = await db.$transaction(async (tx) => {
-    const s = await tx.campaignStep.update({ where: { id: stepId }, data: { status: next, scheduledFor: next === "waiting" ? step.scheduledFor : null } });
+    const { count } = await tx.campaignStep.updateMany({
+      where: { id: stepId, status: "scheduled" },
+      data: { status: next, scheduledFor: next === "waiting" ? step.scheduledFor : null },
+    });
+    if (count === 0) return null;
     await rollUpCampaignStatus(campaignId, tx);
     await recordAdminAction(tx, actor, { action: "campaign_step.unschedule", targetId: stepId, targetType: "CampaignStep" });
-    return s;
+    return tx.campaignStep.findUniqueOrThrow({ where: { id: stepId } });
   });
+  if (!updated) return changed("step");
   return { status: "ok", step: updated } as const;
 }

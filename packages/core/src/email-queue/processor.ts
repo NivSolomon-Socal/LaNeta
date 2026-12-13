@@ -35,7 +35,6 @@ export interface ProcessEmailDeps {
   /**
    * Called once per campaign email with its outcome: when it is sent, or when it has
    * failed for good. Errors are logged, never thrown.
-   * TODO(campaigns): wire laneta-server's campaignService.recordRecipientResult here when campaigns are ported.
    */
   onCampaignResult?: (result: CampaignResult) => Promise<void>;
   /** For log lines. */
@@ -100,7 +99,7 @@ export async function processEmailJob(data: EmailJobData, deps: ProcessEmailDeps
 function toOutgoing(item: EmailJobItem): OutgoingEmail {
   const { from, replyTo } = getEmailConfig();
   return {
-    from,
+    from: item.from ?? from,
     to: item.to,
     replyTo,
     subject: item.subject,

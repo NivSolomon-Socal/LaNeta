@@ -14,7 +14,7 @@ export function createFixture() {
   const token = `t${randomUUID().slice(0, 8)}`;
 
   async function makeUser(
-    data: { role?: Role; isBanned?: boolean; network?: string; alerts?: boolean; firstName?: string; status?: "ACTIVE" | "DELETED"; createdAt?: Date } = {},
+    data: { role?: Role; isBanned?: boolean; network?: string; alerts?: boolean; promotions?: boolean; firstName?: string; status?: "ACTIVE" | "DELETED"; createdAt?: Date } = {},
   ) {
     const clerkId = `user_test_${randomUUID()}`;
     clerkIds.push(clerkId);
@@ -28,7 +28,7 @@ export function createFixture() {
         network: data.network ?? token,
         ...(data.status && { status: data.status }),
         ...(data.createdAt && { createdAt: data.createdAt }),
-        preferences: { create: { alerts: data.alerts ?? true } },
+        preferences: { create: { alerts: data.alerts ?? true, promotions: data.promotions ?? true } },
       },
     });
   }
