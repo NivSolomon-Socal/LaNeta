@@ -7,7 +7,7 @@
 | **PR** | [#72](https://github.com/NivSolomon-Socal/LaNeta/pull/72) → `main` (draft) |
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `c2ab123` analytics: flush every second; no exception capture in PostHog (errors go to Sentry) |
+| **Last logged commit** | `be04a8d` analytics: tests never use a real PostHog key; build log links the PR |
 | **Tests** | analytics 12, api 394 (2026-12-13) |
 | **Depends on** | nothing (branched from `main`). Watchlist, comments and rewards events come with those branches |
 
@@ -57,6 +57,13 @@ laneta-server sent product events and exceptions to PostHog (exceptions are not 
 - **Tests:** unchanged (analytics 12, api 394).
 - **Checked:** `pnpm lint`, `pnpm test` ✅.
 
+### 2026-12-13: test guard, PR link
+- **Why:** a developer with `POSTHOG_API_KEY` exported would send real events from the unmocked route tests. **Asked by:** the user.
+- **Changed:** `apps/api/vitest.config.ts` sets `POSTHOG_API_KEY: ""`; this file and the index link #72.
+- **Commits:** `be04a8d` analytics: tests never use a real PostHog key; build log links the PR
+- **Files:** `apps/api/vitest.config.ts`, `docs/build-log/`
+- **Tests:** unchanged (analytics 12, api 394); the events test also passes with a key exported.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -68,6 +75,7 @@ laneta-server sent product events and exceptions to PostHog (exceptions are not 
   - `4c490a2` 2026-12-13 analytics: @laneta/analytics (PostHog), user and webhook events, exception capture
   - `fd60465` 2026-12-13 analytics: architecture and tracker
   - `c2ab123` 2026-12-13 analytics: flush every second; no exception capture in PostHog (errors go to Sentry)
+  - `be04a8d` 2026-12-13 analytics: tests never use a real PostHog key; build log links the PR
 
 ## Open issues & follow-ups
 - Comments (4 events), watchlist (3) and rewards (1): call `track` when those routes land (the types exist).
