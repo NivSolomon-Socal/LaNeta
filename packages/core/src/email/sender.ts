@@ -13,8 +13,15 @@ export interface OutgoingEmail {
   scheduledAt?: Date;
 }
 
-/** `retryable`: a later attempt may succeed (network, timeout, Resend 5xx or rate limit). Absent means no. */
-export type SendResult = { ok: true; id: string } | { ok: false; error: string; retryable?: boolean };
+/**
+ * `retryable`: a later attempt may succeed (network, timeout, Resend 5xx or rate limit). Absent means no.
+ * `statusCode`: Resend's HTTP status when it answered with an error (the email queue pauses on 429).
+ */
+export type SendFailure = { ok: false; error: string; retryable?: boolean; statusCode?: number };
+export type SendResult = { ok: true; id: string } | SendFailure;
+
+/** One Resend id per email, in the order sent (null if Resend's answer had no id for it). */
+export type BatchSendResult = { ok: true; ids: (string | null)[] } | SendFailure;
 
 export interface SendOptions {
   idempotencyKey?: string;
@@ -25,6 +32,11 @@ export interface SendOptions {
 /** Sends email. The real one is Resend; tests pass a fake. */
 export interface EmailSender {
   send(email: OutgoingEmail, options?: SendOptions): Promise<SendResult>;
+  /**
+   * Several emails in one API call (Resend's batch API: max 100, no `scheduledAt`).
+   * Optional: without it the email queue sends a batch one email at a time.
+   */
+  sendBatch?(emails: OutgoingEmail[], options?: SendOptions): Promise<BatchSendResult>;
 }
 
 // 4xx errors a retry can fix. Quota errors are 429 too, but last until the day or month ends.
@@ -48,10 +60,28 @@ class ResendSender implements EmailSender {
       { ...rest, ...(scheduledAt && { scheduledAt: scheduledAt.toISOString() }) },
       options,
     );
-    if (error) return { ok: false, error: error.message, retryable: isRetryableResendError(error) };
+    if (error) return failure(error);
     if (!data) return { ok: false, error: "Resend returned no data", retryable: true };
     return { ok: true, id: data.id };
   }
+
+  async sendBatch(emails: OutgoingEmail[], options: SendOptions = {}): Promise<BatchSendResult> {
+    const payload = emails.map(({ scheduledAt: _scheduledAt, ...rest }) => rest);
+    const { data, error } = await this.client.batch.send(payload, options);
+    if (error) return failure(error);
+    if (!data) return { ok: false, error: "Resend returned no data", retryable: true };
+    const sent: { id?: string }[] = Array.isArray(data.data) ? data.data : [];
+    return { ok: true, ids: emails.map((_, i) => sent[i]?.id ?? null) };
+  }
+}
+
+function failure(error: { message: string; name?: string; statusCode?: number | null }): SendFailure {
+  return {
+    ok: false,
+    error: error.message || "Resend API error",
+    retryable: isRetryableResendError(error),
+    ...(error.statusCode != null && { statusCode: error.statusCode }),
+  };
 }
 
 let defaultSender: EmailSender | undefined;
