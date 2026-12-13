@@ -1,3 +1,5 @@
+import type { ServerEventPayloads } from "@laneta/types";
+
 // What happens after a comment action succeeds, outside the database: the AI
 // moderation job, reward points, live socket events and PostHog events
 // (laneta-server did these inline in routes/comments.js).
@@ -11,15 +13,11 @@
 export const commentRoom = (eventId: string): string => `comments:${eventId}`;
 
 /**
- * Socket events and their payloads, as laneta-server sent them, minus the
- * `timestamp: Date.now()` its emitToRoom added to every payload: the realtime
- * publisher must add it when this hook is wired, or the client loses that field.
+ * Socket events and their payloads, as laneta-server sent them (the realtime
+ * publisher adds the `timestamp` laneta-server's emitToRoom added; the client
+ * reads these shapes, and @laneta/types declares the same ones).
  */
-export interface CommentSocketEvents {
-  "comment:new": { comment: unknown; parentId: string | null };
-  "comment:deleted": { commentId: string; parentId: string | null };
-  "comment:liked": { commentId: string };
-}
+export type CommentSocketEvents = Pick<ServerEventPayloads, "comment:new" | "comment:deleted" | "comment:liked">;
 export type CommentSocketEvent = keyof CommentSocketEvents;
 
 /** PostHog events and their properties, as laneta-server sent them. */
@@ -46,7 +44,7 @@ export interface CommentEffects {
   /** Awards the `comment` reward task (0.01 points, 1-hour cooldown, set in the reward task seed). */
   awardPoints(award: CommentPointsAward): unknown;
   /** Sends a socket event to a room. */
-  emit<E extends CommentSocketEvent>(room: string, event: E, payload: CommentSocketEvents[E]): unknown;
+  emit<E extends CommentSocketEvent>(room: string, event: E, payload: ServerEventPayloads[E]): unknown;
   /** Sends a PostHog event; distinctId is the user's database id, as in laneta-server. */
   track<E extends CommentAnalyticsEvent>(distinctId: string, event: E, properties: CommentAnalyticsEvents[E]): unknown;
 }

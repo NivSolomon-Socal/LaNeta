@@ -12,7 +12,6 @@ import { emitToRoom } from "@laneta/core/realtime";
 export const commentEffects: CommentEffects = {
   queueModeration: (commentId) => queueCommentModeration(commentId),
   awardPoints: () => undefined,
-  // CommentSocketEvents and @laneta/types describe the same three events; TS can't relate the two generics.
-  emit: (room, event, payload) => emitToRoom(room, event, payload as Parameters<typeof emitToRoom<typeof event>>[2]),
+  emit: (room, event, payload) => emitToRoom(room, event, payload),
   track: () => undefined,
 };

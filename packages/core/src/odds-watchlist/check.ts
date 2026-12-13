@@ -132,7 +132,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
       [...byEvent].map(([eventId, { sportCode, items: watched }]) => async () => {
         try {
           const marketType = MARKET_TYPE_BY_SPORT[sportCode] ?? DEFAULT_MARKET_TYPE;
-          const current = extractSelections(await deps.fetchOdds(eventId, marketType));
+          const current = extractSelections(await deps.fetchOdds(eventId, marketType), marketType);
           if (current.length === 0) return;
 
           await db.oddsSnapshot.create({ data: { eventId, marketType, selections: current as unknown as object[] } });
@@ -194,7 +194,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
           await deps.sendEmail(user, movements);
           stats.emailsSent += 1;
         } catch (error) {
-          log.error(`[odds-watchlist] failed to email ${user.email}:`, error instanceof Error ? error.message : error);
+          log.error(`[odds-watchlist] failed to email user ${user.id}:`, error instanceof Error ? error.message : error);
         }
       }),
     );

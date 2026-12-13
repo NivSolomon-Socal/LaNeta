@@ -1,0 +1,413 @@
+{
+  "_fixture": "GET /api/sports/event/34406241/odds?vendor=caliente&mktSort=MRES on 2026-12-09 (Cruz Azul v Guadalajara Chivas), trimmed to the first 6 of its 293 markets. The service returns every market whatever the market type asked; the one with mkt_sort MRES is the first.",
+  "success": true,
+  "data": {
+    "xmlns": "http://www.geneity.co.uk/genbet/ContentAPI",
+    "status": "OK",
+    "timezone": "UTC",
+    "msg_stamp": "NzM0NjQ2ODUxNToxMDE3OmVu",
+    "version": "1.0",
+    "request": "get_all_markets_for_event",
+    "Sport": {
+      "sport_code": "FOOT",
+      "name": "Football",
+      "disporder": "1",
+      "SBClass": {
+        "sb_class_id": "516993",
+        "disporder": "-10000",
+        "name": "Mexico",
+        "SBType": {
+          "sb_type_id": "2434894",
+          "name": "Liga MX",
+          "disporder": "-10005",
+          "Ev": {
+            "inplay_allowed": "Y",
+            "status": "A",
+            "name": "Cruz Azul v Guadalajara Chivas",
+            "start_time": "2026-12-11T02:00:00",
+            "virtual": "N",
+            "ev_timezone": "Europe/London",
+            "inplay_now": "N",
+            "mkt_count": "293",
+            "ev_id": "34406241",
+            "disporder": "1",
+            "EvDetail": {
+              "bg_match_id": "14782340",
+              "statscore_id": "6940233",
+              "br_match_id": "77575742"
+            },
+            "Streams": {
+              "Stream": [
+                {
+                  "status": "A",
+                  "platform": "DESKTOP",
+                  "display_from": "2026-12-11 01:57:00",
+                  "stream_data": "5747kj4uu7sv1xd5ircfr3rpw",
+                  "provider": "PERFORMMCC"
+                },
+                {
+                  "status": "A",
+                  "platform": "MOBILE",
+                  "display_from": "2026-12-11 01:57:00",
+                  "stream_data": "5747kj4uu7sv1xd5ircfr3rpw",
+                  "provider": "PERFORMMCC"
+                }
+              ]
+            },
+            "Teams": {
+              "Team": [
+                {
+                  "team_id": "850",
+                  "team_order": "0",
+                  "name": "Cruz Azul",
+                  "short_name": "Cruz Azul"
+                },
+                {
+                  "team_id": "378",
+                  "team_order": "1",
+                  "name": "Guadalajara Chivas",
+                  "short_name": "Guadalajara Chivas"
+                }
+              ]
+            },
+            "Mkt": [
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Full Time Result",
+                "mkt_id": "972454259",
+                "inplay_avail": "Y",
+                "disporder": "10",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "MRES",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Matches",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Cruz Azul",
+                    "seln_id": "3133314625",
+                    "team_id": "850",
+                    "disporder": "1",
+                    "seln_sort": "H",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.22",
+                      "bet_ref": "MzEzMzMxNDYyNToxMjIvMTAwOjow",
+                      "frac_prc": "122/100",
+                      "us_prc": "+122",
+                      "last_change": "2026-12-09T12:09:14"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3133314624",
+                    "seln_sort": "D",
+                    "name": "Draw",
+                    "disporder": "3",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.30",
+                      "bet_ref": "MzEzMzMxNDYyNDoyMy8xMDo6MA",
+                      "frac_prc": "23/10",
+                      "us_prc": "+230",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Guadalajara Chivas",
+                    "seln_id": "3133314623",
+                    "team_id": "378",
+                    "disporder": "5",
+                    "seln_sort": "A",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.25",
+                      "bet_ref": "MzEzMzMxNDYyMzo5LzQ6OjA",
+                      "frac_prc": "9/4",
+                      "us_prc": "+225",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Resultado Final (Tiempo Regular) - Momios mejorados",
+                "mkt_id": "972454372",
+                "inplay_avail": "Y",
+                "disporder": "12",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "MR12",
+                "lp_avail": "Y",
+                "mkt_sort_name": "MKT_SORT-MR12",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Cruz Azul",
+                    "seln_id": "3133315051",
+                    "team_id": "850",
+                    "disporder": "0",
+                    "seln_sort": "H",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.26",
+                      "prc_view_id": "1017",
+                      "bet_ref": "MzEzMzMxNTA1MToxMjYvMTAwOjow",
+                      "frac_prc": "126/100",
+                      "us_prc": "+126",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3133315052",
+                    "seln_sort": "D",
+                    "name": "Draw",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.40",
+                      "prc_view_id": "1017",
+                      "bet_ref": "MzEzMzMxNTA1MjoxMi81Ojow",
+                      "frac_prc": "12/5",
+                      "us_prc": "+240",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Guadalajara Chivas",
+                    "seln_id": "3133315053",
+                    "team_id": "378",
+                    "disporder": "2",
+                    "seln_sort": "A",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "3.35",
+                      "prc_view_id": "1017",
+                      "bet_ref": "MzEzMzMxNTA1Mzo0Ny8yMDo6MA",
+                      "frac_prc": "47/20",
+                      "us_prc": "+235",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "To Lift The Cup",
+                "mkt_id": "972461967",
+                "inplay_avail": "N",
+                "disporder": "30",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "TLTC",
+                "lp_avail": "Y",
+                "mkt_sort_name": "To Lift the Cup",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Cruz Azul",
+                    "seln_id": "3133342578",
+                    "team_id": "850",
+                    "disporder": "0",
+                    "seln_sort": "H",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.00",
+                      "bet_ref": "MzEzMzM0MjU3ODoxMDAwLzEwMDA6OjA",
+                      "frac_prc": "1/1",
+                      "us_prc": "+100",
+                      "last_change": "2026-12-08T16:06:01"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Guadalajara Chivas",
+                    "seln_id": "3133342577",
+                    "team_id": "378",
+                    "disporder": "1",
+                    "seln_sort": "A",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.72",
+                      "bet_ref": "MzEzMzM0MjU3Nzo3MjAvMTAwMDo6MA",
+                      "frac_prc": "72/100",
+                      "us_prc": "-139",
+                      "last_change": "2026-12-08T16:06:01"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Double Chance",
+                "mkt_id": "972454234",
+                "inplay_avail": "Y",
+                "disporder": "340",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "DBLC",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Double Chance",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3133314510",
+                    "seln_sort": "HD",
+                    "name": "Cruz Azul/Draw",
+                    "disporder": "0",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.333",
+                      "bet_ref": "MzEzMzMxNDUxMDoxLzM6OjA",
+                      "frac_prc": "1/3",
+                      "us_prc": "-300",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3133314509",
+                    "seln_sort": "HA",
+                    "name": "Cruz Azul/Guadalajara Chivas",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.285",
+                      "bet_ref": "MzEzMzMxNDUwOToyLzc6OjA",
+                      "frac_prc": "2/7",
+                      "us_prc": "-350",
+                      "last_change": "2026-12-09T12:30:58"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3133314508",
+                    "seln_sort": "AD",
+                    "name": "Guadalajara Chivas/Draw",
+                    "disporder": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.615",
+                      "bet_ref": "MzEzMzMxNDUwODo4LzEzOjow",
+                      "frac_prc": "8/13",
+                      "us_prc": "-163",
+                      "last_change": "2026-12-09T12:26:18"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Ambos Equipos a Anotar",
+                "mkt_id": "972454223",
+                "inplay_avail": "Y",
+                "disporder": "350",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "BTSC",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Both Teams To Score In The Match",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "seln_id": "3133314432",
+                    "seln_sort": "Y",
+                    "name": "Yes",
+                    "disporder": "1",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.833",
+                      "bet_ref": "MzEzMzMxNDQzMjo1LzY6OjA",
+                      "frac_prc": "5/6",
+                      "us_prc": "-120",
+                      "last_change": "2026-12-09T12:29:48"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "seln_id": "3133314431",
+                    "seln_sort": "N",
+                    "name": "No",
+                    "disporder": "2",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.87",
+                      "bet_ref": "MzEzMzMxNDQzMTo4Ny8xMDA6OjA",
+                      "frac_prc": "87/100",
+                      "us_prc": "-115",
+                      "last_change": "2026-12-09T12:29:48"
+                    }
+                  }
+                ]
+              },
+              {
+                "status": "A",
+                "fc_avail": "N",
+                "name": "Over/Under Total Goals",
+                "handicap": "+2.5",
+                "mkt_id": "972461846",
+                "inplay_avail": "Y",
+                "disporder": "360",
+                "tc_avail": "N",
+                "sp_avail": "N",
+                "mkt_sort": "HCTG",
+                "lp_avail": "Y",
+                "mkt_sort_name": "Total Goals Over/Under",
+                "Seln": [
+                  {
+                    "status": "A",
+                    "name": "Over",
+                    "handicap": "+2.5",
+                    "seln_id": "3133342286",
+                    "disporder": "0",
+                    "seln_sort": "O",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "2.10",
+                      "bet_ref": "MzEzMzM0MjI4NjoxMS8xMDoxMDow",
+                      "frac_prc": "11/10",
+                      "us_prc": "+110",
+                      "last_change": "2026-12-09T12:29:48"
+                    }
+                  },
+                  {
+                    "status": "A",
+                    "name": "Under",
+                    "handicap": "+2.5",
+                    "seln_id": "3133342287",
+                    "disporder": "1",
+                    "seln_sort": "U",
+                    "Price": {
+                      "prc_type": "LP",
+                      "dec_prc": "1.70",
+                      "bet_ref": "MzEzMzM0MjI4Nzo3LzEwOjEwOjA",
+                      "frac_prc": "7/10",
+                      "us_prc": "-143",
+                      "last_change": "2026-12-09T12:29:48"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "cache": {
+    "cached": false,
+    "ttl": 180,
+    "ttlMinutes": 3,
+    "ttlSeconds": 0
+  }
+}

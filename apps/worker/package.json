@@ -1,0 +1,32 @@
+{
+  "name": "@laneta/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc --noEmit",
+    "start": "tsx src/index.ts",
+    "lint": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@clerk/backend": "3.34.0",
+    "@laneta/core": "workspace:*",
+    "@laneta/db": "workspace:*",
+    "@laneta/redis": "workspace:*",
+    "@laneta/types": "workspace:*",
+    "@socket.io/redis-adapter": "8.3.0",
+    "bullmq": "5.81.6",
+    "node-cron": "4.6.0",
+    "socket.io": "4.8.1",
+    "tsx": "4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "ioredis": "5.11.1",
+    "socket.io-client": "4.8.1",
+    "typescript": "6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
