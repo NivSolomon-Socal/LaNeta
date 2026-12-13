@@ -7,15 +7,15 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-13, branch `comments` (with `main` merged in after `watchlist` #28).
+**Last updated:** 2026-12-13, branch `revert-tremendous` (with `main` merged in at `107e207`, after `comments` #57; admin socket event, balance currency and the sweep cron at `8b38007`).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
-| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, comments (`/api/events/:eventId/comments`, `/api/comments/*`, 7 routes), `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`) | rewards, support, other admin routes, other webhooks; `withErrors` |
+| `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, comments (`/api/events/:eventId/comments`, `/api/comments/*`, 7 routes), `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`), `POST /api/admin/hot-games/trigger`, `POST /api/webhooks/tremendous`, 11 Tremendous admin routes under `/api/admin/rewards`; wrappers `withAuth`, `withRateLimit`; general rate limit on `/api/*` (`proxy.ts`) | rewards, support, other admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 34 migrations, subscription and banned-word seeds, test-DB setup | — |
-| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `comments`, `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist` | everything else |
+| `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `comments`, `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist`, `odds-watchlist` (odds-movement check and email), `tremendous` (client, order service, webhook handling, stuck-order sweep) | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` and `comment-moderation` queue consumers; the `hot-game-alerts` and `odds-watchlist` cron jobs | the other jobs themselves (schedulers) |
@@ -29,11 +29,11 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
-      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · watchlist · comments · Clerk + Resend webhooks · sports · top-events<br/>proxy.ts: CORS + rate limit /api/*]
+      API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · watchlist · comments · Clerk + Resend + Tremendous webhooks · sports · top-events<br/>proxy.ts: CORS + rate limit /api/*]
       WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers<br/>hot-game alerts Mon/Thu 09:00]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · comments · realtime · watchlist]
+      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · comments · realtime · watchlist · tremendous]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
@@ -44,6 +44,8 @@ flowchart TB
   FE[Frontends<br/>still the old apps] -- REST · Clerk Bearer --> API
   CLERK[Clerk] -. signed webhook · Svix .-> API
   API -- verifyToken · users API --> CLERK
+  CORE -- fetch · orders, approvals, balance --> TREM[Tremendous]
+  TREM -. signed webhook · HMAC .-> API
   RESEND[Resend] -. signed webhook · Svix .-> API
 
   API --> CORE
@@ -148,6 +150,23 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/sports/list`, `/:sportCode`, `/:sportCode/:leagueId`, `/market-types/:sportCode` (alias `/odds-types/:sportCode`), `/match-markets/:sportCode?marketType=`, `/event/:eventId/odds?marketType=` | Public | The vendor's raw feed. 404 for an unknown sport, league, event or market type; 200 with `SBClass: []` for a sport with no events; 501 if the provider has no raw feed | — (`@laneta/sports`) |
 
 Sports routes (`lib/sports.ts`): `?vendor=` is optional and case-insensitive (default `SPORTS_DEFAULT_VENDOR`, else the first configured vendor; unknown 400). `?mktSort=` still works as the old name of `?marketType=`. Path and query values are validated before they reach upstream URLs. Upstream 401/403 → 502; 429, timeout or unreachable → 503 with `Retry-After`; missing config → 503. With `REDIS_URL` set, answers are cached with laneta-server's rules (see `@laneta/sports`); events for a sport or league come back soonest first.
+| `POST /api/webhooks/tremendous` | Signed webhook (`Tremendous-Webhook-Signature: sha256=<HMAC-SHA256 of the raw body>`, `TREMENDOUS_WEBHOOK_SECRET`, constant-time) | Order and reward events (real shape: `{ uuid, event, payload: { meta, resource }, created_utc }`, the order under `payload.meta`): the event is stored in `TremendousWebhookEvent` and applied **before** answering; statuses only move forward; an unknown order or an untracked event changes nothing; the player gets the delivered email once. 500 no secret, 401 `invalid signature`, 400 `malformed body`, 500 `Webhook handling failed` (storage or handler error, so Tremendous retries), 200 `{ received: true }` or `skipped: "duplicate"`. Not rate limited. The admin socket event waits for `apps/worker` | `tremendous` |
+
+Tremendous admin routes (`apps/api/app/api/admin/rewards/`, wrapper `lib/tremendous-admin.ts`), all `admin` or `superadmin` through `withRole`. *Limited* = the `sensitive` policy (10 a minute per admin); *gated* = 503 `tremendous_disabled` unless `TREMENDOUS_ENABLED` is exactly `true`. Errors: a `TremendousError` keeps its status (`{ success: false, error, details? }`), anything else is 500 `Internal server error`. `:id` is the claim (a `UserStation`). Each write hands its audit entry (`rewards.claim.*`, `rewards.webhook.replay`) to `audit()`, which goes to `tremendousAdminAudit.write`: a no-op until `admin` (#68) makes it an AuditLog row; a failing write is logged, never failing the payout. The socket events are not ported yet (`apps/worker`).
+
+| Route | Limited | Gated | Does | Core |
+|---|---|---|---|---|
+| `POST /claims/:id/approve-claim` | yes | yes | Creates the Tremendous order for a `claimed` station (400 otherwise, 402 balance, 502 Tremendous); resumes a `creating` order with the same external id; an existing order is returned unchanged | `tremendous` |
+| `POST /claims/:id/approve-send` | yes | yes | Approves the pending order (`pending_approval` → `approved`, approver recorded) | `tremendous` |
+| `POST /claims/:id/reject` | yes | yes | `{ reason? }`: rejects the approval (best effort), cancels the order, station back to `available` with the reason; only a `claimed` station and a `pending_approval` or `delivery_failed` order | `tremendous` |
+| `GET /claims/:id/order` | no | no | The order with `redeemUrl`, costs, `dashboardUrl`, `isStale`, or `null` | `tremendous` |
+| `PATCH /claims/:id/notes` | yes | no | `{ notes }` (null clears; 4000 characters) | `tremendous` |
+| `POST /claims/:id/mark-delivered` | yes | **no** (so in-flight orders can be closed while payouts are paused) | `{ reason }` required: order `delivered` and station `fulfilled` together, from `approved`, `delivery_failed` or `flagged`; no email | `tremendous` |
+| `POST /claims/:id/resync` | yes | yes | Asks Tremendous for the order and applies it like a webhook (fulfils, emails) | `tremendous` |
+| `GET /stuck-orders` | no | no | Orders that probably missed a webhook | `tremendous` |
+| `GET /webhook-events?status=` | no | no | The 100 newest stored events (`failed`, `processed`, `pending`) | `tremendous` |
+| `POST /webhook-events/:id/replay` | yes | yes | Runs a stored event again; a replay that already took effect changes and sends nothing | `tremendous` |
+| `GET /tremendous/balance` | no | no | Funding-source balance (60 s cache) | `tremendous` |
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`). Comments: the moderation queue and the `comment:*` socket events are wired (worker #34); `awardPoints` (rewards writer) and the PostHog comment events are no-ops in `apps/api/lib/comment-effects.ts` until those are wired; admin comment moderation is not ported.
 
@@ -175,7 +194,7 @@ Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100**
 | `email.ts` | `emailConsumer(deps?)`: the `email` queue (laneta-server's `emailWorker.js`): concurrency 2, at most 4 jobs/s, `processEmailJob` with `finalAttempt` from the job's attempts, 60 s queue pause on a Resend 429 rate limit. `isFinalAttempt(job)` |
 | `hot-game-alerts.ts` | `hotGameAlertsJob(deps?)`: cron `0 9 * * 1,4` (Monday and Thursday 09:00 Mexico City, laneta-server's real schedule), `runOnStart`. `fetchHotGames`: `GET <API_URL>/api/top-events?days=7&odds=false` with `x-api-key: INTERNAL_API_KEY`, 90 s timeout; any failure fails the run, with an error naming the URL and the reason (`… failed: fetch failed (ECONNREFUSED)`, `… no answer within 90 s`, `… answered 503: …`). Then `runHotGameAlerts` (`@laneta/core/hot-games`; startup runs never email) and `emitToAdmins("scheduler:completed", { scheduler: "topEvents", success, vendor, stats })` |
 | `odds-watchlist.ts` | `oddsWatchlistJob(deps?)`: cron `*/30 * * * *` (every 30 minutes, Mexico City, laneta-server's), not on start. `fetchEventOdds`: `GET <API_URL>/api/sports/event/<id>/odds?marketType=` with `x-api-key: INTERNAL_API_KEY`, 30 s timeout; a 404 throws `OddsEventNotFoundError` (the event left the feed), any other failure an error naming the URL and status. Runs `checkOddsWatchlist` (`@laneta/core/odds-watchlist`) with: `fetchOdds` above (it counts failed and gone events), `notify` = `isUserOnline` (Redis presence) + `emitToUser(clerkId, "notification", …)`, `sendEmail` = `sendOddsMovementEmail` on the email queue behind the email limit (`odds-email-gate.ts`: at most one email per user per `ODDS_EMAIL_MIN_HOURS`, default 3; the moves held back are combined into the next email, from the price in the user's last email to the newest; moves that net out below the threshold aren't emailed; keys `odds-watchlist:email-sent:<userId>` and `odds-watchlist:pending:<userId>` in Redis, in process without `REDIS_URL`; none at all with `ODDS_MOVEMENT_EMAILS=off`). Then `emitToAdmins("watchlist:updated", { eventsChecked, selectionsWatched, notificationsSent, duration })` when something was watched; a run where every checkable event failed throws, so `/health` shows it |
-| `registry.ts` | `buildCronJobs(env)` / `cronJobs` (`hotGameAlertsJob()` and `oddsWatchlistJob()` only when `API_URL` is set; otherwise logged and skipped) and `queueConsumers` (`emailConsumer()`). The branch that ports a functionality adds its job here |
+| `registry.ts` | `buildCronJobs(env)` / `cronJobs` (`hotGameAlertsJob()` and `oddsWatchlistJob()` only when `API_URL` is set, otherwise logged and skipped; `tremendousStuckOrdersJob({ sweep: runStuckOrderSweep })` always) and `queueConsumers` (`emailConsumer()`). The branch that ports a functionality adds its job here |
 
 ## Packages
 
@@ -196,6 +215,8 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 | `@laneta/core/comments` | `validateCreateComment`, `validateReport`, `parsePageQuery`, `parseSort`, `isCommentId`; `listEventComments`, `getComment`, `listReplies`, `createComment` (`banned` / `parent_not_found` / `reply_to_reply` / `filtered`), `deleteComment`, `toggleLike`, `reportComment` (the four writes take optional `CommentEffects` and call them after success, fire-and-forget); `moderateComment` (flags a toxic active comment, fails open), `createOpenAiClassifier` (gpt-4o-mini over fetch, up to 2 retries on 408/409/429/5xx/network errors as the openai SDK did; null without `OPENAI_API_KEY`), `COMMENT_MODERATION_*` queue settings, `queueCommentModeration` (BullMQ `comment-moderation` producer; moderates in-process without Redis or when it is unreachable); `CommentEffects`, `noopCommentEffects`, `commentRoom`, socket and PostHog event types. Internal: banned-word filter compiled into one regex, cached 5 minutes per process; keyset pagination |
 | `@laneta/core/watchlist` | `validateAddToWatchlist`, `validateTargetOdds` (zod), `getWatchlist`, `deleteWatchlistItems`, `addToWatchlist` (locked transaction, `MAX_WATCHLIST_ITEMS` 10), `updateTargetOdds`, `removeFromWatchlist` |
 | `@laneta/core/realtime` | Publishing side of live events: `emitToUser`, `emitToRoom`, `emitToAdmins`, `emitToAll` (typed by `@laneta/types`, delivered by the worker through Redis; they never throw and do nothing without `REDIS_URL`), and presence reads `isUserOnline`, `getOnlineUserIds`, `getOnlineUsersCount`, `getUserSocketCount`, `getConnectionCount` (all open sockets, the old `totalConnections`). Uses the shared `@laneta/redis` client and `@socket.io/redis-emitter`; its publish is wrapped because the emitter drops the promise, so a Redis outage would otherwise be an unhandled rejection. |
+| `@laneta/core/email` (reward delivered) | `sendRewardDeliveredEmail`: "your reward is on the way" (Spanish, `promotion` subject override, `EmailLog`, welcome-style retries, idempotency key `reward_delivered:<orderId>`, never throws); sent directly through Resend, not queued, since the email queue isn't on `main` |
+| `@laneta/core/tremendous` | Gift-card payouts for claimed stations. `createOrderForClaim` (order row `creating` under a lock, `POST /orders` with our `external_id`, answer saved; a failure leaves it `creating` and the retry reuses the id), `approveSend`, `rejectClaim` (station back to `available`; only a `claimed` station, only a `pending_approval` or `delivery_failed` order), `syncOrderStatus`, `markDeliveredManually`, `getBalance` (60 s cache), `ensureSufficientBalance` (amount + 5%, a balance in another currency, such as a USD funding source, skips the check and Tremendous decides), `findStuckOrders`, `decorateOrder`, `updateAdminNotes`. **`applyOrderStatus` is the only writer of an order's status**: it locks the order, checks `canTransition` (final states never change, no moves backwards) and updates the order and its station in one transaction (`delivered` fulfils the station; `canceled` / `order_failed` free it and detach the order); returns `changed` so callers send sockets and emails once. Webhooks: `verifyWebhookSignature` (`sha256=` HMAC, constant time), `handleWebhookEvent` (matched by order id, reward id or external id), `recordAndProcessWebhook` (event stored first; a storage error is thrown; an unfinished event is processed again when retried), `replayWebhookEvent`. Client: `fetch`, 15 s timeout, 3 attempts on network, 429 and 5xx, no bodies in logs. Amounts: 1 point = 1 MXN, rounded up to whole pesos, 1 to `TREMENDOUS_MAX_AMOUNT`. `notifyOrderChange` emails the player once when Tremendous delivers (webhook, sync, sweep, replay; not for a hand-closed order); `runStuckOrderSweep` re-syncs stuck orders (no cron yet); `listWebhookEvents`. Not wired yet: socket events and the cron (`apps/worker`); the admin routes' audit entries are written once `admin` (#68) is in. `notifyOrderChange` also sends `tremendous:order:updated` `{ userStationId, tremendousOrderId, status }` to the admin room on every change; `emitOrderUpdated` for reject |
 
 ### @laneta/types
 
@@ -279,7 +300,8 @@ Every query by email must filter on `status`.
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
 | La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
 | Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
-| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Tremendous | In use (`@laneta/core/tremendous`, `/api/webhooks/tremendous`, `/api/admin/rewards`); no cron or socket events yet | Reward payouts: orders, approvals, balance, webhooks |
+| Sportsbooks (direct), Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -303,6 +325,11 @@ Every query by email must filter on `status`.
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api, worker (`CLIENT_URL`: hot-game alert links) | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api, worker (logo) | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
+| `TREMENDOUS_API_KEY`, `TREMENDOUS_FUNDING_SOURCE_ID`, `TREMENDOUS_CAMPAIGN_ID` | core (api) | Required to call Tremendous; a missing one is a 500 naming it |
+| `TREMENDOUS_BASE_URL` | core (api) | Tremendous API; defaults to the sandbox, but must be set when `NODE_ENV=production` |
+| `TREMENDOUS_WEBHOOK_SECRET` | api | Signing secret of the Tremendous webhook; required (no skipped check) |
+| `TREMENDOUS_ENABLED` | core (api, worker) | Admin payout actions and the stuck-order sweep (worker cron `tremendous-stuck-orders`, every 30 minutes) run only when exactly `true` |
+| `TREMENDOUS_DELIVERY_METHOD`, `TREMENDOUS_MAX_AMOUNT`, `TREMENDOUS_LOW_BALANCE_CENTS` | core | Optional: `EMAIL`, 10000 whole MXN, 100000 cents |
 | `REDIS_URL` | api, redis, worker (required), core (realtime publish; without it emits do nothing) | Redis for rate limits, the cache (incl. sports answers), webhook dedup and realtime; optional for the API |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `PORT` | worker | Port, default 4100 |
@@ -332,8 +359,8 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | Target piece | Status |
 |---|---|
 | `withErrors` | Not started |
-| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the odds-movement, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous, reports, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters are in `@laneta/sports`, from `sports` #10) |
-| `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` and `comment-moderation` consumers are built; hot-game alerts and the odds watchlist are the only cron jobs, so the old server still runs the other schedulers. Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet and no frontend connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
+| `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the odds-movement, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous (in the code: core, webhook route, 11 admin routes, delivered email, sweep and its cron job, admin socket event; not yet: the player socket events), reports, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters are in `@laneta/sports`, from `sports` #10) |
+| `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` and `comment-moderation` consumers are built; hot-game alerts and the odds watchlist and the Tremendous stuck-order sweep (every 30 minutes) are the only cron jobs, so the old server still runs the other schedulers. Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet and no frontend connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |

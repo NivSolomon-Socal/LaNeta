@@ -3,7 +3,9 @@ import { emailConsumer } from "./email";
 import { hotGameAlertsJob } from "./hot-game-alerts";
 import { moderationConsumer } from "./moderation";
 import { oddsWatchlistJob } from "./odds-watchlist";
+import { runStuckOrderSweep } from "@laneta/core/tremendous";
 import type { QueueConsumer } from "./queues";
+import { tremendousStuckOrdersJob } from "./tremendous-stuck-orders";
 
 /**
  * Every background job the worker runs. Each one is added by the branch that
@@ -11,8 +13,7 @@ import type { QueueConsumer } from "./queues";
  *
  *   { name: "tremendous-stuck-orders", schedule: "*\/30 * * * *", run: () => recoverStuckOrders() }
  *
- * Still in laneta-server: campaignScheduler, digestScheduler (suppression),
- * tremendousStuckOrderScheduler. (topEventsScheduler:
+ * Still in laneta-server: campaignScheduler, digestScheduler (suppression). (topEventsScheduler:
  * its AI selection moved to the sports service; its alerts are hot-game-alerts.
  * oddsWatchlistScheduler is odds-watchlist.)
  * (dailyStatsSnapshot is not ported: daily stats were removed from the new system.)
@@ -25,6 +26,9 @@ export function buildCronJobs(env: Record<string, string | undefined> = process.
   // the API instead of failing every run; INTERNAL_API_KEY missing then fails the run loudly.
   if (env.API_URL?.trim()) jobs.push(hotGameAlertsJob({ env }), oddsWatchlistJob({ env }));
   else console.info("[worker] API_URL is not set: hot-game-alerts and odds-watchlist are not scheduled");
+  // Every 30 minutes: re-syncs Tremendous orders that missed a webhook. Always scheduled; each
+  // run does nothing while TREMENDOUS_ENABLED isn't "true" (runStuckOrderSweep returns null).
+  jobs.push(tremendousStuckOrdersJob({ sweep: () => runStuckOrderSweep() }));
   return jobs;
 }
 
