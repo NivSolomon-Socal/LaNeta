@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | 🟡 PR open |
-| **Branch** | `admin-core` |
-| **PR** | [#33](https://github.com/NivSolomon-Socal/LaNeta/pull/33) → `main` |
+| **Branch** | `admin` (was `admin-core`) |
+| **PR** | [#68](https://github.com/NivSolomon-Socal/LaNeta/pull/68) → `main` (draft; was #33, reverted in #67) |
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `0cc50c2` admin: email logs and campaign sends without EmailLog.recipient |
-| **Tests** | db 2, redis 38, sports 269, core 437, api 452, all passing (2026-12-13, after merging `main`) |
+| **Last logged commit** | `29714a4` admin: hot games also carry laneta-server's field names |
+| **Tests** | db 2, redis 40, sports 269, worker 100, core 556, api 493, all passing (2026-12-13, after merging `main` at `4c64f0f`) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -182,6 +182,20 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - **Checked:** `pnpm turbo run lint test` ✅ (11 of 11 tasks).
 - **Follow-up:** once `comments` (#57) is on `main`, the banned-word routes must clear `@laneta/core/comments`' filter cache (`invalidateBannedWordsCache`); `comments-admin/word-filter.ts` is a separate cache today.
 
+### 2026-12-13: `main` merged in again (worker #34, watchlist #28)
+- **What:** `origin/main` (`4c64f0f`) merged in, bringing `@laneta/core/realtime`, the BullMQ email queue and the worker. **Who asked:** the user ("merge the last version of main into admin").
+- **Conflicts:** `packages/core/package.json` (both export lists kept), `docs/build-log/README.md` (this step's row and `main`'s worker row), `docs/architecture/current-architecture.md` (admin and worker sections combined).
+- **Commit:** `030c9e0`.
+
+### 2026-12-13: admin parity with the old admin app (realtime, system health, hot games, paging)
+- **Why:** a check of every endpoint and field the old admin app (`laneta-admin-main`) reads against this branch found these gaps. **Asked by:** the user ("fix all you need in admin branch itself").
+- **Realtime (`0474145`):** the no-op `RealtimeAdminGateway` default is replaced by `realtimeAdminGateway` on `@laneta/core/realtime`: online users and socket counts from presence in Redis (`getSocketCountsByUser`, one read), connection count, broadcast = `notification` to everyone (recipientCount = users online). `recordAdminAction` now announces each AuditLog row with `audit:action` to the admin room. Inside `withAuditEvents`, which `withRole` wraps around every handler, the events wait until the handler has finished (its transactions committed) and go out only for a 2xx response; a thrown handler or error response drops them; a failing publish never fails the request. Payload `{ id, action, targetType, targetId, adminId, createdAt }` (the admin app only refetches the log).
+- **System health (`aa179da`):** the admin app's System page read `scheduler.topEvents.isActive` and `scheduler.digest.schedule` without null checks, so `{ available: false }` crashed it. `scheduler` now has that shape (`SCHEDULER_STATUS_UNKNOWN`: not active, not running, status unknown) until the worker publishes cron status. `emailQueue` has real counts (`getEmailQueueCounts` in `@laneta/core/email-queue`: waiting, active, completed, failed), `{ available: false, reason }` without REDIS_URL, `{ available: false, error }` when Redis is unreachable.
+- **Hot games (`29714a4`):** each game also carries `event_id`, `league_name`, `sport_code`, `event_start_time` (the page's columns and row keys were blank/undefined); the service's names stay.
+- **Comment moderation paging (`80d1e0c`):** the three cursor-paged lists sort by `createdAt`/`updatedAt` then `id`, so rows with the same timestamp can't be skipped or repeated across pages (a flaky test caught it).
+- **Tests:** core 540 → 556 (`realtime/presence.test.ts`, `admin-ops/gateway.test.ts`, `admin/audit-events.test.ts`, email-queue counts), api 485 → 493 (`ops.test.ts`: health shape and queue counts, `audit:action` sent after a committed change and not on a failed request; paging with tied timestamps). `pnpm lint`, `pnpm test`, `pnpm build` ✅.
+- **Left for other branches:** scheduler status and the hot-games scheduler card and trigger (worker publishes cron status; manual run), `tremendous:order:updated` and Tremendous audit rows (#63), rewards `audit:action`, bonus/task validation, rate limit, referred-user points and the `rewards_program` template (#64).
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -193,6 +207,11 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 | `apps/api/app/api/admin/**/route.ts` | the 10 routes |
 | `bb72f5a` | Merge of `main` (sports #10): conflict resolution, admin's hot-games gateway removed |
 | `0cc50c2` | Email logs and campaign sends without `EmailLog.recipient` |
+| `030c9e0` | Merge of `main` (worker #34, watchlist #28) |
+| `80d1e0c` | Comment moderation paging: id tie-breaker |
+| `0474145` | Realtime gateway on `@laneta/core/realtime`, `audit:action` after each request |
+| `aa179da` | System health: email queue counts, scheduler shape |
+| `29714a4` | Hot games: laneta-server's field names too |
 
 - No new dependencies.
 - Tests scope their data by a unique token or their own ids, because other workspaces' tests share the database.
@@ -219,7 +238,7 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Not checked against the real admin app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- The engagement `segment` (with email engagement and campaigns), the `audit:action` socket and `onlineUsers` (worker).
+- Scheduler status in `system/health` and on the hot-games page, and `POST /hot-games/trigger` (501): need the worker to publish cron status and accept a manual run.
 - Clerk SDK calls have no request timeout (all callers; fix in `lib/clerk.ts` on its own branch).
 - Found in review, not changed: the delete's staff check runs before the Clerk call, outside a transaction (a target promoted at that moment is still deleted in Clerk); the delete's audit row is written after the soft delete, not with it; audit-log `search` and `adminId` can't select API key ("Internal") rows; a ban only blocks the API, so the worker's sockets and the Telegram bot must check `isBanned` when they move.
 - The rest of `routes/admin.js` (see the tracker).

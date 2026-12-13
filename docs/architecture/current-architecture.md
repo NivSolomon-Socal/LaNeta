@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-13, branch `admin` (with `main` merged in at `4c64f0f`, after `watchlist` #28 and `worker` #34).
+**Last updated:** 2026-12-13, branch `admin` (with `main` merged in at `4c64f0f`, after `watchlist` #28 and `worker` #34; realtime gateway, `audit:action`, system health and hot-games fields at `29714a4`).
 
 ## Summary
 
@@ -148,7 +148,7 @@ Sports routes (`lib/sports.ts`): `?vendor=` is optional and case-insensitive (de
 | `PATCH /api/admin/users/:id/ban` | admin+ | `{ isBanned }`; not yourself; admins can't be banned but can be unbanned. Applies on the user's next request (403 in `withAuth`) | `admin` |
 | `PATCH /api/admin/users/:id/preferences` | admin+ | Boolean `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions`; creates a missing preferences row | `admin` |
 | `DELETE /api/admin/users/:id` | superadmin | Not yourself or admins. Clerk `users.deleteUser` with `withClerkRetry` (404 = done, other errors → 502), then the same **soft delete** as `user.deleted`. Sensitive rate limit (10 a minute per admin, shared with role changes, `admin:<id>` bucket) | `admin`, `users` |
-| `GET /api/admin/stats` | admin+ | totals, new users 7/30 days, onboarding, alerts, by role, by subscription, 10 newest; `onlineUsers: 0` until sockets exist | `admin` |
+| `GET /api/admin/stats` | admin+ | totals, new users 7/30 days, onboarding, alerts, by role, by subscription, 10 newest; `onlineUsers` from presence in Redis | `admin` |
 | `GET /api/admin/audit-log` | admin+ | Filters, paging, `?format=csv`; rows without an admin (API key) show an "Internal" stand-in. CSV exports (here and users) prefix text starting with `=`, `+`, `-`, `@`, tab or CR with `'`, so spreadsheets don't run it as a formula | `admin` |
 | `GET /api/admin/search` | admin+ | `?q=` (2+ characters): 5 newest active users by email or name | `admin` |
 
@@ -165,10 +165,11 @@ All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system h
 | `/segments` (8 routes + engagement counts and lists) | `segments` | `GET /segments` = engagement counts, `?type=custom` = saved segments; `GET /segments/:id` = engagement list or saved segment |
 | `/campaigns` (28 routes: campaigns, steps, preview/test/send/schedule/cancel, recipients, stats) | `campaigns` | Delivery via `CampaignDispatcher` (no-op until the worker registers one); test sends via Resend |
 | `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; the status change keeps the parent's `repliesCount` right (a reply removed or restored moves it by one); banned-word cache shared with the future player comments code |
-| `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway` (no-op default); scheduler and email queue reported as unknown |
+| `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway`, default `realtimeAdminGateway` on `@laneta/core/realtime` (presence, `notification` to everyone); health: BullMQ email queue counts, `scheduler` in laneta-server's shape with status unknown until the worker publishes it |
 
-Deferred to the worker: campaign delivery and scheduler, `recordRecipientResult` from the Resend webhook, realtime gateway (online users, broadcast, `audit:action`), scheduler health.
+**`audit:action`:** `recordAdminAction` announces each AuditLog row to the admin room (`{ id, action, targetType, targetId, adminId, createdAt }`). `withRole` runs every handler inside `withAuditEvents` (AsyncLocalStorage), so the events go out after the handler returns (its transactions committed) and only for a 2xx response; outside a request they go out right away. Hot games list each game with laneta-server's field names too (`event_id`, `league_name`, `sport_code`, `event_start_time`).
 
+Deferred to the worker: campaign delivery and scheduler, `recordRecipientResult` from the Resend webhook, cron status for `system/health` and the hot-games scheduler card.
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`).
 
