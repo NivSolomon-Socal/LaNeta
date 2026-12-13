@@ -6,9 +6,9 @@
 | **Branch** | `rewards-points-core` |
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-09 |
-| **Last logged commit** | `977a796` rewards-points-core: architecture and MIGRATION.md - admin rewards, email_reply off, feedback description |
-| **Tests** | db 2, redis 38, core 433, api 305 (2026-12-09) |
+| **Last updated** | 2026-12-13 |
+| **Last logged commit** | `3c56733` merge main in (sports #10) |
+| **Tests** | db 2, redis 38, sports 269, core 455, api 428, all passing (2026-12-13, after merging `main`) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -245,6 +245,12 @@ Old code (legacy map plus reading the files):
 - **Tests:** core 122 → 178 (points, stations, referrals, tasks, validation), api 84 → 98 (`app/api/rewards/routes.test.ts`).
 - **Checked:** `pnpm lint` ✅, `pnpm test` ✅ (db 2, core 178, api 98), `pnpm build` ✅; `prisma migrate diff` from the migrated test DB to `schema.prisma` is empty; the cooldown race test fails with the lock removed and passes with it.
 
+### 2026-12-13: `main` merged in (sports #10)
+- **What:** `origin/main` (`37269e8`, sports #10) merged into the branch. **Who asked:** the user ("update main version & resolve conflicts in all of the branches").
+- **Conflicts:** `packages/core/package.json` (`./rewards` and `./odds-watchlist` exports both kept), `docs/architecture/current-architecture.md` (sports and rewards rows combined; 35 migrations), `docs/build-log/README.md` (main's rows kept, rewards social tasks renumbered 35).
+- **Commits:** `3c56733` (merge).
+- **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 455, api 428, all passing.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -265,6 +271,7 @@ Old code (legacy map plus reading the files):
 | `packages/core/src/rewards/test-utils.ts` | test helpers (per-user data only; seeded rows are shared with other workspaces' tests) |
 | `apps/api/app/api/rewards/**/route.ts` | the 11 routes |
 | `packages/db/src/seed/rewards.ts` | create-only seed |
+| `3c56733` | Merge of `main` (sports #10): conflict resolution |
 
 - No new dependencies.
 - Commits (oldest first):

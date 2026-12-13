@@ -23,7 +23,7 @@ async function newLog(options: { status?: EmailStatus; resendId?: string | null 
   const user = await newUser();
   const resendId = options.resendId === undefined ? `re_${randomUUID()}` : options.resendId;
   const log = await db.emailLog.create({
-    data: { userId: user.id, subject: "Hola", recipient: user.email, status: options.status ?? "sent", resendMessageId: resendId },
+    data: { userId: user.id, subject: "Hola", status: options.status ?? "sent", resendMessageId: resendId },
   });
   return { user, log, resendId: resendId ?? `re_${randomUUID()}` };
 }
