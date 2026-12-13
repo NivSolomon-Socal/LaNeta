@@ -23,9 +23,9 @@ export interface ServerEventPayloads {
   system: { message: string; [key: string]: unknown };
 
   // Comment room
-  "comment:new": { eventId: string; comment: unknown };
-  "comment:deleted": { eventId: string; commentId: string };
-  "comment:liked": { eventId: string; commentId: string; likes?: number };
+  "comment:new": { comment: unknown; parentId: string | null };
+  "comment:deleted": { commentId: string; parentId: string | null };
+  "comment:liked": { commentId: string };
 
   // Rewards (to the user)
   "rewards:points_earned": { points: number; reason?: string; [key: string]: unknown };
