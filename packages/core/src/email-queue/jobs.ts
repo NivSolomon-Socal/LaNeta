@@ -14,9 +14,28 @@ export const DEFAULT_EMAIL_JOB_OPTIONS = {
   removeOnFail: { age: 30 * 24 * 3600 },
 } as const satisfies JobsOptions;
 
-/** Worker settings: 2 jobs at a time, at most 4 jobs per second (a batch job is one Resend call). */
+/** Worker settings: 2 jobs at a time. */
 export const EMAIL_WORKER_CONCURRENCY = 2;
-export const EMAIL_WORKER_LIMITER = { max: 4, duration: 1_000 } as const;
+
+/**
+ * Jobs per second the `email` worker may start when EMAIL_RATE_PER_SEC isn't set. Each job
+ * is one Resend request (a batch job too). Resend allows 2 requests per second per account
+ * by default, shared by every sender on it (this queue, campaign sends, direct sends from
+ * the API), so this queue takes half. laneta-server's 4 per second was above the limit:
+ * the excess came back as 429s and paused the queue for 60 s.
+ */
+export const DEFAULT_EMAIL_RATE_PER_SEC = 1;
+
+/** EMAIL_RATE_PER_SEC (jobs per second, fractions allowed), else the default. */
+export function emailRatePerSec(env: Record<string, string | undefined> = process.env): number {
+  const value = Number.parseFloat(env.EMAIL_RATE_PER_SEC ?? "");
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_EMAIL_RATE_PER_SEC;
+}
+
+/** A BullMQ limiter for a rate per second: whole rates per second, below 1 one job per longer window. */
+export function rateLimiterFor(ratePerSec: number): { max: number; duration: number } {
+  return ratePerSec >= 1 ? { max: Math.floor(ratePerSec), duration: 1_000 } : { max: 1, duration: Math.round(1_000 / ratePerSec) };
+}
 
 /**
  * One email. The caller creates its EmailLog row (status `queued`) and renders the

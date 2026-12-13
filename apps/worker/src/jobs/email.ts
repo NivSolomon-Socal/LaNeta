@@ -1,9 +1,10 @@
 import {
   EMAIL_QUEUE_NAME,
   EMAIL_WORKER_CONCURRENCY,
-  EMAIL_WORKER_LIMITER,
+  emailRatePerSec,
   EmailRateLimitedError,
   processEmailJob,
+  rateLimiterFor,
   type EmailJobData,
   type ProcessEmailDeps,
   type ProcessEmailResult,
@@ -18,16 +19,20 @@ export function isFinalAttempt(job: Pick<Job, "attemptsMade" | "opts">): boolean
 
 /**
  * Consumer of the `email` queue (laneta-server services/email/emailWorker.js): 2 jobs
- * at a time, at most 4 per second, and a 60 s pause of the whole queue when Resend
- * rate-limits us. The sending and EmailLog logic is processEmailJob in @laneta/core.
+ * at a time, at most EMAIL_RATE_PER_SEC jobs per second (default 1; Resend allows 2 per
+ * second per account, shared with campaigns and direct sends; laneta-server ran 4), and
+ * a 60 s pause of the whole queue when Resend rate-limits us. The sending and EmailLog logic is processEmailJob in @laneta/core.
  * `deps` replaces the database and the sender in tests.
  */
-export function emailConsumer(deps: Pick<ProcessEmailDeps, "db" | "sender" | "onCampaignResult"> = {}): QueueConsumer<EmailJobData, ProcessEmailResult> {
+export function emailConsumer(
+  deps: Pick<ProcessEmailDeps, "db" | "sender" | "onCampaignResult"> & { env?: Record<string, string | undefined> } = {},
+): QueueConsumer<EmailJobData, ProcessEmailResult> {
+  const { env, ...processDeps } = deps;
   return {
     queue: EMAIL_QUEUE_NAME,
-    process: (job) => processEmailJob(job.data, { ...deps, jobId: job.id, finalAttempt: isFinalAttempt(job) }),
+    process: (job) => processEmailJob(job.data, { ...processDeps, jobId: job.id, finalAttempt: isFinalAttempt(job) }),
     concurrency: EMAIL_WORKER_CONCURRENCY,
-    limiter: { ...EMAIL_WORKER_LIMITER },
+    limiter: rateLimiterFor(emailRatePerSec(env)),
     rateLimitDelay: (error) => (error instanceof EmailRateLimitedError ? error.retryAfterMs : null),
   };
 }

@@ -21,10 +21,18 @@ describe("isFinalAttempt", () => {
 });
 
 describe("registry", () => {
-  it("runs the email consumer with laneta-server's settings", () => {
+  it("runs the email consumer: 2 at a time, under Resend's per-account rate", () => {
     const email = queueConsumers.find((c) => c.queue === "email");
-    expect(email).toMatchObject({ concurrency: 2, limiter: { max: 4, duration: 1_000 } });
+    expect(email).toMatchObject({ concurrency: 2 });
     expect(email?.rateLimitDelay).toBeTypeOf("function");
+  });
+
+  it("EMAIL_RATE_PER_SEC sets the rate (default 1 per second; fractions allowed)", () => {
+    expect(emailConsumer({ env: {} }).limiter).toEqual({ max: 1, duration: 1_000 });
+    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "2" } }).limiter).toEqual({ max: 2, duration: 1_000 });
+    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "0.5" } }).limiter).toEqual({ max: 1, duration: 2_000 });
+    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "fast" } }).limiter).toEqual({ max: 1, duration: 1_000 });
+    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "-3" } }).limiter).toEqual({ max: 1, duration: 1_000 });
   });
 });
 
