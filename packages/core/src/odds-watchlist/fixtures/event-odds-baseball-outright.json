@@ -1,0 +1,275 @@
+{
+  "_fixture": "GET /api/sports/event/34006028/odds?vendor=caliente&mktSort=HHTT on 2026-12-09 (baseball, American League 2027 outright), whole answer: Mkt is a single object, not a list, and has no HHTT market.",
+  "success": true,
+  "data": {
+    "xmlns": "http://www.geneity.co.uk/genbet/ContentAPI",
+    "status": "OK",
+    "timezone": "UTC",
+    "msg_stamp": "NzM0NjQ4Nzc5NToxMDE3OmVu",
+    "version": "1.0",
+    "request": "get_all_markets_for_event",
+    "Sport": {
+      "sport_code": "BASE",
+      "name": "Baseball",
+      "disporder": "9",
+      "SBClass": {
+        "sb_class_id": "12468",
+        "disporder": "-5000",
+        "name": "USA",
+        "SBType": {
+          "sb_type_id": "47372",
+          "name": "MLB - American League",
+          "disporder": "3",
+          "Ev": {
+            "inplay_allowed": "N",
+            "status": "A",
+            "outright": "Y",
+            "name": "American League 2027",
+            "start_time": "2027-08-31T00:00:00",
+            "virtual": "N",
+            "ev_timezone": "Europe/London",
+            "suspend_at": "2027-08-31T00:00:00",
+            "inplay_now": "N",
+            "mkt_count": "1",
+            "ev_id": "34006028",
+            "disporder": "0",
+            "Streams": "",
+            "Mkt": {
+              "status": "A",
+              "fc_avail": "N",
+              "name": "Outright Winner",
+              "ew_dedn": "1/2",
+              "mkt_id": "956627364",
+              "inplay_avail": "N",
+              "disporder": "0",
+              "ew_places": "2",
+              "tc_avail": "N",
+              "sp_avail": "N",
+              "mkt_sort": "OUTR",
+              "lp_avail": "Y",
+              "mkt_sort_name": "Outright",
+              "Seln": [
+                {
+                  "status": "A",
+                  "seln_id": "3084334197",
+                  "name": "NY Yankees",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "3.50",
+                    "bet_ref": "MzA4NDMzNDE5NzoyNTAwLzEwMDA6OjA",
+                    "frac_prc": "5/2",
+                    "us_prc": "+250",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334204",
+                  "name": "BOS Red Sox",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "8.50",
+                    "bet_ref": "MzA4NDMzNDIwNDo3NTAwLzEwMDA6OjA",
+                    "frac_prc": "15/2",
+                    "us_prc": "+750",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334205",
+                  "name": "TB Rays",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "9.00",
+                    "bet_ref": "MzA4NDMzNDIwNTo4MDAwLzEwMDA6OjA",
+                    "frac_prc": "8/1",
+                    "us_prc": "+800",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334206",
+                  "name": "SEA Mariners",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "9.50",
+                    "bet_ref": "MzA4NDMzNDIwNjo4NTAwLzEwMDA6OjA",
+                    "frac_prc": "17/2",
+                    "us_prc": "+850",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334207",
+                  "name": "CLE Guardians",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "11.00",
+                    "bet_ref": "MzA4NDMzNDIwNzoxMDAwMC8xMDAwOjow",
+                    "frac_prc": "10/1",
+                    "us_prc": "+1000",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334208",
+                  "name": "CHI White Sox",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "13.00",
+                    "bet_ref": "MzA4NDMzNDIwODoxMjAwMC8xMDAwOjow",
+                    "frac_prc": "12/1",
+                    "us_prc": "+1200",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334209",
+                  "name": "HOU Astros",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "13.00",
+                    "bet_ref": "MzA4NDMzNDIwOToxMjAwMC8xMDAwOjow",
+                    "frac_prc": "12/1",
+                    "us_prc": "+1200",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334210",
+                  "name": "TOR Blue Jays",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "13.00",
+                    "bet_ref": "MzA4NDMzNDIxMDoxMjAwMC8xMDAwOjow",
+                    "frac_prc": "12/1",
+                    "us_prc": "+1200",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334211",
+                  "name": "DET Tigers",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "17.00",
+                    "bet_ref": "MzA4NDMzNDIxMToxNjAwMC8xMDAwOjow",
+                    "frac_prc": "16/1",
+                    "us_prc": "+1600",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334212",
+                  "name": "TEX Rangers",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "19.00",
+                    "bet_ref": "MzA4NDMzNDIxMjoxODAwMC8xMDAwOjow",
+                    "frac_prc": "18/1",
+                    "us_prc": "+1800",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334213",
+                  "name": "BAL Orioles",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "21.00",
+                    "bet_ref": "MzA4NDMzNDIxMzoyMDAwMC8xMDAwOjow",
+                    "frac_prc": "20/1",
+                    "us_prc": "+2000",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334214",
+                  "name": "MIN Twins",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "26.00",
+                    "bet_ref": "MzA4NDMzNDIxNDoyNTAwMC8xMDAwOjow",
+                    "frac_prc": "25/1",
+                    "us_prc": "+2500",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334215",
+                  "name": "KC Royals",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "41.00",
+                    "bet_ref": "MzA4NDMzNDIxNTo0MDAwMC8xMDAwOjow",
+                    "frac_prc": "40/1",
+                    "us_prc": "+4000",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334216",
+                  "name": "Athletics",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "41.00",
+                    "bet_ref": "MzA4NDMzNDIxNjo0MDAwMC8xMDAwOjow",
+                    "frac_prc": "40/1",
+                    "us_prc": "+4000",
+                    "last_change": "2026-11-09T18:05:26"
+                  }
+                },
+                {
+                  "status": "A",
+                  "seln_id": "3084334217",
+                  "name": "LA Angels",
+                  "disporder": "0",
+                  "Price": {
+                    "prc_type": "LP",
+                    "dec_prc": "61.00",
+                    "bet_ref": "MzA4NDMzNDIxNzo2MDAwMC8xMDAwOjow",
+                    "frac_prc": "60/1",
+                    "us_prc": "+6000",
+                    "last_change": "2026-12-01T14:00:48"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "cache": {
+    "cached": false,
+    "ttl": 180,
+    "ttlMinutes": 3,
+    "ttlSeconds": 0
+  }
+}
