@@ -93,7 +93,7 @@ d("email queue end to end", () => {
   });
 
   async function queuedItem(subject: string): Promise<EmailJobItem> {
-    const log = await db.emailLog.create({ data: { userId, subject, recipient: `${clerkId}@example.com`, status: "queued" }, select: { id: true } });
+    const log = await db.emailLog.create({ data: { userId, subject, status: "queued" }, select: { id: true } });
     return { emailLogId: log.id, to: `${clerkId}@example.com`, subject, html: `<p>${subject}</p>` };
   }
 

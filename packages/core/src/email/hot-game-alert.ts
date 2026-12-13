@@ -283,7 +283,6 @@ export async function sendHotGameAlertBurst(games: HotGameForEmail[], deps: HotG
       id,
       userId: user.id,
       subject,
-      recipient: user.email,
       status: "queued" as const,
       contentJson: { type: "hot_game_alert", games: gamesJson },
     })),

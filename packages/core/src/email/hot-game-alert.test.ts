@@ -125,7 +125,7 @@ describe("sendHotGameAlertBurst", () => {
     expect(item.html).toContain("Celtics @ Hawks, América vs &lt;Chivas&gt;");
 
     const log = await db.emailLog.findUniqueOrThrow({ where: { id: item.emailLogId } });
-    expect(log).toMatchObject({ userId: user.id, recipient: user.email, subject: "2 Juegos Calientes", status: "queued" });
+    expect(log).toMatchObject({ userId: user.id, subject: "2 Juegos Calientes", status: "queued" });
     expect(log.contentJson).toEqual({
       type: "hot_game_alert",
       games: [

@@ -143,7 +143,7 @@ describe("without REDIS_URL", () => {
     const clerkId = `user_test_${randomUUID()}`;
     createdClerkIds.push(clerkId);
     const { user } = await createUserFromClerk({ clerkId, email: `${clerkId}@example.com`, firstName: "Ana", lastName: "López", imageUrl: "https://img.example/a.png", signupMethod: "google" }, db);
-    const log = await db.emailLog.create({ data: { userId: user.id, subject: "Hi", recipient: user.email, status: "queued" }, select: { id: true } });
+    const log = await db.emailLog.create({ data: { userId: user.id, subject: "Hi", status: "queued" }, select: { id: true } });
     return { emailLogId: log.id, to: user.email, subject: "Hi", html: "<p>Hi</p>" };
   }
 

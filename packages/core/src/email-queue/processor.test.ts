@@ -40,7 +40,7 @@ async function queuedEmails(count: number, extra: Partial<EmailJobItem> = {}): P
   const { user } = await createUserFromClerk({ clerkId, email: `${clerkId}@example.com`, firstName: "Ana", lastName: "López", imageUrl: "https://img.example/a.png", signupMethod: "google" }, db);
   const items: EmailJobItem[] = [];
   for (let i = 0; i < count; i++) {
-    const log = await db.emailLog.create({ data: { userId: user.id, subject: `Subject ${i}`, recipient: user.email, status: "queued" }, select: { id: true } });
+    const log = await db.emailLog.create({ data: { userId: user.id, subject: `Subject ${i}`, status: "queued" }, select: { id: true } });
     items.push({
       emailLogId: log.id,
       to: `${i}-${user.email}`,
