@@ -13,7 +13,8 @@
     "./realtime": "./src/realtime/index.ts",
     "./email-queue": "./src/email-queue/index.ts",
     "./hot-games": "./src/hot-games/index.ts",
-    "./comments": "./src/comments/index.ts"
+    "./comments": "./src/comments/index.ts",
+    "./watchlist": "./src/watchlist/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",

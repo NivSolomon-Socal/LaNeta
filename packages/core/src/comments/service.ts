@@ -84,14 +84,18 @@ export async function listEventComments(
   return { comments: items, hasMore, nextCursor };
 }
 
-/** One comment with its first 5 active replies, or null if it doesn't exist or was removed. A flagged comment is still returned. */
+/**
+ * One comment with its first 5 active replies, or null if it doesn't exist or
+ * isn't active. A flagged comment is not returned: it is awaiting admin
+ * review (laneta-server still served it, so a toxic comment stayed readable by link).
+ */
 export async function getComment(id: string, db: PrismaClient = prisma) {
   const comment = await db.comment.findUnique({
     where: { id },
     include: { ...withUser, replies: activeReplies(SINGLE_REPLY_PREVIEW) },
     omit: PUBLIC_OMIT,
   });
-  return comment && comment.status !== "removed" ? comment : null;
+  return comment && comment.status === "active" ? comment : null;
 }
 
 /**

@@ -297,14 +297,14 @@ describe("listEventComments", () => {
 });
 
 describe("getComment / listReplies", () => {
-  it("returns a comment (flagged too) with up to 5 active replies, and null once removed", async () => {
+  it("returns an active comment with up to 5 active replies, and null once flagged or removed", async () => {
     const user = await newUser();
     const parent = await post(user.id);
     for (let i = 0; i < 6; i += 1) await post(user.id, `r${i}`, { parentId: parent.id });
 
     expect((await getComment(parent.id, db))?.replies).toHaveLength(5);
     await db.comment.update({ where: { id: parent.id }, data: { status: "flagged" } });
-    expect(await getComment(parent.id, db)).not.toBeNull();
+    expect(await getComment(parent.id, db)).toBeNull();
     await db.comment.update({ where: { id: parent.id }, data: { status: "removed" } });
     expect(await getComment(parent.id, db)).toBeNull();
     expect(await getComment(randomUUID(), db)).toBeNull();

@@ -128,6 +128,15 @@ describe("POST /api/comments", () => {
     expect(await res.json()).toEqual({ success: false, error: "You are banned from commenting" });
   });
 
+  it("does not count an invalid body against the hourly limit", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    for (let i = 0; i < RATE_LIMITS.comment.limit + 2; i += 1) {
+      expect((await postComment({ eventId, content: "   " })).status).toBe(400);
+    }
+    expect((await postComment({ eventId, content: "hola" })).status).toBe(201);
+  });
+
   it("allows 10 comments an hour per user, then 429", async () => {
     const user = await createTestUser();
     const other = await createTestUser();
