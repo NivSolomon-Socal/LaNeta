@@ -7,8 +7,8 @@
 | **PR** | [#62](https://github.com/NivSolomon-Socal/LaNeta/pull/62) → `main`, ready for review (was a draft → `rewards-points-core` until 2026-12-09) |
 | **Dates** | started 2026-12-09 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `707b940` tremendous: reward-delivered email log without the recipient |
-| **Tests** | db 2, redis 38, sports 269, core 454, api 445, all passing (2026-12-13, after merging `main`) |
+| **Last logged commit** | `8b38007` revert-tremendous: worker schedules the stuck-order sweep every 30 minutes |
+| **Tests** | db 2, redis 40, sports 269, worker 101, core 561, api 483, all passing (2026-12-13, after merging `main` at `4c64f0f`) |
 | **Depends on** | db-changes (`TremendousOrder`, `TremendousWebhookEvent`), users (soft delete), email (Resend sender): all on `main`. In production, claims come from rewards-points-core's claim route (#32); the code doesn't need it |
 | **Stacked on** | was stacked on `rewards-points-core` (#32); rebuilt on `main` 2026-12-09 |
 
@@ -233,6 +233,14 @@ Errors: a `TremendousError` answers with its status, `{ success: false, error }`
 - **Commits:** `0234e1d` (merge), `707b940` (fix).
 - **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, redis 38, sports 269, core 454, api 445, all passing.
 
+### 2026-12-13: `main` merged in again (worker #34, watchlist #28); admin parity fixes
+- **What:** `origin/main` (`4c64f0f`) merged in (`ee9a3db`), bringing `apps/worker` and `@laneta/core/realtime`. Conflicts in `packages/core/package.json` (both export lists), `MIGRATION.md` and the architecture doc (rows combined). Then the gaps a check against the old admin app (`laneta-admin-main`) found. **Who asked:** the user ("merge the last main version into 63 & 64 and then make the relevant changes").
+- **Balance (`114ec51`):** `GET /api/admin/rewards/tremendous/balance` answers `currency: "USD"` when Tremendous omits it, as laneta-server did; the admin app's balance widget formats with `Intl` currency and threw on null, crashing the Rewards page. Core's `getBalance` keeps null, so `ensureSufficientBalance` still skips the check for an unknown currency.
+- **Admin socket event (`cfbe5dc`):** `notifyOrderChange` sends `tremendous:order:updated` `{ userStationId, tremendousOrderId, status }` to the admin room on every change (webhook, replay, resync, sweep). approve-claim, approve-send and mark-delivered now pass their outcome to it; reject sends `{ ..., status: "rejected" }` through `emitOrderUpdated`, laneta-server's payload. Resync and the sweep didn't send it in laneta-server. approve-claim's audit `amount` is a number again.
+- **Sweep (`8b38007`):** `apps/worker` registry schedules `tremendousStuckOrdersJob({ sweep: runStuckOrderSweep })` every 30 minutes; each run does nothing while `TREMENDOUS_ENABLED` isn't `true`.
+- **Not here:** the audit rows (`tremendousAdminAudit.write` stays a no-op): `admin` #68 wires it to `adminAuditWriter` after this branch is on `main` (user's decision, 2026-12-13). The player socket events (`rewards:claim_*`).
+- **Tests:** core +4 (`notify.test.ts`: event on every change, not when unchanged, detached order), api +7 (`tremendous.test.ts`: event per admin action, none when refused or unchanged; balance without currency), worker +1 (`registry.test.ts`). `pnpm lint`, `test`, `build` ✅.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -281,7 +289,7 @@ Not exercised live: approve-send and reject of a pending approval (this sandbox 
 ## Open issues & follow-ups
 - When #32 and this branch are both on `main`: use rewards' `Tx` and `formatClaim` instead of the local copies.
 - The admin app finds claims to approve through `GET /api/admin/rewards/claims`, which is in #32: payouts work end to end once both are merged.
-- The 30-minute cron job and the socket events: a follow-up branch after `apps/worker` (#34) merges. `runStuckOrderSweep` is ready for the cron to call.
-- The audit log entry for each admin action: with admin-core (#33).
+- The player socket events (`rewards:claim_fulfilled`, `rewards:claim_rejected`, `rewards:claim_failed`).
+- The audit log rows for the 7 admin actions: `admin` #68 wires `tremendousAdminAudit.write` after this branch merges.
 - Debit and refund of points on claim and reject: waiting for the user.
 - Still untested live: approve-send and reject of a *pending approval*, and a failed delivery, which need a Tremendous account with an approval step or a failing recipient.
