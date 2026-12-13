@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `telegram-bot` |
-| **PR** | none |
+| **PR** | #69 |
 | **Dates** | started 2026-12-10 |
-| **Last updated** | 2026-12-10 |
-| **Last logged commit** | `15a35be` telegram-bot: apps/telegram-bot, the Telegram bot ported from laneta-server |
-| **Tests** | telegram-bot 104 (18 files); whole repo green on a clean test DB: db 2, core 276, api 254, redis 38 (2026-12-10) |
+| **Last updated** | 2026-12-13 |
+| **Last logged commit** | `0d92ce9` merge main in (sports #10) |
+| **Tests** | db 2, core 305, api 382, redis 38, sports 269, telegram-bot 104, all passing (2026-12-13, after merging `main`) |
 | **Depends on** | db (#2), redis (#8). Reads events and odds from the `sports` API (#10) at run time, not in code |
 
 ## Why
@@ -40,10 +40,17 @@ The bot still lives in `laneta-server/telegram-bot` and imports the old server's
 - **Tests:** unit (env, deep links, i18n, channel short id, Winner odds, affiliate URL and fallback, card, normalizer, gateway and events, rate limit, server), handler tests on the test DB (`/start`, hot, sports, callbacks, watchlist, account commands, error handler) and the whole bot through grammY's `handleUpdate` with Telegram's API recorded.
 - **Checked:** `pnpm lint`, `build`, `test` for the repo; the app started in webhook mode: `/healthz` 200 with Postgres and Redis up, wrong path secret 404, clean shutdown.
 
+### 2026-12-13: `main` merged in (sports #10)
+- **What:** `origin/main` (`37269e8`, sports #10) merged into the branch. **Who asked:** the user ("update main version & resolve conflicts in all of the branches").
+- **Conflicts:** `docs/architecture/current-architecture.md` and `docs/build-log/README.md` (both sides kept; this step renumbered 35 after top-events 34), `pnpm-lock.yaml` (main's copy, regenerated with `pnpm install`).
+- **Commits:** `0d92ce9` (merge).
+- **Checked:** `pnpm lint`, `test`, `build` for the whole repo: db 2, core 305, api 382, redis 38, sports 269, telegram-bot 104, all passing.
+
 ## Implementation
 | Commit | Change |
 |---|---|
 | `15a35be` | `apps/telegram-bot` (source, tests, README, `.env.example`), lockfile |
+| `0d92ce9` | Merge of `main` (sports #10): conflict resolution |
 
 ## Verification
 - Whole repo on a private test DB (`TEST_DATABASE_URL`): db 2, core 276, api 254, redis 38, telegram-bot 104, all passing.
@@ -51,5 +58,5 @@ The bot still lives in `laneta-server/telegram-bot` and imports the old server's
 - Not run against real Telegram or a deployed API.
 
 ## Open issues & follow-ups
-- Needs `sports` #10 merged and deployed (`LANETA_API_URL`) to show events; until then the bot answers "no games".
+- `sports` #10 is merged; it needs to be deployed (`LANETA_API_URL`) to show events; until then the bot answers "no games".
 - Tennis and box have no events in the priority leagues (as in the old bot).
