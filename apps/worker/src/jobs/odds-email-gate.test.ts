@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { createRedisClient, type RedisClient } from "@laneta/redis";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createOddsEmailGate, DEFAULT_EMAIL_MIN_INTERVAL_MS, memoryGateStore, mergeMovements, PENDING_KEEP_MS, redisGateStore, significantMovements, type GateStore } from "./email-gate";
-import type { OddsMovement } from "./movement";
+import { createOddsEmailGate, DEFAULT_EMAIL_MIN_INTERVAL_MS, memoryGateStore, mergeMovements, PENDING_KEEP_MS, redisGateStore, significantMovements, type GateStore } from "./odds-email-gate";
+import type { OddsMovement } from "@laneta/core/odds-watchlist";
 
 const mv = (over: Partial<OddsMovement> = {}): OddsMovement => ({
   eventId: "e1",

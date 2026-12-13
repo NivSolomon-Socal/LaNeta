@@ -7,12 +7,12 @@
     "./users": "./src/users/index.ts",
     "./onboarding": "./src/onboarding/index.ts",
     "./profile": "./src/profile/index.ts",
+    "./odds-watchlist": "./src/odds-watchlist/index.ts",
     "./email": "./src/email/index.ts",
     "./email-events": "./src/email-events/index.ts",
     "./realtime": "./src/realtime/index.ts",
     "./email-queue": "./src/email-queue/index.ts",
-    "./hot-games": "./src/hot-games/index.ts",
-    "./odds-watchlist": "./src/odds-watchlist/index.ts"
+    "./hot-games": "./src/hot-games/index.ts"
   },
   "scripts": {
     "lint": "tsc --noEmit",

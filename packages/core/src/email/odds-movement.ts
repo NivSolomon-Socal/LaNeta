@@ -1,55 +1,61 @@
 import { prisma, type PrismaClient } from "@laneta/db";
-import { enqueueEmail, type EmailJobData, type EnqueueResult } from "../email-queue";
 import { getEmailConfig } from "./config";
 import { baseLayout, BODY_FONT, COLORS, ctaButtonHero, divider, esc, FONT_STACK, PRIMARY_RGB, TERTIARY_RGB } from "./html";
 import { resolveSubject } from "./overrides";
 import { buildUnsubscribeUrl } from "./unsubscribe";
 
-// Odds movement alert email, rewritten from laneta-server services/email/emailService.js
+// Odds-movement email, rewritten from laneta-server services/email/emailService.js
 // (sendOddsMovementEmail) and emailTemplates.js (oddsMovementAlertContent, oddsToAmount).
 // Markup and copy are unchanged.
 //
-// laneta-server never sent this email: sendOddsMovementEmail read an undeclared
-// `API_BASE_URL` while building the message, inside its own try/catch, so every call
-// logged "Failed to send odds movement email" and queued nothing. Here it is sent.
+// laneta-server's version never sent anything: it built the call-to-action link from
+// `API_BASE_URL`, a variable that is not defined in that file, so every send threw a
+// ReferenceError that its own try/catch logged. The link here is the client's /profile
+// page, like laneta-server's reward email.
 
-/** What the email shows about one price move (an OddsMovement from `@laneta/core/odds-watchlist` fits). */
-export interface OddsMovementForEmail {
+/** One watched selection whose odds moved (what oddsWatchlistScheduler passed along). */
+export interface OddsMovement {
+  eventId: string;
   selectionName: string;
   eventName: string;
   previousOdds: number;
   currentOdds: number;
+  /** currentOdds - previousOdds. */
   change: number;
   changePercent: number;
   targetOdds?: number | null;
-  targetHit?: boolean;
+  /** The odds crossed the user's target price. */
+  targetHit: boolean;
 }
 
-/** Decimal odds as the win amount on a $1,000 stake: 2.10 → "$2,100" (laneta-server's display). */
+/** What the email queue takes (`enqueueEmail` in @laneta/core/email-queue accepts it). */
+export interface QueuedEmailItem {
+  emailLogId: string;
+  to: string;
+  subject: string;
+  html: string;
+  tags: { name: string; value: string }[];
+  headers: Record<string, string>;
+}
+
+/** "$2,100" for decimal odds 2.10: what a $1,000 stake would return. */
 export function oddsToAmount(odds: unknown): string {
   const n = Number.parseFloat(String(odds));
   if (!n || !Number.isFinite(n)) return "$0";
   return `$${Math.round(n * 1000).toLocaleString("en-US")}`;
 }
 
-const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-
-/** Moves with unreadable prices are left out of the email (as laneta-server did). */
-function usable(movements: OddsMovementForEmail[]): OddsMovementForEmail[] {
-  return movements.filter((m) => finite(m.previousOdds) && finite(m.currentOdds));
+/** Target hit: "🎯 Objetivo alcanzado: <selection>"; one movement: "Cuota en movimiento: <selection>"; else "<n> cuotas en movimiento". */
+export function oddsMovementSubject(movements: Pick<OddsMovement, "selectionName" | "targetHit">[]): string {
+  if (movements.some((m) => m.targetHit)) return `🎯 Objetivo alcanzado: ${movements[0]!.selectionName}`;
+  return movements.length === 1 ? `Cuota en movimiento: ${movements[0]!.selectionName}` : `${movements.length} cuotas en movimiento`;
 }
 
-/** laneta-server's subjects: the target reached, one move, or a count. */
-export function oddsMovementAlertSubject(movements: OddsMovementForEmail[]): string {
-  const first = movements[0]!;
-  if (movements.some((m) => m.targetHit)) return `🎯 Objetivo alcanzado: ${first.selectionName}`;
-  return movements.length === 1 ? `Cuota en movimiento: ${first.selectionName}` : `${movements.length} cuotas en movimiento`;
-}
+/** The email body (inside baseLayout). */
+export function oddsMovementAlertContent(movements: OddsMovement[], options: { ctaUrl?: string } = {}): string {
+  const url = options.ctaUrl ?? getEmailConfig().clientUrl;
 
-/** The email body (inside baseLayout): hero, one card per move, a link to the player's profile. */
-export function oddsMovementAlertContent({ movements, ctaUrl }: { movements: OddsMovementForEmail[]; ctaUrl: string }): string {
   if (movements.length === 0) {
-    // Never render an empty alert.
     return `
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
         <tr>
@@ -124,6 +130,7 @@ export function oddsMovementAlertContent({ movements, ctaUrl }: { movements: Odd
               </td>
             </tr>
           </table>
+
           ${
             isTarget
               ? `
@@ -193,42 +200,42 @@ export function oddsMovementAlertContent({ movements, ctaUrl }: { movements: Odd
         </td>
       </tr>
     </table>
-    ${ctaButtonHero("VER MIS CUOTAS", ctaUrl)}`;
+    ${ctaButtonHero("VER MIS CUOTAS", url)}`;
 
   return `${heroSection}${sectionLabel}${movementCards}${ctaSection}`;
 }
 
 export interface OddsMovementEmailDeps {
   db?: PrismaClient;
-  /** Default: enqueueEmail (the BullMQ `email` queue; sent right away without REDIS_URL). */
-  enqueue?: (data: EmailJobData) => Promise<EnqueueResult>;
+  /** Puts the email on the queue: `enqueueEmail` from @laneta/core/email-queue. */
+  enqueue: (job: { batch: QueuedEmailItem[] }) => Promise<unknown>;
+}
+
+export interface OddsMovementRecipient {
+  id: string;
+  email: string;
 }
 
 /**
- * Queues one email for one user listing the price moves found in a run
- * (laneta-server sendOddsMovementEmail). An EmailLog row (queued) is created first;
- * the email worker moves it to sent or failed. Moves with unreadable prices are left
- * out; nothing is queued when none is left (returns null).
- *
- * One single job per user: the email differs per user, and a single job gets the
- * queue's retries (a batch job never retries). If the email can't be queued (Redis
- * unreachable) the row is marked failed and the error is thrown.
+ * One email to one user with all their odds movements (laneta-server sendOddsMovementEmail):
+ * movements with an unreadable price are dropped, the subject goes through
+ * `resolveSubject("odds_movement_alert")`, one `queued` EmailLog row is written, and the
+ * email is queued with the usual tags and unsubscribe headers. Returns the EmailLog id,
+ * or null when there was nothing to send. Failures after the row exists mark it `failed`.
  */
 export async function sendOddsMovementEmail(
-  user: { id: string; email: string },
-  movements: OddsMovementForEmail[],
-  deps: OddsMovementEmailDeps = {},
-): Promise<{ emailLogId: string } | null> {
-  const moves = usable(movements);
-  if (moves.length === 0) return null;
+  user: OddsMovementRecipient,
+  movements: OddsMovement[],
+  deps: OddsMovementEmailDeps,
+): Promise<string | null> {
   const db = deps.db ?? prisma;
-  const enqueue = deps.enqueue ?? ((data: EmailJobData) => enqueueEmail(data));
+  const valid = movements.filter((m) => Number.isFinite(m.previousOdds) && Number.isFinite(m.currentOdds));
+  if (valid.length === 0) return null;
 
   const unsubscribeUrl = buildUnsubscribeUrl(user.id);
-  const subject = await resolveSubject("odds_movement_alert", oddsMovementAlertSubject(moves), db);
-  const preheaderText = moves.map((m) => `${m.selectionName}: ${oddsToAmount(m.previousOdds)} → ${oddsToAmount(m.currentOdds)}`).join(", ");
-  // laneta-server linked to `${API_BASE_URL}/profile` (undefined there); the player app's profile page lists the watchlist.
-  const html = baseLayout(oddsMovementAlertContent({ movements: moves, ctaUrl: new URL("/profile", getEmailConfig().appUrl).toString() }), {
+  const subject = await resolveSubject("odds_movement_alert", oddsMovementSubject(valid), db);
+  const preheaderText = valid.map((m) => `${m.selectionName}: ${oddsToAmount(m.previousOdds)} → ${oddsToAmount(m.currentOdds)}`).join(", ");
+  const html = baseLayout(oddsMovementAlertContent(valid, { ctaUrl: new URL("/profile", getEmailConfig().clientUrl).toString() }), {
     preheaderText,
     recipientEmail: user.email,
     unsubscribeUrl,
@@ -238,36 +245,41 @@ export async function sendOddsMovementEmail(
     data: {
       userId: user.id,
       subject,
-      recipient: user.email,
       status: "queued",
       contentJson: {
         type: "odds_movement_alert",
-        movements: moves.map((m) => ({ selection: m.selectionName, event: m.eventName, from: m.previousOdds, to: m.currentOdds })),
+        movements: valid.map((m) => ({ selection: m.selectionName, event: m.eventName, from: m.previousOdds, to: m.currentOdds })),
       },
     },
     select: { id: true },
   });
 
   try {
-    await enqueue({
-      emailLogId: emailLog.id,
-      to: user.email,
-      subject,
-      html,
-      tags: [
-        { name: "category", value: "odds_movement_alert" },
-        { name: "email_log_id", value: emailLog.id },
+    await deps.enqueue({
+      batch: [
+        {
+          emailLogId: emailLog.id,
+          to: user.email,
+          subject,
+          html,
+          tags: [
+            { name: "category", value: "odds_movement_alert" },
+            { name: "email_log_id", value: emailLog.id },
+          ],
+          headers: {
+            "X-Entity-Ref-ID": emailLog.id,
+            "List-Unsubscribe": `<${unsubscribeUrl}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        },
       ],
-      headers: {
-        "X-Entity-Ref-ID": emailLog.id,
-        "List-Unsubscribe": `<${unsubscribeUrl}>`,
-        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-      },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await db.emailLog.updateMany({ where: { id: emailLog.id, status: "queued" }, data: { status: "failed", errorMessage: message } });
+    await db.emailLog.updateMany({
+      where: { id: emailLog.id, status: "queued" },
+      data: { status: "failed", errorMessage: `not queued: ${error instanceof Error ? error.message : String(error)}` },
+    });
     throw error;
   }
-  return { emailLogId: emailLog.id };
+  return emailLog.id;
 }

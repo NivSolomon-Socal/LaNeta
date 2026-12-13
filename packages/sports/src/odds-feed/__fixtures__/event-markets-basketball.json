@@ -1,0 +1,130 @@
+{
+ "success": true,
+ "vendor": "vendor-a",
+ "data": {
+  "event": {
+   "id": "34409295",
+   "name": "New York Knicks @ Charlotte Hornets",
+   "start_time": "2026-12-11T00:00:00Z",
+   "sport": "basketball",
+   "league": "NBA",
+   "league_key": "nba",
+   "region": "USA",
+   "is_live": false,
+   "teams": [
+    {
+     "id": "163230",
+     "name": "Charlotte Hornets",
+     "short_name": "Charlotte Hornets"
+    },
+    {
+     "id": "148047",
+     "name": "New York Knicks",
+     "short_name": "New York Knicks"
+    }
+   ],
+   "markets": [
+    {
+     "id": "972536117",
+     "type": "match_result",
+     "name": "Money Line",
+     "group": "H2HT",
+     "order": -9998,
+     "line": null,
+     "selections": [
+      {
+       "id": "MzEzMzU5MzQxMzo1MS8xMDA6OjA",
+       "name": "New York Knicks",
+       "odds": 1.51,
+       "team_id": "148047"
+      },
+      {
+       "id": "MzEzMzU5MzQxMjoxNjIvMTAwOjow",
+       "name": "Charlotte Hornets",
+       "odds": 2.62,
+       "team_id": "163230"
+      }
+     ]
+    },
+    {
+     "id": "973830657",
+     "type": "other",
+     "name": "Handicap",
+     "group": "HCOT",
+     "order": -9901,
+     "line": "+4.5",
+     "selections": [
+      {
+       "id": "MzEzNzc0ODQxOTo4Ny8xMDA6MTg6MA",
+       "name": "New York Knicks",
+       "odds": 1.87,
+       "team_id": "148047"
+      },
+      {
+       "id": "MzEzNzc0ODQxODoxOS8yMDoxODow",
+       "name": "Charlotte Hornets",
+       "odds": 1.95,
+       "team_id": "163230"
+      }
+     ]
+    },
+    {
+     "id": "973492129",
+     "type": "other",
+     "name": "Alternative Handicap",
+     "group": "FHOT",
+     "order": -9900,
+     "line": "+5",
+     "selections": [
+      {
+       "id": "MzEzNjY2Nzg0MDo4Ni8xMDA6MjA6MA",
+       "name": "New York Knicks",
+       "odds": 1.86,
+       "team_id": "148047"
+      },
+      {
+       "id": "MzEzNjY2NzgzOTo4My8xMDA6MjA6MA",
+       "name": "Charlotte Hornets",
+       "odds": 1.83,
+       "team_id": "163230"
+      }
+     ]
+    },
+    {
+     "id": "972536121",
+     "type": "other",
+     "name": "Match Result (No incluye prórroga)",
+     "group": "MRES",
+     "order": -9793,
+     "line": null,
+     "selections": [
+      {
+       "id": "MzEzMzU5MzQyNDo0Lzc6OjA",
+       "name": "New York Knicks",
+       "odds": 1.571,
+       "team_id": "148047"
+      },
+      {
+       "id": "MzEzMzU5MzQyNToxMS8xOjow",
+       "name": "Draw",
+       "odds": 12,
+       "team_id": null
+      },
+      {
+       "id": "MzEzMzU5MzQyNjoxMy84Ojow",
+       "name": "Charlotte Hornets",
+       "odds": 2.625,
+       "team_id": "163230"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "cache": {
+  "cached": false,
+  "ttl": 180,
+  "ttlMinutes": 3,
+  "ttlSeconds": 0
+ }
+}

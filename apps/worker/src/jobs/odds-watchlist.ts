@@ -1,11 +1,25 @@
-import { DEFAULT_EMAIL_MIN_INTERVAL_MS, OddsEventNotFoundError, runOddsWatchlist, type OddsWatchlistStats } from "@laneta/core/odds-watchlist";
-import { emitToAdmins } from "@laneta/core/realtime";
+import { enqueueEmail } from "@laneta/core/email-queue";
+import {
+  checkOddsWatchlist,
+  sendOddsMovementEmail,
+  type OddsMovement,
+  type OddsMovementRecipient,
+  type OddsNotification,
+  type OddsWatchlistStats,
+} from "@laneta/core/odds-watchlist";
+import { emitToAdmins, emitToUser, isUserOnline } from "@laneta/core/realtime";
 import type { CronJob } from "./cron";
+import { DEFAULT_EMAIL_MIN_INTERVAL_MS, defaultOddsEmailGate, type OddsEmailGate } from "./odds-email-gate";
 
 // The odds watchlist, laneta-server services/scheduler/oddsWatchlistScheduler.js: every 30 minutes
 // it reads the watched selections, fetches their current odds, and tells users when a price moved
-// or reached their target. The sports service is reached through our own API
-// (GET /api/sports/event/:id/odds, which caches each answer for 180 s).
+// or reached their target. The check itself is checkOddsWatchlist (@laneta/core/odds-watchlist);
+// this job supplies what it needs from the worker:
+// - the odds, from our own API (GET /api/sports/event/:id/odds, which caches each answer for 180 s);
+// - the live notification (socket event to the user's room) and whether the user is online (Redis presence);
+// - the offline email (sendOddsMovementEmail on the email queue), at most one per user per interval,
+//   the moves of the runs in between combined into the next one (odds-email-gate.ts), and an off switch;
+// - a run where every event failed (other than a 404: the event is gone) fails the job, so /health shows it.
 
 /** laneta-server's cron expression: every 30 minutes (Mexico City time, the runner's default zone). */
 export const ODDS_WATCHLIST_SCHEDULE = "*/30 * * * *";
@@ -21,6 +35,14 @@ export interface FetchEventOddsOptions {
   marketType: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+}
+
+/** The sports API answered 404: the event is no longer in the feed (finished or removed). Not an outage. */
+export class OddsEventNotFoundError extends Error {
+  constructor(eventId: string) {
+    super(`Event ${eventId} not found`);
+    this.name = "OddsEventNotFoundError";
+  }
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
@@ -52,8 +74,14 @@ export async function fetchEventOdds(options: FetchEventOddsOptions): Promise<un
 export interface OddsWatchlistJobDeps {
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
-  run?: typeof runOddsWatchlist;
+  check?: typeof checkOddsWatchlist;
   emit?: typeof emitToAdmins;
+  isOnline?: (clerkId: string) => Promise<boolean>;
+  notifyUser?: (clerkId: string, notification: OddsNotification) => void;
+  /** Queues one user's email. Default: sendOddsMovementEmail on the email queue. */
+  sendOddsEmail?: (user: OddsMovementRecipient, movements: OddsMovement[]) => Promise<unknown>;
+  /** The per-user email limit for an interval. Default: Redis when REDIS_URL is set, else this process. */
+  emailGate?: (minIntervalMs: number) => OddsEmailGate;
 }
 
 const ON = new Set(["on", "true", "1", "yes"]);
@@ -89,6 +117,8 @@ function required(env: Record<string, string | undefined>, name: string): string
   return value;
 }
 
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /**
  * The `odds-watchlist` cron job. Doesn't run when the worker starts (neither did
  * laneta-server's). Needs API_URL and INTERNAL_API_KEY. A run where every event failed
@@ -96,20 +126,80 @@ function required(env: Record<string, string | undefined>, name: string): string
  */
 export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
   const env = deps.env ?? process.env;
-  const run = deps.run ?? runOddsWatchlist;
+  const check = deps.check ?? checkOddsWatchlist;
   const emit = deps.emit ?? emitToAdmins;
+  const isOnline = deps.isOnline ?? isUserOnline;
+  const notifyUser = deps.notifyUser ?? ((clerkId, notification) => emitToUser(clerkId, "notification", { ...notification }));
+  const sendOddsEmail = deps.sendOddsEmail ?? ((user, movements) => sendOddsMovementEmail(user, movements, { enqueue: (job) => enqueueEmail(job) }));
+  const emailGate = deps.emailGate ?? defaultOddsEmailGate;
   return {
     name: "odds-watchlist",
     schedule: ODDS_WATCHLIST_SCHEDULE,
     run: async () => {
       const apiUrl = required(env, "API_URL");
       const apiKey = required(env, "INTERNAL_API_KEY");
-      const emails = oddsEmailSettings(env);
+      const settings = oddsEmailSettings(env);
+      const gate = settings.emailsEnabled ? emailGate(settings.emailMinIntervalMs) : null;
+      const events = { failed: 0, gone: 0, firstError: null as string | null };
+      const emails = { sent: 0, throttled: 0, skipped: 0, failed: 0 };
       const started = Date.now();
-      const stats: OddsWatchlistStats = await run({
-        ...emails,
-        fetchOdds: (eventId, marketType) => fetchEventOdds({ apiUrl, apiKey, eventId, marketType, fetch: deps.fetch }),
+
+      const stats: OddsWatchlistStats = await check({
+        fetchOdds: async (eventId, marketType) => {
+          try {
+            return await fetchEventOdds({ apiUrl, apiKey, eventId, marketType, fetch: deps.fetch });
+          } catch (error) {
+            if (error instanceof OddsEventNotFoundError) events.gone++;
+            else {
+              events.failed++;
+              events.firstError ??= errorText(error);
+            }
+            throw error;
+          }
+        },
+        notify: async (clerkId, notification) => {
+          const online = await isOnline(clerkId);
+          notifyUser(clerkId, notification);
+          return { websocket: online };
+        },
+        // One email per offline user per run (checkOddsWatchlist combines their moves), held to the
+        // per-user limit. A throw is logged by the check, which goes on with the other users.
+        sendEmail: async (user, movements) => {
+          if (!gate) {
+            emails.skipped++;
+            return;
+          }
+          let toSend: OddsMovement[] | null;
+          try {
+            toSend = await gate.admit(user.id, movements);
+          } catch (error) {
+            emails.failed++;
+            throw error;
+          }
+          if (toSend === null) {
+            emails.throttled++; // emailed too recently: the moves are kept for the next email
+            return;
+          }
+          if (toSend.length === 0) {
+            emails.skipped++; // the moves netted out small
+            return;
+          }
+          try {
+            await sendOddsEmail(user, toSend);
+            emails.sent++;
+          } catch (error) {
+            emails.failed++;
+            // Not emailed: don't count this as their email for the interval, and keep the moves.
+            await gate.release(user.id, toSend).catch(() => {});
+            throw error;
+          }
+        },
       });
+      console.info(
+        `[odds-watchlist] emails: ${emails.sent} sent, ${emails.throttled} held back by the limit, ${emails.skipped} skipped, ${emails.failed} failed` +
+          (events.gone > 0 ? `; ${events.gone} events no longer in the feed` : ""),
+      );
+
       // laneta-server told the admin dashboard after each run that had something to check.
       if (stats.selectionsWatched > 0) {
         emit("watchlist:updated", {
@@ -119,7 +209,9 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
           duration: `${((Date.now() - started) / 1000).toFixed(2)}s`,
         });
       }
-      if (stats.allFailed) throw new Error(`odds fetch failed for all ${stats.eventsFailed} events that could be checked: ${stats.firstError}`);
+      if (events.failed > 0 && events.failed + events.gone === stats.eventsChecked) {
+        throw new Error(`odds fetch failed for all ${events.failed} events that could be checked: ${events.firstError}`);
+      }
     },
   };
 }

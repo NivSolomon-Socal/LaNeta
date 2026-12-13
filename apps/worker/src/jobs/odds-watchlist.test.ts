@@ -1,7 +1,8 @@
-import { OddsEventNotFoundError, type OddsWatchlistStats } from "@laneta/core/odds-watchlist";
+import type { OddsMovement, OddsNotification, OddsWatchlistDeps, OddsWatchlistStats } from "@laneta/core/odds-watchlist";
 import cron from "node-cron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchEventOdds, ODDS_WATCHLIST_SCHEDULE, oddsEmailSettings, oddsWatchlistJob } from "./odds-watchlist";
+import { createOddsEmailGate, memoryGateStore } from "./odds-email-gate";
+import { fetchEventOdds, ODDS_WATCHLIST_SCHEDULE, OddsEventNotFoundError, oddsEmailSettings, oddsWatchlistJob, type OddsWatchlistJobDeps } from "./odds-watchlist";
 
 const env = { API_URL: "http://api.internal:8080", INTERNAL_API_KEY: "internal-key" };
 
@@ -15,21 +16,39 @@ function fakeFetch(status: number, body: unknown) {
 }
 
 const stats = (over: Partial<OddsWatchlistStats> = {}): OddsWatchlistStats => ({
-  selectionsWatched: 4,
   eventsChecked: 2,
-  eventsFailed: 0,
-  eventsGone: 0,
-  firstError: null,
-  allFailed: false,
+  selectionsWatched: 4,
   notificationsSent: 1,
-  usersEmailed: 1,
-  emailsFailed: 0,
-  emailsThrottled: 0,
-  emailsSkipped: 0,
-  snapshotsDeleted: 0,
-  itemsExpired: 0,
+  emailsSent: 1,
+  durationMs: 10,
   ...over,
 });
+
+const mv = (over: Partial<OddsMovement> = {}): OddsMovement => ({
+  eventId: "e1",
+  selectionName: "Home",
+  eventName: "América v Chivas",
+  previousOdds: 2,
+  currentOdds: 2.4,
+  change: 0.4,
+  changePercent: 20,
+  targetOdds: null,
+  targetHit: false,
+  ...over,
+});
+const user = { id: "u1", email: "ana@example.com" };
+const notification: OddsNotification = { type: "odds_movement", title: "t", message: "m", data: mv() };
+
+/** A stand-in for checkOddsWatchlist that hands the deps it was given to the test, then returns `result`. */
+function fakeCheck(use: (deps: OddsWatchlistDeps) => Promise<void> = async () => {}, result: OddsWatchlistStats = stats()) {
+  return vi.fn(async (deps: OddsWatchlistDeps) => {
+    await use(deps);
+    return result;
+  });
+}
+
+/** Like checkOddsWatchlist: a failing event or email is logged and the run goes on. */
+const swallow = (p: Promise<unknown>) => p.then(() => true, () => false);
 
 beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => {});
@@ -107,24 +126,23 @@ describe("oddsEmailSettings", () => {
 });
 
 describe("oddsWatchlistJob", () => {
+  const job = (over: OddsWatchlistJobDeps = {}) => oddsWatchlistJob({ env, emit: vi.fn() as never, ...over });
+
   it("runs every 30 minutes (laneta-server's schedule), not on start, under the name odds-watchlist", () => {
-    const job = oddsWatchlistJob({ env });
-    expect(job.name).toBe("odds-watchlist");
-    expect(job.schedule).toBe("*/30 * * * *");
-    expect(ODDS_WATCHLIST_SCHEDULE).toBe(job.schedule);
-    expect(cron.validate(job.schedule)).toBe(true);
-    expect(job.runOnStart).toBeUndefined();
+    const j = oddsWatchlistJob({ env });
+    expect(j.name).toBe("odds-watchlist");
+    expect(j.schedule).toBe("*/30 * * * *");
+    expect(ODDS_WATCHLIST_SCHEDULE).toBe(j.schedule);
+    expect(cron.validate(j.schedule)).toBe(true);
+    expect(j.runOnStart).toBeUndefined();
   });
 
-  it("gives the run an odds fetcher bound to the API, and tells the admins what it did", async () => {
+  it("gives the check an odds fetcher bound to the API, and tells the admins what it did", async () => {
     const { fetch, calls } = fakeFetch(200, { success: true, data: {} });
-    const run = vi.fn(async (options: { fetchOdds: (eventId: string, marketType: string) => Promise<unknown> }) => {
-      await options.fetchOdds("77", "H2HT");
-      return stats();
-    });
+    const check = fakeCheck(async (deps) => void (await deps.fetchOdds("77", "H2HT")));
     const emit = vi.fn();
 
-    await oddsWatchlistJob({ env, fetch, run: run as never, emit: emit as never }).run({ trigger: "schedule" });
+    await job({ fetch, check, emit: emit as never }).run({ trigger: "schedule" });
 
     expect(calls[0]?.url.toString()).toBe("http://api.internal:8080/api/sports/event/77/odds?marketType=H2HT");
     expect(emit).toHaveBeenCalledExactlyOnceWith("watchlist:updated", {
@@ -135,40 +153,98 @@ describe("oddsWatchlistJob", () => {
     });
   });
 
-  it("gives the run the email settings from the env", async () => {
-    const run = vi.fn(async (_options: unknown) => stats());
-    await oddsWatchlistJob({ env: { ...env, ODDS_MOVEMENT_EMAILS: "off", ODDS_EMAIL_MIN_HOURS: "6" }, run: run as never, emit: vi.fn() as never }).run({ trigger: "schedule" });
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ emailsEnabled: false, emailMinIntervalMs: 6 * 60 * 60 * 1000 }));
-
-    run.mockClear();
-    await oddsWatchlistJob({ env, run: run as never, emit: vi.fn() as never }).run({ trigger: "schedule" });
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ emailsEnabled: true, emailMinIntervalMs: 3 * 60 * 60 * 1000 }));
+  it("notifies the user's room and tells the check whether they were online", async () => {
+    const notifyUser = vi.fn();
+    const answers: boolean[] = [];
+    const check = fakeCheck(async (deps) => {
+      answers.push((await deps.notify("user_on", notification)).websocket, (await deps.notify("user_off", notification)).websocket);
+    });
+    await job({ check, notifyUser, isOnline: async (clerkId) => clerkId === "user_on" }).run({ trigger: "schedule" });
+    expect(answers).toEqual([true, false]);
+    expect(notifyUser).toHaveBeenCalledWith("user_on", notification);
+    expect(notifyUser).toHaveBeenCalledTimes(2);
   });
 
-  it("a wrong email setting fails the run loudly, before anything is fetched", async () => {
-    const run = vi.fn(async () => stats());
-    await expect(oddsWatchlistJob({ env: { ...env, ODDS_MOVEMENT_EMAILS: "of" }, run: run as never }).run({ trigger: "schedule" })).rejects.toThrow("ODDS_MOVEMENT_EMAILS");
-    await expect(oddsWatchlistJob({ env: { ...env, ODDS_EMAIL_MIN_HOURS: "x" }, run: run as never }).run({ trigger: "schedule" })).rejects.toThrow("ODDS_EMAIL_MIN_HOURS");
-    expect(run).not.toHaveBeenCalled();
+  it("emails an offline user at most once per interval; the moves held back go in the next email", async () => {
+    const store = memoryGateStore();
+    const sendOddsEmail = vi.fn(async () => {});
+    const check = (moves: OddsMovement[]) => fakeCheck(async (deps) => void (await deps.sendEmail(user, moves)));
+    const run = (moves: OddsMovement[]) =>
+      job({ check: check(moves), sendOddsEmail, emailGate: (ms) => createOddsEmailGate(store, { minIntervalMs: ms }) }).run({ trigger: "schedule" });
+
+    await run([mv()]);
+    await run([mv({ previousOdds: 2.4, currentOdds: 2.8, change: 0.4, changePercent: 16.7 })]); // too soon: kept
+    expect(sendOddsEmail).toHaveBeenCalledTimes(1);
+
+    store.advance(3 * 60 * 60 * 1000);
+    await run([mv({ previousOdds: 2.8, currentOdds: 3, change: 0.2, changePercent: 7.1 })]);
+    expect(sendOddsEmail).toHaveBeenCalledTimes(2);
+    expect(sendOddsEmail).toHaveBeenLastCalledWith(user, [expect.objectContaining({ previousOdds: 2.4, currentOdds: 3 })]);
+  });
+
+  it("an email that can't be queued is thrown to the check and doesn't use up the interval", async () => {
+    const store = memoryGateStore();
+    const emailGate = (ms: number) => createOddsEmailGate(store, { minIntervalMs: ms });
+    const failing = vi.fn(async () => {
+      throw new Error("queue down");
+    });
+    let sent = true;
+    await job({ check: fakeCheck(async (deps) => void (sent = await swallow(deps.sendEmail(user, [mv()])))), sendOddsEmail: failing, emailGate }).run({ trigger: "schedule" });
+    expect(sent).toBe(false);
+
+    const working = vi.fn(async () => {});
+    await job({ check: fakeCheck(async (deps) => void (await deps.sendEmail(user, [mv()]))), sendOddsEmail: working, emailGate }).run({ trigger: "schedule" });
+    expect(working).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the email settings from the env: the interval, and no email at all when off", async () => {
+    const emailGate = vi.fn((ms: number) => createOddsEmailGate(memoryGateStore(), { minIntervalMs: ms }));
+    const sendOddsEmail = vi.fn(async () => {});
+    const check = fakeCheck(async (deps) => void (await deps.sendEmail(user, [mv()])));
+
+    await job({ env: { ...env, ODDS_EMAIL_MIN_HOURS: "6" }, check, emailGate, sendOddsEmail }).run({ trigger: "schedule" });
+    expect(emailGate).toHaveBeenCalledWith(6 * 60 * 60 * 1000);
+    expect(sendOddsEmail).toHaveBeenCalledTimes(1);
+
+    emailGate.mockClear();
+    sendOddsEmail.mockClear();
+    await job({ env: { ...env, ODDS_MOVEMENT_EMAILS: "off" }, check, emailGate, sendOddsEmail }).run({ trigger: "schedule" });
+    expect(emailGate).not.toHaveBeenCalled();
+    expect(sendOddsEmail).not.toHaveBeenCalled();
+  });
+
+  it("a wrong email setting fails the run loudly, before anything is checked", async () => {
+    const check = fakeCheck();
+    await expect(job({ env: { ...env, ODDS_MOVEMENT_EMAILS: "of" }, check }).run({ trigger: "schedule" })).rejects.toThrow("ODDS_MOVEMENT_EMAILS");
+    await expect(job({ env: { ...env, ODDS_EMAIL_MIN_HOURS: "x" }, check }).run({ trigger: "schedule" })).rejects.toThrow("ODDS_EMAIL_MIN_HOURS");
+    expect(check).not.toHaveBeenCalled();
   });
 
   it("tells the admins nothing when nothing is watched", async () => {
     const emit = vi.fn();
-    await oddsWatchlistJob({ env, run: (async () => stats({ selectionsWatched: 0, eventsChecked: 0, notificationsSent: 0 })) as never, emit: emit as never }).run({ trigger: "schedule" });
+    await job({ check: fakeCheck(undefined, stats({ selectionsWatched: 0, eventsChecked: 0, notificationsSent: 0 })), emit: emit as never }).run({ trigger: "schedule" });
     expect(emit).not.toHaveBeenCalled();
   });
 
   it("a run where every event failed throws, so /health shows it, after telling the admins", async () => {
+    const { fetch } = fakeFetch(503, { success: false, error: "Sports service is not configured" });
     const emit = vi.fn();
-    const job = oddsWatchlistJob({ env, run: (async () => stats({ eventsFailed: 2, allFailed: true, firstError: "fetch failed" })) as never, emit: emit as never });
+    const check = fakeCheck(async (deps) => void (await Promise.all([swallow(deps.fetchOdds("1", "MRES")), swallow(deps.fetchOdds("2", "MRES"))])));
 
-    await expect(job.run({ trigger: "schedule" })).rejects.toThrow("odds fetch failed for all 2 events that could be checked: fetch failed");
+    await expect(job({ fetch, check, emit: emit as never }).run({ trigger: "schedule" })).rejects.toThrow(
+      "odds fetch failed for all 2 events that could be checked: GET /api/sports/event/1/odds answered 503: Sports service is not configured",
+    );
     expect(emit).toHaveBeenCalledTimes(1);
   });
 
-  it("some failed events don't fail the run", async () => {
-    const job = oddsWatchlistJob({ env, run: (async () => stats({ eventsFailed: 1 })) as never, emit: vi.fn() as never });
-    await expect(job.run({ trigger: "schedule" })).resolves.toBeUndefined();
+  it("events the API no longer knows (404) aren't failures; some failed events don't fail the run", async () => {
+    const gone = fakeFetch(404, { success: false, error: "Event not found" });
+    const check = fakeCheck(async (deps) => void (await Promise.all([swallow(deps.fetchOdds("1", "MRES")), swallow(deps.fetchOdds("2", "MRES"))])));
+    await expect(job({ fetch: gone.fetch, check }).run({ trigger: "schedule" })).resolves.toBeUndefined();
+
+    let call = 0;
+    const mixed = vi.fn(async () => (call++ === 0 ? new Response("{}", { status: 500 }) : new Response(JSON.stringify({ success: true }), { status: 200 })));
+    await expect(job({ fetch: mixed as unknown as typeof fetch, check }).run({ trigger: "schedule" })).resolves.toBeUndefined();
   });
 
   it.each([
@@ -176,8 +252,8 @@ describe("oddsWatchlistJob", () => {
     [{ API_URL: "http://api.internal:8080" }, "INTERNAL_API_KEY is not set"],
     [{ API_URL: "  ", INTERNAL_API_KEY: "k" }, "API_URL is not set"],
   ])("fails loudly without its settings: %j", async (settings, message) => {
-    const run = vi.fn(async () => stats());
-    await expect(oddsWatchlistJob({ env: settings, run: run as never }).run({ trigger: "schedule" })).rejects.toThrow(message);
-    expect(run).not.toHaveBeenCalled();
+    const check = fakeCheck();
+    await expect(oddsWatchlistJob({ env: settings, check }).run({ trigger: "schedule" })).rejects.toThrow(message);
+    expect(check).not.toHaveBeenCalled();
   });
 });

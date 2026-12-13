@@ -1,36 +1,26 @@
-// Odds watchlist: tells users when the price of a selection they watch moves or reaches
-// their target. apps/worker runs it on a schedule with the odds it reads from the API
-// (GET /api/sports/event/:id/odds).
+// Watchlist odds-movement alerts (laneta-server oddsWatchlistScheduler): the check and
+// the email. apps/worker runs the check on a schedule and supplies the notifier and the queue.
 export {
-  createOddsEmailGate,
-  DEFAULT_EMAIL_MIN_INTERVAL_MS,
-  defaultOddsEmailGate,
-  memoryGateStore,
-  mergeMovements,
-  PENDING_KEEP_MS,
-  redisGateStore,
-  significantMovements,
-  type GateStore,
-  type OddsEmailGate,
-} from "./email-gate";
-export { OddsEventNotFoundError } from "./errors";
-export { DEFAULT_MARKET_TYPE, extractSelections, MARKET_TYPE_BY_SPORT, marketTypeFor, type OddsSelection } from "./extract";
-export { detectMovement, ODDS_CHANGE_THRESHOLD, type OddsMovement, type WatchedSelection } from "./movement";
-export {
-  EXPIRED_ITEM_AFTER_START_MS,
-  MAX_WATCHLIST_ITEMS,
+  checkOddsWatchlist,
+  DEFAULT_MARKET_TYPE,
+  MARKET_TYPE_BY_SPORT,
+  MAX_WATCHLIST_BATCH,
+  ODDS_CHANGE_THRESHOLD,
   ODDS_FETCH_CONCURRENCY,
-  runOddsWatchlist,
   SNAPSHOT_KEEP_MS,
-  type OddsUser,
+  WATCHLIST_KEEP_AFTER_START_MS,
+  type OddsNotification,
+  type OddsWatchlistDeps,
   type OddsWatchlistStats,
-  type RunOddsWatchlistOptions,
-} from "./run";
+} from "./check";
+export { extractSelections, type OddsSelection } from "./extract";
 export {
   oddsMovementAlertContent,
-  oddsMovementAlertSubject,
+  oddsMovementSubject,
   oddsToAmount,
   sendOddsMovementEmail,
+  type OddsMovement,
   type OddsMovementEmailDeps,
-  type OddsMovementForEmail,
-} from "../email/odds-movement-alert";
+  type OddsMovementRecipient,
+  type QueuedEmailItem,
+} from "../email/odds-movement";

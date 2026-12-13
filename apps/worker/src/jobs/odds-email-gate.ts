@@ -1,9 +1,9 @@
 import { getSharedRedisClient, type RedisClient } from "@laneta/redis";
-import { ODDS_CHANGE_THRESHOLD, type OddsMovement } from "./movement";
+import { ODDS_CHANGE_THRESHOLD, type OddsMovement } from "@laneta/core/odds-watchlist";
 
 // A limit on how often one user gets an odds email, and the combining of the moves they
 // missed. laneta-server had neither (and its odds email never sent at all, see
-// odds-movement-alert.ts), so a price that kept moving would mean an email every 30-minute
+// email/odds-movement.ts), so a price that kept moving would mean an email every 30-minute
 // run, up to 48 a day.
 //
 // A user gets at most one email per `minIntervalMs`. The moves of a run that is too soon are
@@ -46,7 +46,8 @@ export function mergeMovements(older: OddsMovement[], newer: OddsMovement[]): Od
 
 /** The moves worth an email: a net change of the alert threshold or more, or a target reached. */
 export function significantMovements(movements: OddsMovement[]): OddsMovement[] {
-  return movements.filter((m) => m.targetHit || Math.abs(m.currentOdds - m.previousOdds) >= ODDS_CHANGE_THRESHOLD);
+  // Same float tolerance as checkOddsWatchlist: 2.00 → 2.15 is a move of 0.15.
+  return movements.filter((m) => m.targetHit || Math.abs(m.currentOdds - m.previousOdds) >= ODDS_CHANGE_THRESHOLD - 1e-9);
 }
 
 export interface OddsEmailGate {
