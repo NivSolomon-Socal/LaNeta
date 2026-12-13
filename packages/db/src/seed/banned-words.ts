@@ -130,7 +130,9 @@ export const DEFAULT_BANNED_WORDS: readonly { word: string; language: Language }
  * "jota", a "cono", "Indio" as a name, "forro" = lining, "chupar", "gana
  * dinero" on a betting site, Dick Advocaat, "a chink in the armour", "le metió
  * un puñal", "te mato con este pronóstico"). Left to AI
- * moderation. The seed turns them off in databases that came from laneta-server.
+ * moderation. Migration 20261213120000_retire_banned_words turns them off
+ * once in databases that came from laneta-server; the seed never touches them,
+ * so an admin who turns one back on keeps it on.
  */
 export const RETIRED_BANNED_WORDS: readonly string[] = [
   "perro", "jota", "indio", "cono", "forro", "chupar", "retrasado", "punal", "puñal", "te mato", "gana dinero",
@@ -138,12 +140,11 @@ export const RETIRED_BANNED_WORDS: readonly string[] = [
 ];
 
 /**
- * Idempotent: adds missing words and leaves existing rows alone (so an admin's
- * isActive change stays), except that retired words are turned off.
+ * Idempotent: adds missing words and leaves existing rows alone, so an admin's
+ * isActive change stays (retired words included).
  */
 export async function seedBannedWords(db: PrismaClient): Promise<void> {
   for (const entry of DEFAULT_BANNED_WORDS) {
     await db.bannedWord.upsert({ where: { word: entry.word }, update: {}, create: entry });
   }
-  await db.bannedWord.updateMany({ where: { word: { in: [...RETIRED_BANNED_WORDS] }, isActive: true }, data: { isActive: false } });
 }

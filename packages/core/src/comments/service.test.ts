@@ -86,12 +86,12 @@ describe("word filter (database list)", () => {
     expect((await checkContent("qué cálculo tan ridículo", db)).passed).toBe(true);
   });
 
-  it("turns retired words off when seeding", async () => {
+  it("seeding never changes an existing word, so an admin's choice stays", async () => {
     await db.bannedWord.upsert({ where: { word: "perro" }, update: { isActive: true }, create: { word: "perro" } });
     await seedBannedWords(db);
-    expect((await db.bannedWord.findUnique({ where: { word: "perro" } }))?.isActive).toBe(false);
+    expect((await db.bannedWord.findUnique({ where: { word: "perro" } }))?.isActive).toBe(true);
+    await db.bannedWord.delete({ where: { word: "perro" } });
     invalidateBannedWordsCache();
-    expect((await checkContent("mi perro ve el partido", db)).passed).toBe(true);
   });
 
   it("ignores inactive words and caches the list until invalidated", async () => {
