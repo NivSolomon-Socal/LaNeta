@@ -102,7 +102,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/health` | Public | `SELECT 1` through Prisma and a Redis `PING`. `200 { status: "ok", db: "ok", redis }` (`redis`: `ok` / `down` / `disabled`, never fails the check) or `503 degraded` when the DB is down | — |
 | `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails, waiting at most 3s for them | `users`, `email` |
 | `PATCH /api/user/me` | Signed in; `sensitive` limit per user | Updates any subset of name, phone (`phoneCountry`, can't be removed), time zone, language, brands, amount, minutes, alerts and email preferences in one short transaction; creates a missing preferences row with `promotions` off. A name change goes to Clerk first, through `withClerkRetry` limited to 5s, and the transaction opens only after Clerk accepts it, so no row lock or database connection is held during the Clerk call. Clerk refuses the name (400/422) → 400 with Clerk's message, nothing saved. Clerk fails → 502, nothing saved. Clerk doesn't answer in time → 502, nothing saved in the database; the name may still change through the `user.updated` webhook (retrying is safe). Clerk accepts but the database write fails (rare) → 500; the webhook syncs the name, the other fields aren't saved (retrying is safe). `phoneCountry` without `phoneNumber` is ignored; a lone unknown time zone answers 200 with nothing saved. 404 no user row, 400 `Validation failed` with `details`, 429 over the limit | `profile` |
-| `PATCH /api/user/tracking` | Signed in | First-touch affiliate attribution: `clickId`, `network`, `area` (→ `referredBy`) each set only while empty (NULL or `''`), in one `COALESCE(NULLIF(…))` update | `profile` |
+| `PATCH /api/user/tracking` | Signed in | First-touch affiliate attribution: `clickId`, `network`, `area` (→ `referredBy`) each set only while empty (NULL or `''`), in one `COALESCE(NULLIF(…))` update. Then credits the Genius postbacks that arrived before the user had the click id (`creditPendingGeniusConversions`, 3 attempts; still failing → 500, the client retries) | `profile`, `rewards` |
 | `POST /api/user/alerts/toggle` | Signed in | Flips `alerts` in one statement (creates the preferences row with alerts off) and returns the new value | `profile` |
 | `GET /api/user/subscription` | Signed in | Subscription status | — |
 | `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
@@ -117,7 +117,7 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | `GET /api/sports/list`, `/:sportCode`, `/:sportCode/:leagueId`, `/market-types/:sportCode` (alias `/odds-types/:sportCode`), `/match-markets/:sportCode?marketType=`, `/event/:eventId/odds?marketType=` | Public | The vendor's raw feed. 404 for an unknown sport, league, event or market type; 200 with `SBClass: []` for a sport with no events; 501 if the provider has no raw feed | — (`@laneta/sports`) |
 
 Sports routes (`lib/sports.ts`): `?vendor=` is optional and case-insensitive (default `SPORTS_DEFAULT_VENDOR`, else the first configured vendor; unknown 400). `?mktSort=` still works as the old name of `?marketType=`. Path and query values are validated before they reach upstream URLs. Upstream 401/403 → 502; 429, timeout or unreachable → 503 with `Retry-After`; missing config → 503. With `REDIS_URL` set, answers are cached with laneta-server's rules (see `@laneta/sports`); events for a sport or league come back soonest first.
-| `GET /api/webhooks/genius/signup`, `GET /api/webhooks/genius/fd` | `?secret=` = `GENIUS_POSTBACK_SECRET` (required; unset → 500), constant-time | Genius postback: the `ACTIVE` user with that `clickId` (`clickid`, `clickId`, `click_id`, `cid` or `subid`) gets `caliente_signup` (3) or `caliente_fd` (5) once via `awardPoints`. Always 200 (`unauthorized`, `clickid is required`, `matched: false`, `matched: true, awarded`), except 500 for a missing secret or a database error | `rewards` |
+| `GET /api/webhooks/genius/signup`, `GET /api/webhooks/genius/fd` | `?secret=` = `GENIUS_POSTBACK_SECRET` (required; unset → 500; wrong or missing → 401), constant-time | Genius postback: the owner of that `clickId` (its oldest `ACTIVE` user; none if that user is banned) (`clickid`, `clickId`, `click_id`, `cid` or `subid`) gets `caliente_signup` (3) or `caliente_fd` (5) once via `awardPoints`. No such user yet: the postback is kept in `GeniusPendingConversion` and credited when a user gets the click id, within 90 days (rows are deleted 30 days after crediting or 90 days after an uncredited postback; the cleanup `deleteExpiredGeniusPendingConversions` is not scheduled yet). Answers 200 (`clickid is required`, `matched: false, queued: true`, `matched: true, awarded`), 401 `unauthorized`, 500 for a missing secret or a database error | `rewards` |
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event.
 
@@ -172,7 +172,7 @@ Writes are fire and forget; errors are never cached.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
 - Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (subscription rows, `prisma/seed.ts`), `db:studio`.
-- **32 models, 25 enums, 33 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- **33 models, 25 enums, 36 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
@@ -185,6 +185,7 @@ Writes are fire and forget; errors are never cached.
 | `20261203150000_email_unique_for_active_users` | Email unique among `ACTIVE` users only (partial unique index) |
 | `20261203160000_add_user_phone_number` | `User.phoneNumber` |
 | `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
+| `20261210120000_add_genius_pending_conversion` | `GeniusPendingConversion`: Genius postbacks that arrived before a user had the click id (additive) |
 | `20261209120000_remove_daily_stats` | Drops `DailyStats` and `TelegramDailyStats` (and their rows): the daily stats snapshots are not part of the new system (user's decision) |
 
 Every query by email must filter on `status`.
@@ -196,7 +197,7 @@ Every query by email must filter on `status`.
 | Admin | `AuditLog` |
 | Comments | `Comment`, `CommentLike`, `CommentReport`, `BannedWord`, `CommentBan` |
 | Watchlist / odds | `WatchlistItem`, `OddsSnapshot` |
-| Rewards | `RewardTask`, `PointTransaction`, `UserPoints`, `RewardStation`, `UserStation`, `TremendousOrder`, `TremendousWebhookEvent`, `ReferralCode`, `SocialFollowClaim`, `UserPostSubmission` |
+| Rewards | `RewardTask`, `PointTransaction`, `UserPoints`, `RewardStation`, `UserStation`, `TremendousOrder`, `TremendousWebhookEvent`, `ReferralCode`, `SocialFollowClaim`, `UserPostSubmission`, `GeniusPendingConversion` |
 | Telegram | `TelegramUser`, `TelegramWatchlistItem`, `BotClick`, `TelegramChannel`, `ChannelPost` |
 
 ## Data stores

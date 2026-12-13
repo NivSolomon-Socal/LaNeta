@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { completeOnboarding } from "../onboarding/service";
 import { applyReferral, applySignupReferral, getOrCreateReferralCode, getReferralStats, payReferrerForOnboarding } from "./referrals";
+import { creditGeniusConversion } from "./genius";
 import { toPoints } from "./format";
 import { cleanupUsers, db, newUser, taskId } from "./test-utils";
 
@@ -185,12 +187,16 @@ describe("applyReferral", () => {
     expect(await referrerPoints(referrer.id)).toEqual(["1"]);
   });
 
-  it("onboarding without a referral pays nobody", async () => {
+  it("onboarding without a referral pays nobody, and the Genius postbacks pay no referrer", async () => {
     const [referrer, plain] = [await newUser(), await newUser()];
-    await referredUser(await getOrCreateReferralCode(referrer.id, db));
+    const referred = await referredUser(await getOrCreateReferralCode(referrer.id, db));
+    const clickId = `click_${randomUUID()}`;
+    await db.user.update({ where: { id: referred.id }, data: { clickId } });
 
     await withReferralTaskActive(async () => {
       expect((await finishOnboarding(plain.id)).status).toBe("completed");
+      await creditGeniusConversion(clickId, "caliente_signup", db);
+      await creditGeniusConversion(clickId, "caliente_fd", db);
     });
     expect(await referrerPoints(referrer.id)).toEqual([]);
   });

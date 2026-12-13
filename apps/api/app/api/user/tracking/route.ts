@@ -1,8 +1,32 @@
 import { saveTracking, validateTracking } from "@laneta/core/profile";
+import { creditPendingGeniusConversions } from "@laneta/core/rewards";
 import { withAuth } from "@/lib/auth";
 import { jsonError, readJson, validationError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
+
+const PENDING_ATTEMPTS = 3;
+
+/**
+ * Credits Genius postbacks that arrived before the user had a click id. Tries up to
+ * 3 times (a transient database or lock error); returns false when it still fails.
+ * Nothing is lost then: the conversions stay pending, and the caller answers 500 so
+ * the client sends the request again, which replays them ("Tracking already set"
+ * runs the same replay).
+ */
+async function creditPendingConversions(userId: string): Promise<boolean> {
+  for (let attempt = 1; attempt <= PENDING_ATTEMPTS; attempt++) {
+    try {
+      const credited = await creditPendingGeniusConversions(userId);
+      if (credited.length > 0) console.info(`[user/tracking] user ${userId}: credited pending Genius conversions ${credited.join(", ")}`);
+      return true;
+    } catch (error) {
+      console.error(`[user/tracking] pending Genius conversions for user ${userId} failed (attempt ${attempt}/${PENDING_ATTEMPTS}):`, error);
+      if (attempt < PENDING_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+    }
+  }
+  return false;
+}
 
 /**
  * PATCH /api/user/tracking — first-touch affiliate attribution. Saves clickId,
@@ -28,11 +52,13 @@ export const PATCH = withAuth(
     if (!validation.ok) return validationError(validation.details);
 
     if (auth.user.clickId && auth.user.network) {
+      if (!(await creditPendingConversions(auth.user.id))) return jsonError(500, "Failed to credit pending conversions");
       return Response.json({ success: true, message: "Tracking already set" });
     }
 
     try {
       if (!(await saveTracking(auth.user.id, validation.data))) return jsonError(401, "Not authenticated");
+      if (!(await creditPendingConversions(auth.user.id))) return jsonError(500, "Failed to credit pending conversions");
       return Response.json({ success: true });
     } catch (error) {
       console.error(`[user/tracking] failed for user ${auth.user.id}:`, error);
