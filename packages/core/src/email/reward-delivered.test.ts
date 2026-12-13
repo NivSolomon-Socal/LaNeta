@@ -51,7 +51,7 @@ describe("sendRewardDeliveredEmail", () => {
     expect(email.html).toContain("pay@example.com");
 
     const log = await db.emailLog.findFirstOrThrow({ where: { userId: user.id } });
-    expect(log).toMatchObject({ status: "sent", recipient: user.email, subject: REWARD_DELIVERED_SUBJECT });
+    expect(log).toMatchObject({ status: "sent", subject: REWARD_DELIVERED_SUBJECT });
     expect(log.resendMessageId).toMatch(/^re_/);
     expect(log.contentJson).toMatchObject({ type: "reward_delivered", stationName: "Estación 100", amount: 1500, currency: "MXN" });
     expect(email.tags).toContainEqual({ name: "email_log_id", value: log.id });

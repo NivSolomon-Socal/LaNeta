@@ -166,7 +166,6 @@ export async function sendRewardDeliveredEmail(
       data: {
         userId: user.id,
         subject,
-        recipient: user.email,
         status: "queued",
         contentJson: { type: "reward_delivered", stationName: reward.stationName ?? null, amount: reward.amount ?? null, currency },
       },
