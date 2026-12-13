@@ -7,7 +7,7 @@
 | **PR** | none yet (asked before opening) → `main` |
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-13 |
-| **Last logged commit** | `fd60465` analytics: architecture and tracker |
+| **Last logged commit** | `c2ab123` analytics: flush every second; no exception capture in PostHog (errors go to Sentry) |
 | **Tests** | analytics 12, api 394 (2026-12-13) |
 | **Depends on** | nothing (branched from `main`). Watchlist, comments and rewards events come with those branches |
 
@@ -49,6 +49,14 @@ laneta-server sent product events and exceptions to PostHog (exceptions are not 
 - **Tests:** analytics 12, api 394.
 - **Checked:** `pnpm lint`, `pnpm test` ✅.
 
+### 2026-12-13: review fixes
+- **Why:** review found Next.js exits on SIGTERM before PostHog's final flush, and that `onRequestError` would almost never fire (routes catch their own errors) and would double-report with Sentry. **Asked by:** the user.
+- **Changed:** `flushInterval` 10 s → 1 s; `onRequestError` removed; docs updated.
+- **Commits:** `c2ab123` analytics: flush every second; no exception capture in PostHog (errors go to Sentry)
+- **Files:** `packages/analytics/src/client.ts`, `apps/api/instrumentation.ts`, `MIGRATION.md`, `docs/architecture/current-architecture.md`
+- **Tests:** unchanged (analytics 12, api 394).
+- **Checked:** `pnpm lint`, `pnpm test` ✅.
+
 ## Implementation
 | Path | Role |
 |---|---|
@@ -59,6 +67,7 @@ laneta-server sent product events and exceptions to PostHog (exceptions are not 
 - Commits, oldest first:
   - `4c490a2` 2026-12-13 analytics: @laneta/analytics (PostHog), user and webhook events, exception capture
   - `fd60465` 2026-12-13 analytics: architecture and tracker
+  - `c2ab123` 2026-12-13 analytics: flush every second; no exception capture in PostHog (errors go to Sentry)
 
 ## Open issues & follow-ups
 - Comments (4 events), watchlist (3) and rewards (1): call `track` when those routes land (the types exist).
