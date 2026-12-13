@@ -43,6 +43,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 32 | 2026-12-08 | [Tracker sync](2026-12-08-tracker-sync.md) | 🟡 PR open | #59 | 2026-12-08 | `MIGRATION.md` and this log brought up to date with `main`: 11 tracker rows and 12 steps marked merged, timeline extended to #7 |
 | 33 | 2026-12-09 | [Onboarding Postman collection](2026-12-09-onboarding-postman.md) | 🔵 branch only | none | 2026-12-09 | Onboarding Newman collection in the repo, generated; new Clerk user per reset (soft delete); expectations match `main` (default amount, ignored time zones) |
 | 34 | 2026-12-10 | [Top events](2026-12-10-top-events.md) | 🟡 merged into `sports` | #66 → `sports` (reaches `main` with #10) | 2026-12-10 | `POST /api/top-events/populate`, odds-feed provider and the top-events pipeline (extraction, AI ranking, odds, accumulation, runner) in `@laneta/sports` |
+| 35 | 2026-12-13 | [Analytics](2026-12-13-analytics.md) | 🔵 branch only | none | 2026-12-13 | `@laneta/analytics` (PostHog, same project): 7 user and webhook events, exception capture, flush on shutdown; the other 8 events are typed and come with their routes |
 
 ## Timeline
 

@@ -1,0 +1,65 @@
+# Analytics: PostHog events and exceptions from `apps/api`
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only |
+| **Branch** | `analytics` |
+| **PR** | none yet (asked before opening) → `main` |
+| **Dates** | started 2026-12-13 |
+| **Last updated** | 2026-12-13 |
+| **Last logged commit** | `fd60465` analytics: architecture and tracker |
+| **Tests** | analytics 12, api 394 (2026-12-13) |
+| **Depends on** | nothing (branched from `main`). Watchlist, comments and rewards events come with those branches |
+
+## Why
+laneta-server sent product events and exceptions to PostHog from `configs/posthog.js`. The routes already ported to `main` carry "Not ported yet: PostHog …" notes. The user chose to keep the **same PostHog project** and carry over all server events, so dashboards and funnels continue unbroken.
+
+## Goals
+1. One shared PostHog client for the monorepo, a no-op without a key (local runs and tests need none).
+2. The 7 events whose routes are on `main` sent with laneta-server's names and properties; the other 8 typed and ready.
+3. Analytics can never slow down or fail a request.
+4. Unhandled route errors reach PostHog; queued events are flushed on shutdown.
+
+## Anti-goals
+- The browser SDK (`apps/client`, landing page) and the Telegram bot events: they move with those apps.
+- Changing `withAuth`, or adding a database column.
+
+## Design
+- `packages/analytics` (`posthog-node` 6.9.0): `getAnalytics()`, typed `EventMap`, `trackSignup`, `claimOnce`.
+- `apps/api/lib/analytics.ts`: `trackLoginOnce` reads the session id from the already verified token's `sid` claim, so `withAuth` is untouched; Redis `SET NX EX 3600` on `posthog:logged_in:<sid>` (laneta-server's key).
+- `apps/api/instrumentation.ts`: flush on SIGTERM/SIGINT; `onRequestError` → `captureException`.
+- Events are sent after the work succeeded, from the route handlers.
+
+## Calls made by Claude
+- **No `email` on events**; it stays on the person profile (identify). `user_profile_updated` sends field names plus non-personal values, not name, phone or accounts. Parity would have put personal data in event properties.
+- `user_signed_up` is sent by whichever path creates the row (webhook `user.created`, `user.updated`, or `GET /me`), as the signup emails are; laneta-server only had the webhook.
+- Exception autocapture off: errors are reported once, by `onRequestError`.
+- The 15 events, not the "17" in the plan: 17 was laneta-server's call sites (some are the same event).
+
+## Ops
+1. Set `POSTHOG_API_KEY` and `POSTHOG_HOST` (`https://eu.i.posthog.com`, the ingestion host) in the new environment, with laneta-server's values.
+2. While both servers run, every user action is sent once per server that handles it: compare counts per event before cutover.
+3. `distinctId` is the database user id, as in laneta-server.
+
+## Changelog
+### 2026-12-13: first version
+- **Why:** the user asked to transfer PostHog (same project, all events). **Asked by:** the user.
+- **Commits:** `4c490a2` analytics: @laneta/analytics (PostHog), user and webhook events, exception capture; `fd60465` analytics: architecture and tracker
+- **Files:** `packages/analytics/**`, `apps/api/lib/analytics.ts`, `apps/api/instrumentation.ts`, five routes, `apps/api/app/api/analytics-events.test.ts`, `apps/api/.env.example`, `MIGRATION.md`, `docs/architecture/current-architecture.md`
+- **Tests:** analytics 12, api 394.
+- **Checked:** `pnpm lint`, `pnpm test` ✅.
+
+## Implementation
+| Path | Role |
+|---|---|
+| `packages/analytics/src/{client,events,signup,once}.ts` | Client, event types, signup helper, session claim |
+| `apps/api/lib/analytics.ts` | `trackLoginOnce` |
+| `apps/api/instrumentation.ts` | Shutdown flush, exception capture |
+| `apps/api/app/api/{user/me,user/onboarding,user/tracking,user/alerts/toggle,webhooks/clerk}/route.ts` | Event calls |
+- Commits, oldest first:
+  - `4c490a2` 2026-12-13 analytics: @laneta/analytics (PostHog), user and webhook events, exception capture
+  - `fd60465` 2026-12-13 analytics: architecture and tracker
+
+## Open issues & follow-ups
+- Comments (4 events), watchlist (3) and rewards (1): call `track` when those routes land (the types exist).
+- Browser SDK, `/ingest` rewrites and the `ph_did` handoff come with `apps/client`.
