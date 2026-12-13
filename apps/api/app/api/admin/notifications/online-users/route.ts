@@ -5,7 +5,7 @@ import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/admin/notifications/online-users — admins. { count, users }; { count: 0, users: [] } until the worker's realtime gateway is registered. */
+/** GET /api/admin/notifications/online-users — admins. { count, users }; users with a live Socket.io connection (presence in Redis), each with its socketCount. */
 export const GET = withRole(
   ADMIN_ROLES,
   async () => {

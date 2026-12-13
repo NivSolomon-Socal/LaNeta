@@ -1,4 +1,4 @@
-export { listAuditLog, auditLogCsv, recordAdminAction, type AdminAction, type AdminActor } from "./audit";
+export { listAuditLog, auditLogCsv, recordAdminAction, withAuditEvents, type AdminAction, type AdminActor } from "./audit";
 export {
   listUsers,
   usersCsv,

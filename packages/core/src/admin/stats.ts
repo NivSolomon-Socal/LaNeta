@@ -6,7 +6,7 @@ const DAY = 86_400_000;
 
 /**
  * GET /api/admin/stats: the same metrics as laneta-server, over active users.
- * onlineUsers comes from the realtime gateway (0 until the worker registers one).
+ * onlineUsers: users with a live Socket.io connection (presence in Redis, 0 when it is down).
  */
 export async function getAdminStats(db: PrismaClient = prisma) {
   const now = Date.now();

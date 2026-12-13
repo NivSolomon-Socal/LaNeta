@@ -100,6 +100,8 @@ export async function isUserOnlineOrThrow(clerkId: string): Promise<boolean> {
 }
 export const getOnlineUserIds = () => read<string[]>([], (c) => presence.getOnlineUserIds(c));
 export const getOnlineUsersCount = () => read(0, (c) => presence.getOnlineUsersCount(c));
+/** Live sockets per Clerk id ({} when Redis is unavailable). */
+export const getSocketCountsByUser = () => read<Record<string, number>>({}, (c) => presence.getSocketCountsByUser(c));
 export const getUserSocketCount = (clerkId: string) => read(0, (c) => presence.getUserSocketCount(c, clerkId));
 /** All open sockets across every worker (laneta-server's `io.engine.clientsCount`, `totalConnections` in admin stats). */
 export const getConnectionCount = () => read(0, (c) => presence.getConnectionCount(c));

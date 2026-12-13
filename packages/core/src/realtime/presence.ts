@@ -39,6 +39,16 @@ export async function getConnectionCount(redis: Redis, now = Date.now()): Promis
   return (await liveMembers(redis, now)).length;
 }
 
+/** Live sockets per Clerk id, from one read (admin "online users" with their tab counts). */
+export async function getSocketCountsByUser(redis: Redis, now = Date.now()): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const m of await liveMembers(redis, now)) {
+    const id = clerkIdOf(m);
+    counts[id] = (counts[id] ?? 0) + 1;
+  }
+  return counts;
+}
+
 export async function getUserSocketCount(redis: Redis, clerkId: string, now = Date.now()): Promise<number> {
   return (await liveMembers(redis, now)).filter((m) => clerkIdOf(m) === clerkId).length;
 }

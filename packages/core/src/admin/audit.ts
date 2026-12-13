@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { prisma, type Prisma, type PrismaClient } from "@laneta/db";
+import { getRealtimeAdminGateway, type AuditActionEvent } from "../admin-ops/gateway";
 import { toCsv, type CsvColumn } from "./csv";
 import { parseAdminPaging, parseDateRange, parseList, parseSort } from "./filters";
 
@@ -18,14 +20,20 @@ export interface AdminAction {
 /**
  * Writes one AuditLog row. Pass the transaction of the change it records so
  * both commit together (laneta-server wrote it afterwards, fire-and-forget).
- * Not ported yet: the audit:action socket event to the admin room (worker).
+ *
+ * Then announces it with the `audit:action` event to the admin room (the
+ * admin app refetches its audit log). Inside `withAuditEvents` (every
+ * `withRole` route) the event waits until the request has finished, so it is
+ * never sent for a row whose transaction is still open or rolled back.
+ * Outside one it is sent right away.
  */
 export async function recordAdminAction(
   db: PrismaClient | Prisma.TransactionClient,
   actor: AdminActor,
   { action, targetId, targetType, details }: AdminAction,
 ): Promise<void> {
-  await db.auditLog.create({
+  const row = await db.auditLog.create({
+    select: { id: true, createdAt: true },
     data: {
       adminId: actor.adminId,
       action,
@@ -35,6 +43,41 @@ export async function recordAdminAction(
       ipAddress: actor.ipAddress,
     },
   });
+  const event: AuditActionEvent = {
+    id: row.id,
+    action,
+    targetType: targetType ?? null,
+    targetId: targetId ?? null,
+    adminId: actor.adminId,
+    createdAt: row.createdAt,
+  };
+  const pending = pendingAuditEvents.getStore();
+  if (pending) pending.push(event);
+  else await publishAuditEvents([event]);
+}
+
+const pendingAuditEvents = new AsyncLocalStorage<AuditActionEvent[]>();
+
+async function publishAuditEvents(events: AuditActionEvent[]): Promise<void> {
+  for (const event of events) {
+    try {
+      await getRealtimeAdminGateway().emitAuditAction(event);
+    } catch (error) {
+      console.warn("[admin/audit] audit:action not sent:", (error as Error).message);
+    }
+  }
+}
+
+/**
+ * Runs `fn` and holds back the `audit:action` events of the rows it records
+ * until it has finished: they are sent if it resolved and `publish(result)` is
+ * true (e.g. a successful response), dropped if it threw or `publish` is false.
+ */
+export async function withAuditEvents<T>(fn: () => Promise<T>, publish: (result: T) => boolean = () => true): Promise<T> {
+  const events: AuditActionEvent[] = [];
+  const result = await pendingAuditEvents.run(events, fn);
+  if (events.length > 0 && publish(result)) await publishAuditEvents(events);
+  return result;
 }
 
 /**

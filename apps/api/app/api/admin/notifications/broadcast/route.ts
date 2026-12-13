@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/admin/notifications/broadcast { title, message, type? = "info" } — admins.
- * { success, recipientCount }. Until the worker's realtime gateway is
- * registered it is accepted and audited, but nobody is connected: recipientCount 0.
+ * { success, recipientCount }. Sends the `notification` event to every connected
+ * browser (through the worker's Socket.io); recipientCount = users online then.
  */
 export const POST = withRole(
   ADMIN_ROLES,
