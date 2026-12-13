@@ -12,6 +12,9 @@ import {
 } from "./admin-validation";
 
 describe("validateTaskUpdate", () => {
+  it("accepts maxPerUser 0 (the task can't be earned any more), as laneta-server did", () => {
+    expect(validateTaskUpdate({ maxPerUser: 0 })).toEqual({ ok: true, data: { maxPerUser: 0 } });
+  });
   it("keeps only the fields sent, parsing numeric strings as the admin app may send them", () => {
     expect(validateTaskUpdate({ points: "0.25", maxPerUser: null, cooldownHours: "24", isActive: false, rules: "" })).toEqual({
       ok: true,
@@ -22,7 +25,7 @@ describe("validateTaskUpdate", () => {
   it.each([
     [{ points: "abc" }, "points must be a number from 0 up to 1000000"],
     [{ points: -1 }, "points must be a number from 0 up to 1000000"],
-    [{ maxPerUser: 0 }, "maxPerUser must be a whole number of at least 1"],
+    [{ maxPerUser: -1 }, "maxPerUser must be a whole number of at least 0"],
     [{ cooldownHours: 1.5 }, "cooldownHours must be a whole number of at least 0"],
     [{ isActive: "yes" }, "isActive must be true or false"],
     [{ name: "  " }, "name must be a non-empty string"],
@@ -55,13 +58,13 @@ describe("validateBonus", () => {
     "400 for %j",
     (body) => expect(validateBonus(body)).toEqual(required),
   );
-  it("rounds to 2 decimals; the description is required and trimmed", () => {
+  it("rounds to 2 decimals; the description is trimmed, and \"Admin bonus\" when empty (laneta-server)", () => {
     expect(validateBonus({ userId: "u1", points: "10.456", description: "  Outage  " })).toEqual({
       ok: true,
       data: { userId: "u1", points: 10.46, description: "Outage", idempotencyKey: null },
     });
     for (const description of [undefined, null, "", "   "]) {
-      expect(validateBonus({ userId: "u1", points: 5, description })).toEqual({ ok: false, error: "description is required" });
+      expect(validateBonus({ userId: "u1", points: 5, description })).toEqual({ ok: true, data: { userId: "u1", points: 5, description: "Admin bonus", idempotencyKey: null } });
     }
     expect(validateBonus({ userId: "u1", points: 5, description: 7 })).toEqual({ ok: false, error: "description must be a non-empty string" });
     expect(validateBonus({ userId: "u1", points: 5, description: "x".repeat(501) })).toEqual({ ok: false, error: "description must be at most 500 characters" });

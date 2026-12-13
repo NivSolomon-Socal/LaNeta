@@ -2,7 +2,7 @@ import type { Role } from "@laneta/db";
 import { auditLogWriter, type RewardsAudit } from "@laneta/core/rewards";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
-import { checkRateLimit, clientIp, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
+import { clientIp } from "@/lib/rate-limit";
 
 /** laneta-server's requireRole('admin', 'superadmin') on /api/admin/rewards. No internal API key (it had no user there and answered 401). */
 const ADMIN_ROLES: readonly Role[] = ["admin", "superadmin"];
@@ -21,9 +21,10 @@ export function rewardsAudit(req: Request, admin: AdminUser): RewardsAudit {
 
 /**
  * An admin-only route: signed-in admin or superadmin (401 / 403 otherwise),
- * unexpected errors logged and answered 500 with `failMessage`. Writes (every method
- * except GET and HEAD) are limited to 10 a minute per admin (the `sensitive` policy,
- * shared with the other admin actions), answered 429 with Retry-After.
+ * unexpected errors logged and answered 500 with `failMessage`. No per-admin rate
+ * limit, as in laneta-server, which limited only the Tremendous payout routes:
+ * reviewing claims or toggling tasks in bulk must not hit 429 (user's decision,
+ * 2026-12-13). The global `/api/*` limit in proxy.ts still applies.
  */
 export function adminRewardsRoute(
   label: string,
@@ -32,14 +33,8 @@ export function adminRewardsRoute(
 ) {
   return withRole(ADMIN_ROLES, async (req, auth, ctx) => {
     if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
-    let headers: Record<string, string> = {};
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      const limit = await checkRateLimit(req, RATE_LIMITS.sensitive, `user:${auth.user.id}`);
-      if (limit.blocked) return limit.blocked;
-      headers = limit.headers;
-    }
     try {
-      return withHeaders(await handler(req, auth.user, ctx as RouteContext), headers);
+      return await handler(req, auth.user, ctx as RouteContext);
     } catch (error) {
       console.error(`[admin/rewards/${label}] failed:`, error);
       return jsonError(500, failMessage);

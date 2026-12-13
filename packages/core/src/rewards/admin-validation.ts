@@ -55,7 +55,8 @@ export function validateTaskUpdate(raw: unknown): Validated<TaskUpdate> {
   const checks: [string, () => Validated<unknown>][] = [
     ["points", () => points(body.points, "points")],
     ["isActive", () => bool(body.isActive, "isActive")],
-    ["maxPerUser", () => (body.maxPerUser === null ? { ok: true, data: null } : int(body.maxPerUser, "maxPerUser", 1))],
+    // 0 is allowed, as in laneta-server: the task can't be earned any more (null = no limit).
+    ["maxPerUser", () => (body.maxPerUser === null ? { ok: true, data: null } : int(body.maxPerUser, "maxPerUser", 0))],
     ["cooldownHours", () => (body.cooldownHours === null ? { ok: true, data: null } : int(body.cooldownHours, "cooldownHours", 0))],
     ["name", () => text(body.name, "name", { required: true })],
     ["description", () => text(body.description, "description")],
@@ -140,11 +141,16 @@ export type BonusInput = { userId: string; points: number; description: string; 
 /**
  * POST /admin/rewards/bonus: laneta-server's 400 message for a missing user id or
  * non-positive points.
- * Changed: the reason (description) is required (laneta-server defaulted to "Admin bonus";
- * its admin app always sends one), at most 10,000 points per bonus (was 1,000,000), and an
+ * An empty or missing reason (description) is "Admin bonus", as in laneta-server (the
+ * admin app's dialog allows an empty reason).
+ * Changed: at most 10,000 points per bonus (was 1,000,000; kept as a guard against typos,
+ * user's decision 2026-12-13), and an
  * optional idempotency key (the Idempotency-Key header, or `idempotencyKey` in the body):
  * the same key for the same user never awards twice.
  */
+/** laneta-server's reason for a bonus sent without one. */
+export const DEFAULT_BONUS_DESCRIPTION = "Admin bonus";
+
 export function validateBonus(raw: unknown, headerKey?: string | null): Validated<BonusInput> {
   const body = asBody(raw);
   const required = { ok: false as const, error: "userId and positive points are required" };
@@ -153,8 +159,7 @@ export function validateBonus(raw: unknown, headerKey?: string | null): Validate
   if (!p.ok) return required;
   if (p.data > MAX_BONUS_POINTS) return { ok: false, error: `points must be at most ${MAX_BONUS_POINTS} per bonus` };
   const missing = body.description === undefined || body.description === null || (typeof body.description === "string" && !body.description.trim());
-  if (missing) return { ok: false, error: "description is required" };
-  const d = text(body.description, "description", { required: true });
+  const d = missing ? { ok: true as const, data: DEFAULT_BONUS_DESCRIPTION } : text(body.description, "description", { required: true });
   if (!d.ok) return d;
 
   const rawKey = headerKey ?? body.idempotencyKey;
