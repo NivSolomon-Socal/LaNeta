@@ -88,6 +88,16 @@ async function read<T>(fallback: T, fn: (client: RedisClient) => Promise<T>): Pr
 }
 
 export const isUserOnline = (clerkId: string) => read(false, (c) => presence.isUserOnline(c, clerkId));
+/**
+ * Like isUserOnline, but a Redis error or timeout is thrown instead of read as "offline", for
+ * callers that act on "offline" (an email) and would rather skip than act on a guess.
+ * Without a Redis connection at all it is false: nobody can be online.
+ */
+export async function isUserOnlineOrThrow(clerkId: string): Promise<boolean> {
+  const client = connection();
+  if (!client) return false;
+  return presence.isUserOnline(client, clerkId);
+}
 export const getOnlineUserIds = () => read<string[]>([], (c) => presence.getOnlineUserIds(c));
 export const getOnlineUsersCount = () => read(0, (c) => presence.getOnlineUsersCount(c));
 export const getUserSocketCount = (clerkId: string) => read(0, (c) => presence.getUserSocketCount(c, clerkId));

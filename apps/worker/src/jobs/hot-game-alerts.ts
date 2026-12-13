@@ -61,7 +61,7 @@ function toHotGame(raw: unknown): HotGame | null {
 }
 
 /** Node's fetch only says "fetch failed"; the reason (ECONNREFUSED, ENOTFOUND, ...) is in `cause`. */
-function describeFetchError(error: unknown, timeoutMs: number): string {
+export function describeFetchError(error: unknown, timeoutMs: number): string {
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return `no answer within ${timeoutMs / 1000} s`;
   const cause = error instanceof Error ? (error.cause as { code?: string; message?: string } | undefined) : undefined;
   const detail = cause?.code ?? cause?.message;
@@ -80,15 +80,20 @@ export async function fetchHotGames(options: FetchHotGamesOptions): Promise<HotG
   const timeoutMs = options.timeoutMs ?? TOP_EVENTS_TIMEOUT_MS;
 
   let response: Response;
+  let body: Record<string, unknown> | null;
   try {
     response = await doFetch(url, {
       headers: { "x-api-key": options.apiKey, accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
+    // The timeout also covers reading the body: a stall there is a timeout, not a bad answer.
+    body = (await response.json().catch((error: unknown) => {
+      if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) throw error;
+      return null;
+    })) as Record<string, unknown> | null;
   } catch (error) {
     throw new Error(`${target} failed: ${describeFetchError(error, timeoutMs)}`);
   }
-  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok) {
     const reason = text(body?.error) ?? response.statusText;
     throw new Error(`${target} answered ${response.status}${reason ? `: ${reason}` : ""}`);

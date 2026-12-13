@@ -1,3 +1,4 @@
+import { describeFetchError } from "./hot-game-alerts";
 import { enqueueEmail } from "@laneta/core/email-queue";
 import {
   checkOddsWatchlist,
@@ -7,7 +8,7 @@ import {
   type OddsNotification,
   type OddsWatchlistStats,
 } from "@laneta/core/odds-watchlist";
-import { emitToAdmins, emitToUser, isUserOnline } from "@laneta/core/realtime";
+import { emitToAdmins, emitToUser, isUserOnlineOrThrow } from "@laneta/core/realtime";
 import type { CronJob } from "./cron";
 import { DEFAULT_EMAIL_MIN_INTERVAL_MS, defaultOddsEmailGate, type OddsEmailGate } from "./odds-email-gate";
 
@@ -57,11 +58,21 @@ export async function fetchEventOdds(options: FetchEventOddsOptions): Promise<un
   const url = new URL(`/api/sports/event/${encodeURIComponent(options.eventId)}/odds`, options.apiUrl);
   url.searchParams.set("marketType", options.marketType);
 
-  const response = await doFetch(url, {
-    headers: { "x-api-key": options.apiKey, accept: "application/json" },
-    signal: AbortSignal.timeout(options.timeoutMs ?? ODDS_FETCH_TIMEOUT_MS),
-  });
-  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const timeoutMs = options.timeoutMs ?? ODDS_FETCH_TIMEOUT_MS;
+  let response: Response;
+  let body: Record<string, unknown> | null;
+  try {
+    response = await doFetch(url, {
+      headers: { "x-api-key": options.apiKey, accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    body = (await response.json().catch((error: unknown) => {
+      if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) throw error;
+      return null;
+    })) as Record<string, unknown> | null;
+  } catch (error) {
+    throw new Error(`GET ${url.pathname} failed: ${describeFetchError(error, timeoutMs)}`);
+  }
   if (response.status === 404) throw new OddsEventNotFoundError(options.eventId);
   if (!response.ok) {
     const reason = text(body?.error) ?? response.statusText;
@@ -128,7 +139,17 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
   const env = deps.env ?? process.env;
   const check = deps.check ?? checkOddsWatchlist;
   const emit = deps.emit ?? emitToAdmins;
-  const isOnline = deps.isOnline ?? isUserOnline;
+  const readOnline = deps.isOnline ?? isUserOnlineOrThrow;
+  // A presence read that fails (Redis blip) counts as online: the socket notification still goes
+  // out, and no email is sent (and the user's 3-hour email window isn't spent) on a guess.
+  const isOnline = async (clerkId: string): Promise<boolean> => {
+    try {
+      return await readOnline(clerkId);
+    } catch (error) {
+      console.warn(`[odds-watchlist] presence read failed for ${clerkId}, treating as online: ${errorText(error)}`);
+      return true;
+    }
+  };
   const notifyUser = deps.notifyUser ?? ((clerkId, notification) => emitToUser(clerkId, "notification", { ...notification }));
   const sendOddsEmail = deps.sendOddsEmail ?? ((user, movements) => sendOddsMovementEmail(user, movements, { enqueue: (job) => enqueueEmail(job) }));
   const emailGate = deps.emailGate ?? defaultOddsEmailGate;

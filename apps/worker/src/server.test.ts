@@ -1,4 +1,4 @@
-import { getConnectionCount, getOnlineUserIds, getOnlineUsersCount, emitToAdmins, emitToAll, emitToRoom, emitToUser, getUserSocketCount, isUserOnline, setRealtimeRedis } from "@laneta/core/realtime";
+import { getConnectionCount, getOnlineUserIds, getOnlineUsersCount, emitToAdmins, emitToAll, emitToRoom, emitToUser, getUserSocketCount, isUserOnline, isUserOnlineOrThrow, setRealtimeRedis } from "@laneta/core/realtime";
 import { createRedisClient } from "@laneta/redis";
 import { rooms } from "@laneta/types";
 import { Redis } from "ioredis";
@@ -200,6 +200,8 @@ d("worker + realtime over Redis", () => {
     setRealtimeRedis(dead);
     expect(() => emitToUser("user_1", "notification", { message: "x" })).not.toThrow();
     expect(await isUserOnline("user_1")).toBe(false);
+    // The strict read doesn't pass an outage off as "offline".
+    await expect(isUserOnlineOrThrow("user_1")).rejects.toThrow();
     expect(await getOnlineUsersCount()).toBe(0);
     expect(await getConnectionCount()).toBe(0);
     dead.disconnect();

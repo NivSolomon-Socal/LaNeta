@@ -1,5 +1,6 @@
 import { prisma } from "@laneta/db";
 import { closeSharedRedisClient, createRedisClient, getSharedRedisClient } from "@laneta/redis";
+import { closeEmailQueue } from "@laneta/core/email-queue";
 import { clerkTokenVerifier } from "./auth";
 import { createCronRunner, createQueueConsumers, cronJobs, queueConsumers, redisLock } from "./jobs";
 import { createWorkerServer } from "./server";
@@ -21,6 +22,9 @@ const queues = createQueueConsumers({
 });
 
 const origins = (process.env.CORS_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean);
+// Any origin is allowed only outside production (local development); a production deploy
+// without CORS_ORIGINS would reflect every origin with credentials, so it refuses to start.
+if (origins.length === 0 && process.env.NODE_ENV === "production") throw new Error("CORS_ORIGINS is not set");
 
 const { httpServer, close } = createWorkerServer({
   redis,
@@ -31,7 +35,8 @@ const { httpServer, close } = createWorkerServer({
   onUserOnline: async (clerkId) => {
     await prisma.user.updateMany({ where: { clerkId }, data: { lastSignedInAt: new Date() } });
   },
-  health: () => ({ jobs: [...cron.status(), ...queues.status()] }),
+  // /health is public: job errors can name internal hosts, so only say that one happened (the text is in the logs).
+  health: () => ({ jobs: [...cron.status(), ...queues.status()].map((job) => ({ ...job, lastError: job.lastError === null ? null : "failed (see worker logs)" })) }),
 });
 
 const port = Number(process.env.PORT ?? 4100);
@@ -57,6 +62,7 @@ async function shutdown(signal: string) {
   await cron.stop(10_000);
   await queues.close(10_000);
   await close();
+  await closeEmailQueue(); // the producer side (odds emails), on the shared connection closed below
   redis.disconnect();
   await closeSharedRedisClient();
   await prisma.$disconnect();

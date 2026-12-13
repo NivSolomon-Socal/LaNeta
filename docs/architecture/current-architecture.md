@@ -287,7 +287,7 @@ Every query by email must filter on `status`.
 | `REDIS_URL` | api, redis, worker (required), core (realtime publish; without it emits do nothing) | Redis for rate limits, the cache (incl. sports answers), webhook dedup and realtime; optional for the API |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `PORT` | worker | Port, default 4100 |
-| `CORS_ORIGINS` | worker | Allowed browser origins, comma-separated; empty allows any (development) |
+| `CORS_ORIGINS` | worker | Allowed browser origins, comma-separated; empty allows any outside production, and the worker refuses to start without it when `NODE_ENV=production` |
 | `TEST_REDIS_URL` | redis, worker (tests) | Test Redis; the redis package's tests require DB 15; without it the worker's end-to-end socket tests are skipped |
 | `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; the key is server-side only. Not needed when every vendor is in `SPORTS_FEED_VENDORS` |
 | `SPORTS_FEED_VENDORS`, `SPORTS_FEED_URL`, `PERPLEXITY_API_KEY` | api | Optional: vendors read from the odds feed directly, its URL, and the key for ranking hot games (without it, the first events by priority) |

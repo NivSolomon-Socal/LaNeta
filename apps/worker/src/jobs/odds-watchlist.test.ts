@@ -94,6 +94,23 @@ describe("fetchEventOdds", () => {
   });
 });
 
+describe("fetchEventOdds failures", () => {
+  const options = { apiUrl: env.API_URL, apiKey: "internal-key", eventId: "e1", marketType: "MRES" };
+
+  it("names the path and the reason when the API can't be reached", async () => {
+    const refused = (async () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    }) as unknown as typeof fetch;
+    await expect(fetchEventOdds({ ...options, fetch: refused })).rejects.toThrow("GET /api/sports/event/e1/odds failed: fetch failed (ECONNREFUSED)");
+  });
+
+  it("reports a timeout while the body is being read as a timeout", async () => {
+    const stalledBody = (async (_url: URL | string, init?: RequestInit) =>
+      new Response(new ReadableStream({ start: (c) => init?.signal?.addEventListener("abort", () => c.error(init.signal?.reason)) }), { status: 200 })) as unknown as typeof fetch;
+    await expect(fetchEventOdds({ ...options, fetch: stalledBody, timeoutMs: 20 })).rejects.toThrow("failed: no answer within 0.02 s");
+  });
+});
+
 describe("oddsEmailSettings", () => {
   const HOUR = 60 * 60 * 1000;
 
@@ -163,6 +180,21 @@ describe("oddsWatchlistJob", () => {
     expect(answers).toEqual([true, false]);
     expect(notifyUser).toHaveBeenCalledWith("user_on", notification);
     expect(notifyUser).toHaveBeenCalledTimes(2);
+  });
+
+  it("a presence read that fails counts as online: the user is notified live and no email goes out", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answers: boolean[] = [];
+    const check = fakeCheck(async (deps) => {
+      answers.push((await deps.notify("user_x", notification)).websocket);
+    });
+    await job({
+      check,
+      isOnline: async () => {
+        throw new Error("Redis timed out");
+      },
+    }).run({ trigger: "schedule" });
+    expect(answers).toEqual([true]);
   });
 
   it("emails an offline user at most once per interval; the moves held back go in the next email", async () => {

@@ -94,6 +94,19 @@ describe("fetchHotGames", () => {
     expect(String(error)).not.toContain("secret-key");
   });
 
+  it("reports a timeout while the body is being read as a timeout, not as a bad answer", async () => {
+    const stalledBody = (async (_url: URL | string, init?: RequestInit) => {
+      const body = new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        },
+      });
+      return new Response(body, { status: 200 });
+    }) as unknown as typeof fetch;
+    const error = await fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: stalledBody, timeoutMs: 20 }).catch((e: Error) => e);
+    expect(String(error)).toContain("/api/top-events failed: no answer within 0.02 s");
+  });
+
   it("throws when the answer has no hotGames list or isn't JSON", async () => {
     await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: fakeFetch(200, { success: true }).fetch })).rejects.toThrow("http://api.internal:8080/api/top-events answered without a hotGames list");
     await expect(fetchHotGames({ apiUrl: env.API_URL, apiKey: "k", fetch: fakeFetch(200, "<html>").fetch })).rejects.toThrow("http://api.internal:8080/api/top-events answered without a hotGames list");
