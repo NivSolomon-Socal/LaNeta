@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EmailSender, OutgoingEmail, SendResult } from "@laneta/core/email";
-import { createEmailQueue, DEFAULT_EMAIL_JOB_OPTIONS, enqueueEmail, setEmailQueue, type EmailJobItem } from "@laneta/core/email-queue";
+import { createEmailQueue, DEFAULT_EMAIL_JOB_OPTIONS, EmailRateLimitedError, enqueueEmail, setEmailQueue, type EmailJobItem } from "@laneta/core/email-queue";
 import { createUserFromClerk } from "@laneta/core/users";
 import { createPrismaClient, type PrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
@@ -21,18 +21,24 @@ describe("isFinalAttempt", () => {
 });
 
 describe("registry", () => {
-  it("runs the email consumer: 2 at a time, under Resend's per-account rate", () => {
+  it("runs the email consumer: 2 at a time, under Resend's per-team rate", () => {
     const email = queueConsumers.find((c) => c.queue === "email");
     expect(email).toMatchObject({ concurrency: 2 });
     expect(email?.rateLimitDelay).toBeTypeOf("function");
   });
 
-  it("EMAIL_RATE_PER_SEC sets the rate (default 1 per second; fractions allowed)", () => {
-    expect(emailConsumer({ env: {} }).limiter).toEqual({ max: 1, duration: 1_000 });
+  it("EMAIL_RATE_PER_SEC sets the rate (default 5 per second; fractions allowed)", () => {
+    expect(emailConsumer({ env: {} }).limiter).toEqual({ max: 5, duration: 1_000 });
     expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "2" } }).limiter).toEqual({ max: 2, duration: 1_000 });
     expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "0.5" } }).limiter).toEqual({ max: 1, duration: 2_000 });
-    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "fast" } }).limiter).toEqual({ max: 1, duration: 1_000 });
-    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "-3" } }).limiter).toEqual({ max: 1, duration: 1_000 });
+    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "fast" } }).limiter).toEqual({ max: 5, duration: 1_000 });
+    expect(emailConsumer({ env: { EMAIL_RATE_PER_SEC: "-3" } }).limiter).toEqual({ max: 5, duration: 1_000 });
+  });
+
+  it("pauses the queue for the rate-limit error's retryAfterMs, nothing for other errors", () => {
+    const { rateLimitDelay } = emailConsumer({ env: {} });
+    expect(rateLimitDelay!(new EmailRateLimitedError("429", 2_000))).toBe(2_000);
+    expect(rateLimitDelay!(new Error("boom"))).toBeNull();
   });
 });
 
@@ -79,7 +85,7 @@ d("email queue end to end", () => {
     producerRedis = createRedisClient(url as string, { name: "email-queue:test" });
     queue = createEmailQueue(producerRedis, { prefix });
     setEmailQueue(queue, producerRedis);
-    // The real consumer, with a short rate-limit pause so the test doesn't wait 60 s.
+    // The real consumer, with a short rate-limit pause so the test stays fast.
     const consumer = emailConsumer({ db, sender });
     consumers = createQueueConsumers({
       consumers: [{ ...consumer, rateLimitDelay: (e) => (consumer.rateLimitDelay!(e) === null ? null : 300) }],

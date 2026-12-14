@@ -19,9 +19,10 @@ export function isFinalAttempt(job: Pick<Job, "attemptsMade" | "opts">): boolean
 
 /**
  * Consumer of the `email` queue (laneta-server services/email/emailWorker.js): 2 jobs
- * at a time, at most EMAIL_RATE_PER_SEC jobs per second (default 1; Resend allows 2 per
- * second per account, shared with campaigns and direct sends; laneta-server ran 4), and
- * a 60 s pause of the whole queue when Resend rate-limits us. The sending and EmailLog logic is processEmailJob in @laneta/core.
+ * at a time, at most EMAIL_RATE_PER_SEC jobs per second (default 5 of Resend's 10 per
+ * second per team, shared with campaigns and direct sends; laneta-server ran 4), and a
+ * pause of the whole queue for Resend's `retry-after` (1 s without one, at most 60 s) when
+ * Resend rate-limits us. The sending and EmailLog logic is processEmailJob in @laneta/core.
  * `deps` replaces the database and the sender in tests.
  */
 export function emailConsumer(

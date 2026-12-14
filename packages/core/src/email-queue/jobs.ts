@@ -19,12 +19,14 @@ export const EMAIL_WORKER_CONCURRENCY = 2;
 
 /**
  * Jobs per second the `email` worker may start when EMAIL_RATE_PER_SEC isn't set. Each job
- * is one Resend request (a batch job too). Resend allows 2 requests per second per account
- * by default, shared by every sender on it (this queue, campaign sends, direct sends from
- * the API), so this queue takes half. laneta-server's 4 per second was above the limit:
- * the excess came back as 429s and paused the queue for 60 s.
+ * is one Resend request; a batch job of up to 100 emails is one request too. Resend allows
+ * 10 requests per second per team by default, shared by every API key and every sender
+ * (https://resend.com/docs/api-reference/rate-limit). This queue takes 5; the campaign queue
+ * (CAMPAIGN_EMAIL_RATE_PER_SEC, default 1) and direct sends from the API share the rest.
+ * Keep the sum under the team's limit (Resend settings → Usage) when raising either.
+ * laneta-server ran 4.
  */
-export const DEFAULT_EMAIL_RATE_PER_SEC = 1;
+export const DEFAULT_EMAIL_RATE_PER_SEC = 5;
 
 /** EMAIL_RATE_PER_SEC (jobs per second, fractions allowed), else the default. */
 export function emailRatePerSec(env: Record<string, string | undefined> = process.env): number {
