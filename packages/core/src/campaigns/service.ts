@@ -44,17 +44,30 @@ const OPEN_STEP_STATUSES: CampaignStepStatus[] = ["draft", "waiting", "scheduled
 
 // Row locks are always taken in one order, campaign -> step -> recipients, so a result,
 // a cancel and a fan-out batch on the same step can't deadlock each other.
+//
+// FOR NO KEY UPDATE, not FOR UPDATE: inserting an EmailLog or a recipient takes a KEY
+// SHARE lock on the campaign and step rows it points to (foreign keys), and FOR UPDATE
+// would block those inserts. NO KEY UPDATE still serializes every status and counter
+// change (a plain UPDATE takes the same lock).
 
 /** Locks the campaign row until the transaction ends. */
 async function lockCampaign(tx: Db, campaignId: string): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR NO KEY UPDATE`;
+}
+
+/** Locks the step row until the transaction ends; its status, or null when it is gone. */
+async function lockStep(tx: Db, stepId: string): Promise<CampaignStepStatus | null> {
+  const rows = await tx.$queryRaw<{ status: CampaignStepStatus }[]>`SELECT status FROM "CampaignStep" WHERE id = ${stepId} FOR NO KEY UPDATE`;
+  return rows[0]?.status ?? null;
 }
 
 /** Locks the step row until the transaction ends; true while it is "sending". */
 async function lockStepIfSending(tx: Db, stepId: string): Promise<boolean> {
-  const rows = await tx.$queryRaw<{ status: CampaignStepStatus }[]>`SELECT status FROM "CampaignStep" WHERE id = ${stepId} FOR UPDATE`;
-  return rows[0]?.status === "sending";
+  return (await lockStep(tx, stepId)) === "sending";
 }
+
+/** Cancels touch every open recipient of a step or campaign (100k+ rows): more than Prisma's default 5 s. */
+const CANCEL_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 
 const asObject = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -171,16 +184,18 @@ export async function enqueueStep(
       }
     }
 
-    for (const failure of renderFailures) {
-      await db.campaignRecipient.updateMany({ where: { id: failure.id, status: "pending" }, data: { status: "failed", errorMessage: failure.errorMessage } });
-    }
-    let moved: string[] = [];
-    if (jobs.size > 0) {
-      const list = [...jobs.values()];
-      moved = await db.$transaction(async (tx) => {
-        // Lock the step first (lock order: campaign, step, recipients; see lockCampaign) and
-        // re-check it inside the lock, so a cancel can't slip in between.
-        if (!(await lockStepIfSending(tx, stepId))) return [];
+    const list = [...jobs.values()];
+    const { moved, failed } = await db.$transaction(async (tx) => {
+      // Lock order campaign, step, recipients (see lockCampaign); the step is re-checked
+      // inside the lock, so a cancel can't slip in between.
+      await lockCampaign(tx, step.campaignId);
+      if (!(await lockStepIfSending(tx, stepId))) return { moved: [] as string[], failed: 0 };
+      let failed = 0;
+      for (const failure of renderFailures) {
+        failed += (await tx.campaignRecipient.updateMany({ where: { id: failure.id, status: "pending" }, data: { status: "failed", errorMessage: failure.errorMessage } })).count;
+      }
+      const movedIds = new Set<string>();
+      if (list.length > 0) {
         await tx.emailLog.createMany({
           data: list.map((job) => ({
             id: job.emailLogId,
@@ -199,21 +214,28 @@ export async function enqueueStep(
           WHERE cr.id = v.id AND cr.status = 'pending'::"CampaignRecipientStatus"
           RETURNING cr.id
         `;
-        const movedIds = new Set(rows.map((r) => r.id));
+        rows.forEach((r) => movedIds.add(r.id));
         // Rows a cancel got to first: their EmailLog will never be sent.
         const orphans = list.filter((job) => !movedIds.has(job.campaignRecipientId)).map((job) => job.emailLogId);
         if (orphans.length > 0) await tx.emailLog.updateMany({ where: { id: { in: orphans } }, data: { status: "failed", errorMessage: "Step canceled" } });
-        // Counted with the move: if queueing the jobs fails below, recovery re-queues these
-        // recipients and the count is already right.
-        if (movedIds.size > 0) await tx.campaignStep.update({ where: { id: stepId }, data: { queuedCount: { increment: movedIds.size } } });
-        return [...movedIds];
-      });
-    }
+      }
+      // Counted with the move: if queueing the jobs fails below, recovery re-queues these
+      // recipients and the count is already right. The campaign keeps the sum of its steps.
+      const counters = {
+        ...(movedIds.size > 0 && { queuedCount: { increment: movedIds.size } }),
+        ...(failed > 0 && { failedCount: { increment: failed } }),
+      };
+      if (Object.keys(counters).length > 0) {
+        await tx.campaignStep.update({ where: { id: stepId }, data: counters });
+        await tx.campaign.update({ where: { id: step.campaignId }, data: counters });
+      }
+      return { moved: [...movedIds], failed };
+    });
     if (moved.length > 0) {
       await dispatcher.enqueueRecipients(moved.map((id) => jobs.get(id)!));
       enqueued += moved.length;
     }
-    if (moved.length === 0 && renderFailures.length === 0) break; // nothing moved: don't spin
+    if (moved.length === 0 && failed === 0) break; // nothing moved: don't spin
   }
   return { status: "ok", enqueued };
 }
@@ -306,14 +328,21 @@ export async function runDueSteps(limit = DUE_STEPS_PER_TICK, db: PrismaClient =
   `;
   let started = 0;
   for (const step of claimed) {
+    let queued = true;
     try {
       await getCampaignDispatcher().startStep(step.id);
       started += 1;
     } catch (error) {
       console.error(`[campaigns] could not queue step ${step.id}; back to scheduled:`, errorText(error));
-      await db.campaignStep.updateMany({ where: { id: step.id, status: "sending" }, data: { status: "scheduled", startedAt: null } });
+      queued = false;
     }
-    await rollUpCampaignStatus(step.campaignId, db);
+    // Under the campaign lock: a cancel committing meanwhile can't be overwritten.
+    await db.$transaction(async (tx) => {
+      await lockCampaign(tx, step.campaignId);
+      // Only while the fan-out hasn't created anyone (as in sendStep's undo).
+      if (!queued) await tx.campaignStep.updateMany({ where: { id: step.id, status: "sending", totalRecipients: 0 }, data: { status: "scheduled", startedAt: null } });
+      await rollUpCampaignStatus(step.campaignId, tx);
+    });
   }
   return started;
 }
@@ -344,17 +373,38 @@ export async function runStepFanOut(stepId: string, db: PrismaClient = prisma): 
       }, { db, pageSize: CHUNK_SIZE_RECIPIENTS });
     }
     const total = stopped ? 0 : await db.campaignRecipient.count({ where: { campaignStepId: stepId } });
-    const written = stopped ? 0 : (await db.campaignStep.updateMany({ where: { id: stepId, status: "sending" }, data: { totalRecipients: total } })).count;
-    if (written === 0) {
-      // The step ended while its recipients were being added (a page can land just after
-      // the cancel failed the open ones): those can't be sent either.
-      await failOpenRecipients(db, { campaignStepId: stepId }, "Step canceled");
-      return { status: "skipped", current: (await db.campaignStep.findUnique({ where: { id: stepId }, select: { status: true } }))?.status ?? null };
-    }
+    const written =
+      !stopped &&
+      (await db.$transaction(async (tx) => {
+        await lockCampaign(tx, step.campaignId);
+        const { count } = await tx.campaignStep.updateMany({ where: { id: stepId, status: "sending" }, data: { totalRecipients: total } });
+        if (count > 0) await tx.campaign.update({ where: { id: step.campaignId }, data: { totalRecipients: { increment: total } } });
+        return count > 0;
+      }));
+    if (!written) return { status: "skipped", current: await dropUnsentRecipients(db, stepId) };
   }
   const enqueue = await enqueueStep(stepId, db);
   await finishStepIfDone(stepId, db);
   return { status: "ok", created, enqueued: enqueue.status === "ok" ? enqueue.enqueued : 0 };
+}
+
+/**
+ * The fan-out stopped because the step is no longer "sending". Ended (canceled): the
+ * recipients it added can't be sent (a page can land just after the cancel failed the
+ * open ones). Back to draft or scheduled (a send undone after a queue error): they are
+ * removed, so the next send adds everyone again (with skipDuplicates a failed row would
+ * have kept that user out). Returns the step's status.
+ */
+async function dropUnsentRecipients(db: PrismaClient, stepId: string): Promise<CampaignStepStatus | null> {
+  return db.$transaction(async (tx) => {
+    const status = await lockStep(tx, stepId);
+    if (status === "draft" || status === "scheduled") {
+      await tx.campaignRecipient.deleteMany({ where: { campaignStepId: stepId, status: "pending", emailLogId: null } });
+    } else if (status && status !== "sending") {
+      await failOpenRecipients(tx, { campaignStepId: stepId }, "Step canceled");
+    }
+    return status;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -433,8 +483,9 @@ export async function rollUpCampaignStatus(campaignId: string, db: Db = prisma):
   if (finished && !current.completedAt) data.completedAt = new Date();
   if (!finished && current.completedAt) data.completedAt = null;
   if (next === "sending" && !current.startedAt) data.startedAt = new Date();
-  await db.campaign.update({ where: { id: campaignId }, data });
-  return next;
+  // Only from the status read above: a cancel (or another roll-up) committed in between wins.
+  const { count } = await db.campaign.updateMany({ where: { id: campaignId, status: current.status }, data });
+  return count > 0 ? next : null;
 }
 
 /**
@@ -522,10 +573,24 @@ async function failOpenRecipients(db: Db, where: Prisma.CampaignRecipientWhereIn
   await db.campaignRecipient.updateMany({ where: { ...where, status: { in: ["pending", "queued"] } }, data: { status: "failed", errorMessage } });
 }
 
-/** Removes the not-yet-started email jobs of the step's queued recipients. */
-async function drainStep(db: PrismaClient, stepId: string): Promise<number> {
-  const queued = await db.campaignRecipient.findMany({ where: { campaignStepId: stepId, status: "queued" }, select: { id: true } });
-  return getCampaignDispatcher().removeRecipientJobs(queued.map((r) => r.id));
+/** Ids of the queued recipients whose email jobs a cancel removes. */
+async function queuedRecipientIds(db: PrismaClient, where: Prisma.CampaignRecipientWhereInput): Promise<string[]> {
+  const rows = await db.campaignRecipient.findMany({ where: { ...where, status: "queued" }, select: { id: true } });
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Removes the not-yet-started email jobs of these recipients, after the cancel committed
+ * (if the cancel fails, its recipients keep their jobs). Only a clean-up: the worker
+ * skips a recipient that is no longer queued. Never throws.
+ */
+async function drainRecipientJobs(ids: string[], label: string): Promise<number> {
+  return getCampaignDispatcher()
+    .removeRecipientJobs(ids)
+    .catch((error) => {
+      console.warn(`[campaigns] drain of ${label} failed; the worker skips its recipients:`, errorText(error));
+      return 0;
+    });
 }
 
 export type CancelResult = { status: "ok"; drained: number } | { status: "not_found" } | { status: "bad_status"; current: CampaignStepStatus | CampaignStatus };
@@ -542,43 +607,32 @@ export async function cancelStep(actor: AdminActor, campaignId: string, stepId: 
   if (!step) return { status: "not_found" };
   if (!OPEN_STEP_STATUSES.includes(step.status)) return { status: "bad_status", current: step.status };
 
-  const drained = await drainStep(db, stepId).catch((error) => {
-    console.warn(`[campaigns] drain of step ${stepId} failed; the worker skips its recipients:`, errorText(error));
-    return 0;
-  });
+  const queued = await queuedRecipientIds(db, { campaignStepId: stepId });
   const ended = await db.$transaction(async (tx) => {
     const ok = await endStep(tx, stepId, campaignId, "canceled");
     if (!ok) return false;
     await failOpenRecipients(tx, { campaignStepId: stepId }, "Step canceled");
-    await recordAdminAction(tx, actor, { action: "campaign_step.cancel", targetId: stepId, targetType: "CampaignStep", details: { drained } });
+    await recordAdminAction(tx, actor, { action: "campaign_step.cancel", targetId: stepId, targetType: "CampaignStep", details: { queued: queued.length } });
     return true;
-  });
+  }, CANCEL_TRANSACTION);
   if (!ended) {
     const current = await db.campaignStep.findUnique({ where: { id: stepId }, select: { status: true } });
     return { status: "bad_status", current: current?.status ?? step.status };
   }
-  return { status: "ok", drained };
+  return { status: "ok", drained: await drainRecipientJobs(queued, `step ${stepId}`) };
 }
 
 /**
  * Cancels a campaign (draft, scheduled or sending): every open step is canceled, open
- * recipients fail, email jobs not yet started are removed, the campaign becomes
- * "canceled". One transaction, with the audit row. Jobs a worker already took still send.
+ * recipients fail, the campaign becomes "canceled" (one transaction, with the audit
+ * row); then email jobs not yet started are removed. Jobs a worker already took still send.
  */
 export async function cancelCampaign(actor: AdminActor, campaignId: string, db: PrismaClient = prisma): Promise<CancelResult> {
   const campaign = await db.campaign.findUnique({ where: { id: campaignId }, select: { status: true } });
   if (!campaign) return { status: "not_found" };
   if (!["draft", "scheduled", "sending"].includes(campaign.status)) return { status: "bad_status", current: campaign.status };
 
-  const open = await db.campaignStep.findMany({ where: { campaignId, status: { in: OPEN_STEP_STATUSES } }, select: { id: true } });
-  let drained = 0;
-  for (const step of open) {
-    drained += await drainStep(db, step.id).catch((error) => {
-      console.warn(`[campaigns] drain of step ${step.id} failed; the worker skips its recipients:`, errorText(error));
-      return 0;
-    });
-  }
-
+  const queued = await queuedRecipientIds(db, { campaignId });
   const canceled = await db.$transaction(async (tx) => {
     const now = new Date();
     // Campaign first (lock order), and only while it is still open: a campaign whose last
@@ -587,14 +641,14 @@ export async function cancelCampaign(actor: AdminActor, campaignId: string, db: 
     if (count === 0) return false;
     await tx.campaignStep.updateMany({ where: { campaignId, status: { in: OPEN_STEP_STATUSES } }, data: { status: "canceled", completedAt: now } });
     await failOpenRecipients(tx, { campaignId }, "Campaign canceled");
-    await recordAdminAction(tx, actor, { action: "campaign.cancel", targetId: campaignId, targetType: "Campaign", details: { drained } });
+    await recordAdminAction(tx, actor, { action: "campaign.cancel", targetId: campaignId, targetType: "Campaign", details: { queued: queued.length } });
     return true;
-  });
+  }, CANCEL_TRANSACTION);
   if (!canceled) {
     const current = await db.campaign.findUnique({ where: { id: campaignId }, select: { status: true } });
     return current ? { status: "bad_status", current: current.status } : { status: "not_found" };
   }
-  return { status: "ok", drained };
+  return { status: "ok", drained: await drainRecipientJobs(queued, `campaign ${campaignId}`) };
 }
 
 // ---------------------------------------------------------------------------
@@ -673,15 +727,38 @@ export async function recordRecipientResult(
   errorMessage: string | null = null,
   db: PrismaClient = prisma,
 ): Promise<string | null> {
+  return recordResult({ emailLogId }, newStatus, errorMessage, db);
+}
+
+/**
+ * recordRecipientResult by the recipient's own id, for the worker and recovery: they know
+ * the recipient, and its emailLogId is cleared when the user deletes their account (their
+ * EmailLogs go), which would leave it "queued" and its step "sending" forever.
+ */
+export async function recordRecipientResultById(
+  recipientId: string,
+  newStatus: RecipientResultStatus,
+  errorMessage: string | null = null,
+  db: PrismaClient = prisma,
+): Promise<string | null> {
+  return recordResult({ id: recipientId }, newStatus, errorMessage, db);
+}
+
+async function recordResult(
+  ref: { emailLogId: string } | { id: string },
+  newStatus: RecipientResultStatus,
+  errorMessage: string | null,
+  db: PrismaClient,
+): Promise<string | null> {
   const result = await db.$transaction(async (tx) => {
     // Lock order campaign -> step -> recipient (see lockCampaign); the counters below
     // update the campaign and step rows anyway, so this adds no waiting.
-    const owner = await tx.campaignRecipient.findFirst({ where: { emailLogId }, select: { campaignId: true, campaignStepId: true } });
+    const owner = await tx.campaignRecipient.findFirst({ where: ref, select: { id: true, campaignId: true, campaignStepId: true } });
     if (!owner) return null;
     await lockCampaign(tx, owner.campaignId);
-    if (owner.campaignStepId) await tx.$queryRaw`SELECT id FROM "CampaignStep" WHERE id = ${owner.campaignStepId} FOR UPDATE`;
+    if (owner.campaignStepId) await lockStep(tx, owner.campaignStepId);
     const rows = await tx.$queryRaw<{ id: string; campaignId: string; campaignStepId: string | null; status: CampaignRecipientStatus }[]>`
-      SELECT id, "campaignId", "campaignStepId", status FROM "CampaignRecipient" WHERE "emailLogId" = ${emailLogId} FOR UPDATE
+      SELECT id, "campaignId", "campaignStepId", status FROM "CampaignRecipient" WHERE id = ${owner.id} FOR UPDATE
     `;
     const recipient = rows[0];
     if (!recipient) return null;
@@ -745,18 +822,29 @@ export async function recoverStuckCampaigns(db: PrismaClient = prisma, now = Dat
   }
 
   const stuck = await db.campaignRecipient.findMany({
-    where: { status: "queued", updatedAt: { lt: new Date(now - STUCK_RECIPIENT_MS) }, emailLogId: { not: null }, campaignStepId: { not: null } },
+    where: { status: "queued", updatedAt: { lt: new Date(now - STUCK_RECIPIENT_MS) }, campaignStepId: { not: null } },
     select: { id: true, userId: true, email: true, paramsSnapshot: true, emailLogId: true, campaignStepId: true, emailLog: { select: { status: true } } },
     orderBy: { updatedAt: "asc" },
     take: RECOVERY_BATCH,
   });
   const requeue: CampaignEmailJob[] = [];
   const stepsById = new Map<string, StepForJobs & { status: CampaignStepStatus }>();
+  // Every recipient read here leaves "queued" or is re-queued (which bumps updatedAt), so
+  // rows that can't be re-queued never fill the next sweeps' batch.
+  const giveUp = async (recipientId: string, message: string, emailLogId?: string) => {
+    if (emailLogId) await db.emailLog.updateMany({ where: { id: emailLogId, status: "queued" }, data: { status: "failed", errorMessage: message } });
+    await recordRecipientResultById(recipientId, "failed", message, db);
+  };
   for (const recipient of stuck) {
+    if (!recipient.emailLogId) {
+      // The user deleted their account: their EmailLogs went with it.
+      await giveUp(recipient.id, "Not sent: account deleted");
+      continue;
+    }
     const logStatus = recipient.emailLog?.status;
     if (logStatus && logStatus !== "queued") {
       const status: RecipientResultStatus = logStatus === "complained" ? "bounced" : logStatus;
-      await recordRecipientResult(recipient.emailLogId!, status, null, db);
+      await recordRecipientResultById(recipient.id, status, null, db);
       continue;
     }
     let step = stepsById.get(recipient.campaignStepId!);
@@ -765,15 +853,18 @@ export async function recoverStuckCampaigns(db: PrismaClient = prisma, now = Dat
         where: { id: recipient.campaignStepId! },
         select: { id: true, campaignId: true, subject: true, html: true, fromName: true, fromEmail: true, status: true },
       });
-      if (!found) continue;
+      if (!found) continue; // can't happen: the step's recipients go with it (cascade)
       step = found;
       stepsById.set(found.id, found);
     }
-    if (step.status !== "sending") continue;
+    if (step.status !== "sending") {
+      await giveUp(recipient.id, `Not sent: step is ${step.status}`, recipient.emailLogId);
+      continue;
+    }
     try {
-      requeue.push(buildEmailJob(step, recipient, recipient.emailLogId!, stepFrom(step)));
+      requeue.push(buildEmailJob(step, recipient, recipient.emailLogId, stepFrom(step)));
     } catch (error) {
-      console.warn(`[campaigns] recovery: recipient ${recipient.id} can't be rendered:`, errorText(error));
+      await giveUp(recipient.id, `render: ${errorText(error)}`, recipient.emailLogId);
     }
   }
   if (requeue.length > 0) {

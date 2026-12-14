@@ -51,6 +51,7 @@ export {
   getCampaignStepStats,
   propagateStepCompletion,
   recordRecipientResult,
+  recordRecipientResultById,
   rollUpCampaignStatus,
   sendStep,
   type CampaignStats,

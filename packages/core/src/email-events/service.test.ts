@@ -46,7 +46,7 @@ describe("applyResendEmailEvent: statuses", () => {
   it("email.sent on a queued log sets sent", async () => {
     const { log, resendId } = await newLog({ status: "queued" });
     const result = await applyResendEmailEvent(event("email.sent", resendId), db);
-    expect(result).toEqual({ outcome: "applied", emailLogId: log.id, changed: true, suppressedUserId: null });
+    expect(result).toEqual({ outcome: "applied", emailLogId: log.id, changed: true, suppressedUserId: null, errorMessage: null });
     expect((await readLog(log.id)).status).toBe("sent");
   });
 

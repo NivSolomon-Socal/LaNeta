@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildFilterWhere, previewAudience, resolveAudience, resolveStepAudience, validateAudienceConfig, validateStepFilter } from "./audience";
+import { getSegmentUserIds } from "../admin/engagement";
+import { buildFilterWhere, engagementSegmentWhere, previewAudience, resolveAudience, resolveStepAudience, validateAudienceConfig, validateStepFilter } from "./audience";
 import { createFixture, db } from "./test-support";
 
 const fx = createFixture();
@@ -29,8 +30,14 @@ describe("validateAudienceConfig", () => {
     expect(validateStepFilter([])).toBe("audienceFilter must be an object");
     expect(validateStepFilter({ language: 3 })).toBe("language must be a string");
     expect(validateStepFilter({ hasClickId: "yes" })).toBe("hasClickId must be a boolean");
-    expect(validateStepFilter({ createdAfterDays: "3" })).toBe("createdAfterDays must be a number");
-    expect(validateStepFilter({ roleIn: "admin" })).toBe("roleIn must be an array");
+    expect(validateStepFilter({ createdAfterDays: "3" })).toBe("createdAfterDays must be a number of days from 0 to 36500");
+    // A huge or negative count would be an invalid date (500).
+    expect(validateStepFilter({ createdAfterDays: 1e20 })).toBe("createdAfterDays must be a number of days from 0 to 36500");
+    expect(validateStepFilter({ lastSignedInBeforeDays: -1 })).toBe("lastSignedInBeforeDays must be a number of days from 0 to 36500");
+    expect(validateStepFilter({ createdAfterDays: 30 })).toBeNull();
+    expect(validateStepFilter({ existingAccountsHasAny: [1, 2] })).toBe("existingAccountsHasAny must be an array of strings");
+    expect(validateStepFilter({ network: 5 })).toBe("network must be a string");
+    expect(validateStepFilter({ roleIn: "admin" })).toBe("roleIn must be an array of strings");
     expect(validateStepFilter({ unknownKey: 1 })).toBeNull();
   });
 });
@@ -155,5 +162,36 @@ describe("resolveStepAudience", () => {
     expect((await resolveStepAudience(campaign.id, {}, db))?.map((r) => r.id).sort()).toEqual([a.id, b.id].sort());
     expect((await resolveStepAudience(campaign.id, { network: "narrow" }, db))?.map((r) => r.id)).toEqual([b.id]);
     expect(await resolveStepAudience("00000000-0000-0000-0000-000000000000", {}, db)).toBeNull();
+  });
+});
+
+describe("engagementSegmentWhere", () => {
+  it("puts each user in the same segment as the admin's engagement classification (no list of ids)", async () => {
+    const day = 86_400_000;
+    const now = Date.now();
+    const log = (userId: string, ageDays: number, extra: object = {}) =>
+      db.emailLog.create({ data: { userId, subject: "s", status: "delivered", createdAt: new Date(now - ageDays * day), ...extra } });
+    const noEmails = await fx.makeUser();
+    const opened = await fx.makeUser();
+    await log(opened.id, 2, { openedAt: new Date(now - 1 * day) });
+    const clicked = await fx.makeUser();
+    await log(clicked.id, 2, { clickedAt: new Date(now - 2 * day) });
+    const cooling = await fx.makeUser();
+    await log(cooling.id, 1, { deliveredAt: new Date(now - 1 * day) });
+    await log(cooling.id, 5, { deliveredAt: new Date(now - 5 * day), openedAt: new Date(now - 5 * day) }); // opened, but not lately
+    const dead = await fx.makeUser();
+    await log(dead.id, 5, { deliveredAt: new Date(now - 5 * day) });
+    const oldOnly = await fx.makeUser(); // only emails older than 7 days: "active"
+    await log(oldOnly.id, 10, { deliveredAt: new Date(now - 10 * day) });
+    const mine = [noEmails, opened, clicked, cooling, dead, oldOnly].map((u) => u.id);
+
+    const classified = await getSegmentUserIds(db);
+    for (const segment of ["active", "cooling", "dead"] as const) {
+      const viaFilter = await db.user.findMany({ where: { AND: [engagementSegmentWhere(segment, now), { id: { in: mine } }] }, select: { id: true } });
+      expect(viaFilter.map((u) => u.id).sort()).toEqual(classified[segment].filter((id) => mine.includes(id)).sort());
+    }
+    expect(classified.active.filter((id) => mine.includes(id)).sort()).toEqual([noEmails.id, opened.id, clicked.id, oldOnly.id].sort());
+    expect(classified.cooling.filter((id) => mine.includes(id))).toEqual([cooling.id]);
+    expect(classified.dead.filter((id) => mine.includes(id))).toEqual([dead.id]);
   });
 });
