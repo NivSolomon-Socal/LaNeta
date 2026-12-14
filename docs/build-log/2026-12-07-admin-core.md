@@ -6,7 +6,7 @@
 | **Branch** | `admin` (was `admin-core`) |
 | **PR** | [#68](https://github.com/NivSolomon-Socal/LaNeta/pull/68) → `main` (draft; was #33, reverted in #67) |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-13 |
+| **Last updated** | 2026-12-14 |
 | **Last logged commit** | `b3f4018` admin: banned-word changes also clear the player comment filter's cache |
 | **Tests** | db 2, redis 40, sports 269, worker 103, core 680, api 514, all passing; type-check and build of every workspace ✅ (2026-12-13, after merging `main` at `107e207`) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
@@ -96,6 +96,13 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Admin actions counted in their own `admin:<id>` bucket, not the `user:<id>` one `PATCH /api/user/me` uses (2026-12-08).
 
 ## Changelog
+### 2026-12-14: date-only `to` filter covers the whole day
+- **Why:** found by the review of `campaign` (#71), which uses these filters; the user asked to fix every finding on its branch ("go ahead with all fixes on the relevant branch"). `to=2026-12-15` was midnight UTC, so the last day was left out of every admin list (laneta-server had the same bug).
+- **Changed:** `packages/core/src/admin/filters.ts` `parseDateRange`: a date-only `to` is the end of that day (UTC); a full date-time is used as given. Test in `audit-stats.test.ts`.
+- **Tests:** `pnpm lint` ✅; core 698, api 514 ✅.
+- **Not logged here yet:** the suppression commits `4245f48`, `19d9bea`, `ef0e36a`, `247b781` (their own session's entry).
+- **Commit:** `8eb7dc6`.
+
 ### 2026-12-10: audit writer for the admin rewards routes (from `admin-rewards`)
 - **Why:** laneta-server writes an audit row (`logAdminAction`) on all 14 admin rewards writes. Branch `admin-rewards` held that work and is being retired. Merge order is #63 → #64 → #68: the entries now live with the routes (#64 already passes them to `rewardsAudit`; #63 passes its 7 to `tremendousAdminAudit.write`), both no-op hooks, and this branch owns the writer. **Asked by:** the user.
 - **Changed:** `@laneta/core/admin` exports `recordAdminAction` and `AdminAction`. `lib/admin.ts` `adminAuditWriter(req, adminId)` returns `(db, action) => recordAdminAction(db, { adminId, ipAddress: auditIp(req) }, action)`. New `lib/admin-audit.test.ts` (2 tests: the row, and no row when the transaction rolls back).
