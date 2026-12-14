@@ -57,8 +57,8 @@ export interface CampaignEmailJob extends EmailJobItem {
   /** `"Name" <address>` of the step, or the default sender. */
   from: string;
   to: string;
-  /** Resend 429 pauses so far (the worker gives up after MAX_RATE_LIMIT_PAUSES). */
-  rateLimitPauses?: number;
+  /** Ms this email has paused the queue on Resend 429s so far (the worker gives up after MAX_RATE_LIMIT_PAUSED_MS). */
+  rateLimitPausedMs?: number;
 }
 
 export interface CampaignStartJob {

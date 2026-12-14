@@ -22,13 +22,17 @@ import type { QueueConsumer } from "./queues";
 //   `email` queue (idempotency key, EmailLog rules, retries), at CAMPAIGN_EMAIL_RATE_PER_SEC.
 // - crons: campaign-steps (every minute, due steps) and campaign-recovery (every 10 minutes).
 
-/** Resend 429 pauses a campaign email may cause before it fails for good. */
-export const MAX_RATE_LIMIT_PAUSES = 5;
+/**
+ * Total time a campaign email may keep the queue paused on Resend 429s before it fails for
+ * good. A budget of time, not a count of pauses, because each pause lasts as long as the
+ * error's retryAfterMs, which can be a second (Resend's `retry-after`) or a minute.
+ */
+export const MAX_RATE_LIMIT_PAUSED_MS = 5 * 60_000;
 
 /**
- * Campaign emails per second (default 1). Keep campaign + system email (the `email` queue)
- * under the Resend account's request limit (2/s unless Resend raised it): on a 429 the
- * whole campaign queue pauses for 60 s anyway.
+ * Campaign emails per second (default 1). Resend allows 10 requests per second per team by
+ * default, shared by every sender (this queue, the `email` queue, direct sends from the API):
+ * keep the sum under the team's limit. A 429 pauses the whole campaign queue.
  */
 export function campaignEmailRate(env: Record<string, string | undefined> = process.env): number {
   const value = Number.parseFloat(env.CAMPAIGN_EMAIL_RATE_PER_SEC ?? "");
@@ -61,8 +65,8 @@ interface CampaignEmailDeps extends Pick<ProcessEmailDeps, "sender"> {
  * is no longer "sending" (canceled after the job was queued): its EmailLog is then failed.
  * Not sent, and the recipient fails ("opted out"), when the user no longer accepts
  * marketing email (unsubscribed, complained, banned or deleted since the fan-out).
- * A Resend 429 pauses the queue without using an attempt, at most MAX_RATE_LIMIT_PAUSES
- * times; then the email fails. On the last attempt any other error fails the email too,
+ * A Resend 429 pauses the queue for the error's retryAfterMs without using an attempt,
+ * until this email's pauses add up to more than MAX_RATE_LIMIT_PAUSED_MS; then it fails. On the last attempt any other error fails the email too,
  * so the step can finish (if even that can't be written, recovery picks it up).
  * Results go to recordRecipientResult.
  */
@@ -98,13 +102,13 @@ export async function processCampaignEmail(
       }
       throw error;
     }
-    const pauses = (data.rateLimitPauses ?? 0) + 1;
-    if (pauses > MAX_RATE_LIMIT_PAUSES) {
-      const message = `Rate limited by Resend ${MAX_RATE_LIMIT_PAUSES} times: ${error.message}`;
+    const pausedMs = (data.rateLimitPausedMs ?? 0) + error.retryAfterMs;
+    if (pausedMs > MAX_RATE_LIMIT_PAUSED_MS) {
+      const message = `Rate limited by Resend for over ${MAX_RATE_LIMIT_PAUSED_MS / 60_000} minutes: ${error.message}`;
       await failEmail(db, data.emailLogId, message);
       throw new UnrecoverableError(message);
     }
-    await job.updateData?.({ ...data, rateLimitPauses: pauses });
+    await job.updateData?.({ ...data, rateLimitPausedMs: pausedMs });
     throw error;
   }
 }

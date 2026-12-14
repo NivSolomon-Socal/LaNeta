@@ -21,7 +21,7 @@ import {
   campaignEmailRate,
   campaignStartConsumer,
   limiterFor,
-  MAX_RATE_LIMIT_PAUSES,
+  MAX_RATE_LIMIT_PAUSED_MS,
   processCampaignEmail,
 } from "./campaigns";
 import { createQueueConsumers } from "./queues";
@@ -157,17 +157,25 @@ d("campaign delivery", () => {
     expect((await db.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("failed");
   });
 
-  it(`a Resend 429 pauses without using an attempt, at most ${MAX_RATE_LIMIT_PAUSES} times; then the email fails`, async () => {
+  it("a Resend 429 pauses without using an attempt, until the pauses add up to MAX_RATE_LIMIT_PAUSED_MS; then the email fails", async () => {
     const limited: SendResult = { ok: false, error: "Too many requests", retryable: true, statusCode: 429 };
     const sender: EmailSender = { send: async () => limited };
     const first = await queuedRecipient();
     const updateData = vi.fn(async () => {});
     await expect(processCampaignEmail({ data: first.job, id: "1", attemptsMade: 0, opts: { attempts: 3 }, updateData }, { db, sender })).rejects.toBeInstanceOf(EmailRateLimitedError);
-    expect(updateData).toHaveBeenCalledWith({ ...first.job, rateLimitPauses: 1 });
+    const pause = new EmailRateLimitedError("x").retryAfterMs; // this pause's length
+    expect(updateData).toHaveBeenCalledWith({ ...first.job, rateLimitPausedMs: pause });
     expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: first.recipient.id } })).status).toBe("queued");
 
+    // A pause that brings the total exactly to the budget still pauses; going over fails.
+    const under = await queuedRecipient();
+    const updateUnder = vi.fn(async () => {});
+    const fits = { ...under.job, rateLimitPausedMs: MAX_RATE_LIMIT_PAUSED_MS - pause };
+    await expect(processCampaignEmail({ data: fits, id: "4", attemptsMade: 0, opts: { attempts: 3 }, updateData: updateUnder }, { db, sender })).rejects.toBeInstanceOf(EmailRateLimitedError);
+    expect(updateUnder).toHaveBeenCalledWith({ ...fits, rateLimitPausedMs: MAX_RATE_LIMIT_PAUSED_MS });
+
     const last = await queuedRecipient();
-    const job = { ...last.job, rateLimitPauses: MAX_RATE_LIMIT_PAUSES };
+    const job = { ...last.job, rateLimitPausedMs: MAX_RATE_LIMIT_PAUSED_MS };
     await expect(processCampaignEmail({ data: job, id: "2", attemptsMade: 0, opts: { attempts: 3 } }, { db, sender })).rejects.toBeInstanceOf(UnrecoverableError);
     expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: last.recipient.id } })).status).toBe("failed");
     expect((await db.emailLog.findUniqueOrThrow({ where: { id: last.log.id } })).status).toBe("failed");
