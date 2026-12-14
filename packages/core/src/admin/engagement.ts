@@ -1,11 +1,14 @@
 import { prisma, type Prisma, type PrismaClient } from "@laneta/db";
 import { recordAdminAction, type AdminActor } from "./audit";
+
+/** The actor of scheduled jobs (apps/worker): no admin and no IP, like internal API key requests. */
+export const SYSTEM_ACTOR: AdminActor = { adminId: null, ipAddress: null };
 import { parseAdminPaging } from "./filters";
 
 // Rewritten from laneta-server services/email/engagementSegment.js (segments,
-// dead-user suppression). Not ported: getExcludedUserIds' Redis cache (the burst
-// sends move with apps/worker), suppressConsecutiveUnopenedUsers and
-// checkDeliverabilityRates (scheduler jobs, they move with apps/worker).
+// dead-user suppression, consecutive-unopened suppression, deliverability rates;
+// the last three run weekly from apps/worker's digest job). Not ported:
+// getExcludedUserIds' Redis cache (the burst sends move with apps/worker).
 
 export const ENGAGEMENT_SEGMENTS = ["active", "cooling", "dead"] as const;
 export type EngagementSegment = (typeof ENGAGEMENT_SEGMENTS)[number];
@@ -138,4 +141,108 @@ export async function suppressDeadUsers(actor: AdminActor, db: PrismaClient = pr
     await recordAdminAction(tx, actor, { action: "email.suppress", details: { suppressed: count } });
     return count;
   });
+}
+
+/** laneta-server: users whose last 5 delivered emails were all unopened are suppressed. */
+export const CONSECUTIVE_UNOPENED_LIMIT = 5;
+
+/**
+ * Turns preferences.alerts off for every user whose last `limit` delivered emails
+ * were all neither opened nor clicked (users with fewer delivered emails are left
+ * alone). Returns how many were suppressed. The audit row (email.suppress_unopened)
+ * is written in the same transaction, also when the count is 0. Weekly, from the
+ * worker's digest job.
+ */
+export async function suppressConsecutiveUnopenedUsers(
+  actor: AdminActor,
+  limit = CONSECUTIVE_UNOPENED_LIMIT,
+  db: PrismaClient = prisma,
+): Promise<number> {
+  if (!Number.isInteger(limit) || limit < 1) throw new Error(`limit must be a positive integer, got ${limit}`);
+  const rows = await db.$queryRaw<{ userId: string }[]>`
+    WITH recent_delivered AS (
+      SELECT "userId", "openedAt", "clickedAt",
+        ROW_NUMBER() OVER (PARTITION BY "userId" ORDER BY "deliveredAt" DESC) AS rn
+      FROM "EmailLog"
+      WHERE status = 'delivered' AND "deliveredAt" IS NOT NULL
+    )
+    SELECT "userId"
+    FROM recent_delivered
+    WHERE rn <= ${limit}
+    GROUP BY "userId"
+    HAVING COUNT(*) = ${limit}
+       AND COUNT(*) FILTER (WHERE "openedAt" IS NULL AND "clickedAt" IS NULL) = ${limit}
+  `;
+  const userIds = rows.map((r) => r.userId);
+  return db.$transaction(async (tx) => {
+    const { count } =
+      userIds.length === 0
+        ? { count: 0 }
+        : await tx.userPreferences.updateMany({ where: { userId: { in: userIds }, alerts: true }, data: { alerts: false } });
+    await recordAdminAction(tx, actor, { action: "email.suppress_unopened", details: { suppressed: count, limit } });
+    return count;
+  });
+}
+
+/** laneta-server's alert thresholds over the last 7 days of emails. */
+export const BOUNCE_RATE_THRESHOLD = 0.03; // 3%
+export const COMPLAINT_RATE_THRESHOLD = 0.0005; // 0.05%
+
+export interface DeliverabilityRates {
+  sent: number;
+  bounced: number;
+  complained: number;
+  bounceRate: number;
+  complaintRate: number;
+}
+
+/** Thrown by checkDeliverabilityRates when a rate is at or over its threshold. */
+export class DeliverabilityAlert extends Error {
+  constructor(
+    message: string,
+    readonly rates: DeliverabilityRates,
+  ) {
+    super(message);
+    this.name = "DeliverabilityAlert";
+  }
+}
+
+/** The rates from the 7-day counts (null when nothing was sent) and the thresholds they cross. */
+export function evaluateDeliverability(counts: { sent: number; bounced: number; complained: number }): {
+  rates: DeliverabilityRates;
+  alerts: string[];
+} | null {
+  const { sent, bounced, complained } = counts;
+  if (sent === 0) return null;
+  const rates = { sent, bounced, complained, bounceRate: bounced / sent, complaintRate: complained / sent };
+  const alerts: string[] = [];
+  if (rates.bounceRate >= BOUNCE_RATE_THRESHOLD) {
+    alerts.push(`Bounce rate ${(rates.bounceRate * 100).toFixed(2)}% exceeds ${BOUNCE_RATE_THRESHOLD * 100}% threshold`);
+  }
+  if (rates.complaintRate >= COMPLAINT_RATE_THRESHOLD) {
+    alerts.push(`Complaint rate ${(rates.complaintRate * 100).toFixed(3)}% exceeds ${COMPLAINT_RATE_THRESHOLD * 100}% threshold`);
+  }
+  return { rates, alerts };
+}
+
+/**
+ * Bounce and complaint rates of the last 7 days of emails ("sent" = sent, delivered,
+ * bounced or complained). Returns them (null when nothing was sent), or throws
+ * DeliverabilityAlert when one is at or over its threshold, so the worker's digest
+ * run fails and the alert is in its log and lastError (laneta-server sent an error
+ * email; the new system has no error mail yet).
+ */
+export async function checkDeliverabilityRates(db: PrismaClient = prisma): Promise<DeliverabilityRates | null> {
+  const [row] = await db.$queryRaw<{ sent: bigint; bounced: bigint; complained: bigint }[]>`
+    SELECT
+      COUNT(*) FILTER (WHERE status IN ('sent', 'delivered', 'bounced', 'complained')) AS sent,
+      COUNT(*) FILTER (WHERE status = 'bounced') AS bounced,
+      COUNT(*) FILTER (WHERE status = 'complained') AS complained
+    FROM "EmailLog"
+    WHERE "createdAt" >= NOW() - INTERVAL '7 days'
+  `;
+  const result = evaluateDeliverability({ sent: Number(row?.sent ?? 0), bounced: Number(row?.bounced ?? 0), complained: Number(row?.complained ?? 0) });
+  if (!result) return null;
+  if (result.alerts.length > 0) throw new DeliverabilityAlert(`Email deliverability alert: ${result.alerts.join("; ")}`, result.rates);
+  return result.rates;
 }

@@ -24,6 +24,15 @@ export {
   getSegmentUserIds,
   getEngagementSegment,
   suppressDeadUsers,
+  suppressConsecutiveUnopenedUsers,
+  checkDeliverabilityRates,
+  evaluateDeliverability,
+  DeliverabilityAlert,
+  SYSTEM_ACTOR,
+  CONSECUTIVE_UNOPENED_LIMIT,
+  BOUNCE_RATE_THRESHOLD,
+  COMPLAINT_RATE_THRESHOLD,
   type EngagementSegment,
+  type DeliverabilityRates,
 } from "./engagement";
 export { TEST_EMAIL_TYPES, sendTestEmail, getEmailStats, listEmailLogs, emailLogsCsv, type TestEmailResult } from "./email-ops";
