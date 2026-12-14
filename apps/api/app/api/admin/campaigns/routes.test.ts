@@ -339,10 +339,11 @@ describe("steps", () => {
     expect(await json(tst)).toEqual({ success: true, resendId: "re_s" });
     expect(resendSend.mock.calls[0]![0].tags).toContainEqual({ name: "campaign_step_id", value: second.id });
 
-    const followed = await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, second.id));
-    expect(await json(followed)).toEqual({ success: false, error: "1 step(s) follow this step; change or delete them first" });
-    await step.PATCH(req("/x", { method: "PATCH", body: { triggerType: "absolute" } }), idCtx(c.id, third.id));
-    const del = await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, second.id));
+    // `second` is step 1 now: the campaign's own email can't be deleted
+    const stepOne = await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, second.id));
+    expect(stepOne.status).toBe(409);
+    expect(await json(stepOne)).toEqual({ success: false, error: "Step 1 is the campaign's own email and can't be deleted; edit it, reorder the steps, or delete the campaign" });
+    const del = await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, first.id));
     expect(await json(del)).toEqual({ success: true });
     expect((await json(await steps.GET(req("/x"), idCtx(c.id)))).items.map((s: { ordinal: number }) => s.ordinal)).toEqual([1, 2]);
     expect((await step.DELETE(req("/x", { method: "DELETE" }), idCtx(c.id, NOBODY))).status).toBe(404);

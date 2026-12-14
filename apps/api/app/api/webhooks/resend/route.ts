@@ -1,5 +1,6 @@
 import { campaignStatusForEvent, recordRecipientResult } from "@laneta/core/campaigns";
 import { applyResendEmailEvent } from "@laneta/core/email-events";
+import { emitToAdmins } from "@laneta/core/realtime";
 import { Webhook } from "svix";
 import { jsonError } from "@/lib/http";
 import { claimWebhookDelivery } from "@/lib/webhook-dedup";
@@ -34,8 +35,10 @@ export const dynamic = "force-dynamic";
  * counter is added to only once.
  *
  * Not ported yet:
- * - email.received (inbound support tickets, removed), contact.unsubscribed and the
- *   admin socket events.
+ * - email.received (inbound support tickets, removed) and contact.unsubscribed.
+ *
+ * Admin socket events, as laneta-server: `email:delivered` for every applied event and
+ * `campaign:progress` for campaign emails (the admin app refreshes its campaign views).
  */
 export async function POST(req: Request): Promise<Response> {
   const secret = process.env.RESEND_WEBHOOK_SECRET;
@@ -90,8 +93,13 @@ export async function POST(req: Request): Promise<Response> {
             (result.suppressedUserId ? `; email preferences turned off for user ${result.suppressedUserId}` : ""),
         );
         {
-          const campaignStatus = campaignStatusForEvent(String((payload as { type?: unknown }).type ?? ""));
-          if (campaignStatus) await recordRecipientResult(result.emailLogId, campaignStatus);
+          const type = String((payload as { type?: unknown }).type ?? "");
+          const campaignStatus = campaignStatusForEvent(type);
+          // The bounce or failure reason goes on the recipient too (the admin's recipients table shows it).
+          const campaignId = campaignStatus ? await recordRecipientResult(result.emailLogId, campaignStatus, result.errorMessage) : null;
+          // Live updates for the admin dashboard, as laneta-server sent them (never throws).
+          emitToAdmins("email:delivered", { emailLogId: result.emailLogId, type, campaignId });
+          if (campaignId) emitToAdmins("campaign:progress", { campaignId, emailLogId: result.emailLogId, type });
         }
         break;
     }

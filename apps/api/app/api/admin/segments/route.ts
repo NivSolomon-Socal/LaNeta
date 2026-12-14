@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * - default: the engagement segments' user counts { active, cooling, dead, total }
  *   (what the admin app reads; in laneta-server this shadowed the saved-segment list);
  * - ?type=custom: the saved segments { page, limit, total, totalPages, items }, with
- *   laneta-server's filters and ?format=csv.
+ *   laneta-server's filters and ?format=csv (every matching segment, not the page).
  */
 export const GET = withRole(
   ADMIN_ROLES,
@@ -20,8 +20,9 @@ export const GET = withRole(
     const params = new URL(req.url).searchParams;
     if (params.get("type") === "custom") {
       try {
-        const result = await listSegments(params);
-        if (wantsCsv(params)) return csvResponse(segmentsCsv(result.items), csvFilename("segments"));
+        const csv = wantsCsv(params);
+        const result = await listSegments(params, undefined, { csv });
+        if (csv) return csvResponse(segmentsCsv(result.items), csvFilename("segments"));
         return Response.json(result);
       } catch (error) {
         console.error("[admin/segments] list failed:", error);

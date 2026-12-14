@@ -6,7 +6,7 @@ import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
-/** POST /api/admin/campaigns/:id/steps/:stepId/unschedule — admins, rate limited. Relative steps go back to waiting, absolute ones to draft. */
+/** POST /api/admin/campaigns/:id/steps/:stepId/unschedule — admins, rate limited. Back to draft (held); POST .../schedule re-arms a relative step. */
 export const POST = withRole(
   ADMIN_ROLES,
   withAdminRateLimit(async (req, auth, ctx) => {

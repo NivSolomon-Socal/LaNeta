@@ -20,6 +20,15 @@ vi.mock("@laneta/core/email-events", async (importOriginal) => {
   };
 });
 
+// The admin socket events the route emits (no Redis needed).
+const emitted = vi.hoisted(() => [] as { event: string; data: Record<string, unknown> }[]);
+vi.mock("@laneta/core/realtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@laneta/core/realtime")>()),
+  emitToAdmins: (event: string, data: Record<string, unknown>) => {
+    emitted.push({ event, data });
+  },
+}));
+
 const { POST } = await import("./route");
 
 // A real signing secret, so these tests exercise the actual Svix signature check.
@@ -212,6 +221,37 @@ describe("POST /api/webhooks/resend — campaign counters", () => {
     expect(await testDb.campaignStep.findUniqueOrThrow({ where: { id: step.id } })).toMatchObject({ sentCount: 1, deliveredCount: 1, openedCount: 1, clickedCount: 1 });
     expect(await testDb.campaign.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({ deliveredCount: 1, openedCount: 1, clickedCount: 1 });
     await testDb.campaign.delete({ where: { id: campaign.id } });
+  });
+});
+
+describe("POST /api/webhooks/resend — campaign bounce reason and admin events", () => {
+  it("a bounce puts Resend's reason on the recipient and tells the admin room", async () => {
+    const { user, log, resendId } = await newLog();
+    const campaign = await testDb.campaign.create({
+      data: { name: "c", subject: "s", html: "h", audienceType: "email_list", audienceConfig: { emails: [user.email] }, createdById: user.id, status: "sending" },
+    });
+    const step = await testDb.campaignStep.create({ data: { campaignId: campaign.id, ordinal: 1, subject: "s", html: "h", status: "sending", totalRecipients: 1 } });
+    await testDb.emailLog.update({ where: { id: log.id }, data: { campaignId: campaign.id, campaignStepId: step.id } });
+    const recipient = await testDb.campaignRecipient.create({
+      data: { campaignId: campaign.id, campaignStepId: step.id, userId: user.id, email: user.email, status: "sent", emailLogId: log.id },
+    });
+    emitted.length = 0;
+
+    const bounce = { bounce: { type: "Transient", subType: "MailboxFull", message: "Mailbox full" } };
+    expect((await POST(signedRequest(emailEvent("email.bounced", resendId, bounce)))).status).toBe(200);
+    expect(await testDb.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).toMatchObject({ status: "bounced", errorMessage: "Transient: Mailbox full" });
+    expect(emitted).toEqual([
+      { event: "email:delivered", data: { emailLogId: log.id, type: "email.bounced", campaignId: campaign.id } },
+      { event: "campaign:progress", data: { campaignId: campaign.id, emailLogId: log.id, type: "email.bounced" } },
+    ]);
+    await testDb.campaign.delete({ where: { id: campaign.id } });
+  });
+
+  it("a system email only tells the admin room it was delivered", async () => {
+    const { log, resendId } = await newLog();
+    emitted.length = 0;
+    expect((await POST(signedRequest(emailEvent("email.delivered", resendId)))).status).toBe(200);
+    expect(emitted).toEqual([{ event: "email:delivered", data: { emailLogId: log.id, type: "email.delivered", campaignId: null } }]);
   });
 });
 

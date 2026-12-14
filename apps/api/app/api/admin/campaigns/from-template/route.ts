@@ -22,7 +22,8 @@ export const POST = withRole(
       return Response.json("campaign" in result ? result.campaign : null, { status: 201 });
     } catch (error) {
       console.error("[admin/campaigns/from-template] failed:", error);
-      return jsonError(500, error instanceof Error && error.message ? error.message : "Failed to create campaign from template");
+      // The details are in the log; Prisma and renderer messages don't go back to the client.
+      return jsonError(500, "Failed to create campaign from template");
     }
   }),
   { allowApiKey: true },

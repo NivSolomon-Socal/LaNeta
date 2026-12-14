@@ -9,15 +9,17 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/admin/campaigns — admins. Filters status, search, createdById, from/to/days,
- * sentFrom/sentTo; sortBy/sortDir; page, limit (1-100); ?format=csv (current page).
+ * sentFrom/sentTo; sortBy/sortDir; page, limit (1-100); ?format=csv (every matching
+ * campaign, up to CSV_MAX_ROWS, not the page).
  */
 export const GET = withRole(
   ADMIN_ROLES,
   async (req) => {
     try {
       const params = new URL(req.url).searchParams;
-      const result = await listCampaigns(params);
-      if (wantsCsv(params)) return csvResponse(campaignsCsv(result.items), csvFilename("campaigns"));
+      const csv = wantsCsv(params);
+      const result = await listCampaigns(params, undefined, { csv });
+      if (csv) return csvResponse(campaignsCsv(result.items), csvFilename("campaigns"));
       return Response.json(result);
     } catch (error) {
       console.error("[admin/campaigns] list failed:", error);
