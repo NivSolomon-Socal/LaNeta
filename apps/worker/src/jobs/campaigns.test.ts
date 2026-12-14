@@ -10,7 +10,7 @@ import {
 } from "@laneta/core/campaigns";
 import type { EmailSender, OutgoingEmail, SendResult } from "@laneta/core/email";
 import { EmailRateLimitedError } from "@laneta/core/email-queue";
-import { createUserFromClerk } from "@laneta/core/users";
+import { createUserFromClerk, deleteUserByClerkId } from "@laneta/core/users";
 import { createPrismaClient, type PrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { createRedisClient, type RedisClient } from "@laneta/redis";
@@ -206,6 +206,19 @@ d("campaign delivery", () => {
     expect(sender.send).not.toHaveBeenCalled();
     expect(await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).toMatchObject({ status: "failed", errorMessage: "Not sent: opted out" });
     expect((await db.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("failed");
+    expect((await db.campaignStep.findUniqueOrThrow({ where: { id: step.id } })).status).toBe("failed");
+  });
+
+  it("a user who deleted their account after the fan-out: their EmailLog is gone, yet the recipient fails and the step ends", async () => {
+    const { job, recipient, step } = await queuedRecipient();
+    const { clerkId } = await db.user.findUniqueOrThrow({ where: { id: recipient.userId! }, select: { clerkId: true } });
+    await deleteUserByClerkId(clerkId, db); // deletes their EmailLogs: the recipient's emailLogId becomes null
+    expect(await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).toMatchObject({ status: "queued", emailLogId: null });
+
+    const sender: EmailSender = { send: vi.fn() };
+    expect(await processCampaignEmail({ data: job, id: "6", attemptsMade: 0, opts: { attempts: 3 } }, { db, sender })).toEqual({ kind: "skipped", reason: "opted out" });
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).toMatchObject({ status: "failed", errorMessage: "Not sent: opted out" });
     expect((await db.campaignStep.findUniqueOrThrow({ where: { id: step.id } })).status).toBe("failed");
   });
 

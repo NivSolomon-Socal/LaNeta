@@ -3,7 +3,7 @@ import {
   acceptsMarketingEmail,
   CAMPAIGN_EMAIL_QUEUE,
   CAMPAIGN_START_QUEUE,
-  recordRecipientResult,
+  recordRecipientResultById,
   recoverStuckCampaigns,
   runStepFanOut,
   type CampaignEmailJob,
@@ -68,7 +68,7 @@ interface CampaignEmailDeps extends Pick<ProcessEmailDeps, "sender"> {
  * A Resend 429 pauses the queue for the error's retryAfterMs without using an attempt,
  * until this email's pauses add up to more than MAX_RATE_LIMIT_PAUSED_MS; then it fails. On the last attempt any other error fails the email too,
  * so the step can finish (if even that can't be written, recovery picks it up).
- * Results go to recordRecipientResult.
+ * Results go to recordRecipientResultById.
  */
 export async function processCampaignEmail(
   job: Pick<Job<CampaignEmailJob>, "data" | "id" | "attemptsMade" | "opts"> & { updateData?(data: CampaignEmailJob): Promise<void> },
@@ -87,25 +87,27 @@ export async function processCampaignEmail(
       return { kind: "skipped", reason: skip };
     }
     if (!recipient!.userId || !(await acceptsMarketingEmail(recipient!.userId, db))) {
-      await failEmail(db, data.emailLogId, "Not sent: opted out");
+      await failEmail(db, data, "Not sent: opted out");
       return { kind: "skipped", reason: "opted out" };
     }
 
+    // By the recipient's id (the job's own), not its emailLogId: that is cleared if the user
+    // deletes their account meanwhile, and the recipient would stay "queued" forever.
     const onCampaignResult: ProcessEmailDeps["onCampaignResult"] = async (result) => {
-      await recordRecipientResult(result.emailLogId, result.status, result.errorMessage, db);
+      await recordRecipientResultById(data.campaignRecipientId, result.status, result.errorMessage, db);
     };
     return await processEmailJob(data, { db, sender: deps.sender, jobId: job.id, finalAttempt: isFinalAttempt(job), onCampaignResult });
   } catch (error) {
     if (!(error instanceof EmailRateLimitedError)) {
       if (isFinalAttempt(job) && !(error instanceof UnrecoverableError)) {
-        await failEmail(db, data.emailLogId, `Failed after ${job.attemptsMade + 1} attempts: ${error instanceof Error ? error.message : String(error)}`).catch(() => {});
+        await failEmail(db, data, `Failed after ${job.attemptsMade + 1} attempts: ${error instanceof Error ? error.message : String(error)}`).catch(() => {});
       }
       throw error;
     }
     const pausedMs = (data.rateLimitPausedMs ?? 0) + error.retryAfterMs;
     if (pausedMs > MAX_RATE_LIMIT_PAUSED_MS) {
       const message = `Rate limited by Resend for over ${MAX_RATE_LIMIT_PAUSED_MS / 60_000} minutes: ${error.message}`;
-      await failEmail(db, data.emailLogId, message);
+      await failEmail(db, data, message);
       throw new UnrecoverableError(message);
     }
     await job.updateData?.({ ...data, rateLimitPausedMs: pausedMs });
@@ -114,9 +116,9 @@ export async function processCampaignEmail(
 }
 
 /** The email will not be sent: its EmailLog (while queued) and its recipient fail. */
-async function failEmail(db: PrismaClient, emailLogId: string, message: string): Promise<void> {
-  await db.emailLog.updateMany({ where: { id: emailLogId, status: "queued" }, data: { status: "failed", errorMessage: message } });
-  await recordRecipientResult(emailLogId, "failed", message, db);
+async function failEmail(db: PrismaClient, data: CampaignEmailJob, message: string): Promise<void> {
+  await db.emailLog.updateMany({ where: { id: data.emailLogId, status: "queued" }, data: { status: "failed", errorMessage: message } });
+  await recordRecipientResultById(data.campaignRecipientId, "failed", message, db);
 }
 
 export function campaignEmailConsumer(deps: CampaignEmailDeps = {}): QueueConsumer<CampaignEmailJob, CampaignEmailResult> {
