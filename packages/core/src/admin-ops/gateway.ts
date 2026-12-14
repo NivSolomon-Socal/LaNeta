@@ -6,11 +6,14 @@ export interface OnlineUser {
   socketCount: number;
 }
 
+/**
+ * What every connected user receives. Nothing about the admin who sent it
+ * (laneta-server sent their email as sentBy); that is in the audit row.
+ */
 export interface BroadcastNotification {
   title: string;
   message: string;
   type: string;
-  sentBy: string | null;
 }
 
 /** One `audit:action` event: the AuditLog row it announces (the admin app only refetches the log). */
@@ -58,7 +61,9 @@ export const realtimeAdminGateway: RealtimeAdminGateway = {
   },
   getConnectionCount,
   async broadcastNotification(notification) {
-    emitToAll("notification", { ...notification });
+    // Only these fields, so nothing else a caller passes ever reaches users.
+    const { title, message, type } = notification;
+    emitToAll("notification", { title, message, type });
     // laneta-server: recipientCount = users online when it was sent.
     return Object.keys(await getSocketCountsByUser()).length;
   },

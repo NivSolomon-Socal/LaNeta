@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BroadcastNotification } from "./gateway";
 
 const realtime = vi.hoisted(() => ({
   emitToAdmins: vi.fn(),
@@ -39,9 +40,17 @@ describe("realtimeAdminGateway", () => {
 
   it("a broadcast is the notification event to everyone; it resolves with the users online", async () => {
     realtime.getSocketCountsByUser.mockResolvedValueOnce({ user_a: 3, user_b: 1 });
-    const notification = { title: "Hi", message: "There", type: "info", sentBy: "admin@x.com" };
+    const notification = { title: "Hi", message: "There", type: "info" };
     expect(await realtimeAdminGateway.broadcastNotification(notification)).toBe(2);
     expect(realtime.emitToAll).toHaveBeenCalledWith("notification", notification);
+  });
+
+  it("a broadcast sends only title, message and type, whatever else the caller passes", async () => {
+    realtime.getSocketCountsByUser.mockResolvedValueOnce({});
+    const withExtra = { title: "Hi", message: "There", type: "info", sentBy: "admin@x.com" } as BroadcastNotification;
+    await realtimeAdminGateway.broadcastNotification(withExtra);
+    expect(realtime.emitToAll).toHaveBeenCalledWith("notification", { title: "Hi", message: "There", type: "info" });
+    expect(JSON.stringify(realtime.emitToAll.mock.calls)).not.toContain("admin@x.com");
   });
 
   it("audit:action goes to the admin room, with an ISO createdAt", async () => {
