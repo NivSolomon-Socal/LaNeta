@@ -7,7 +7,7 @@
 | **PR** | [#74](https://github.com/NivSolomon-Socal/LaNeta/pull/74) → `main` |
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-14 |
-| **Last logged commit** | `aecbfb3` email-queue: worker rate from EMAIL_RATE_PER_SEC, default 1 per second |
+| **Last logged commit** | `05e25d9` email-queue: size the rate to Resend's documented limit, pause for retry-after |
 | **Tests** | db 2, redis 40, sports 269, worker 134 (with `TEST_REDIS_URL`), core 417, api 414, all passing (2026-12-14) |
 | **Depends on** | `worker` (#34, merged): the `email` queue and its consumer |
 
@@ -29,6 +29,7 @@ Resend's documentation (checked 2026-12-14, [rate limit](https://resend.com/docs
 - **Why:** the first version assumed Resend allows 2 requests per second per account. The documentation says 10 per second per team, with a `retry-after` header on a 429. **Asked by:** the user ("fix the rate limit management according to the true info from Resend documentation").
 - **Changed:** default `EMAIL_RATE_PER_SEC` 1 → 5; the 429 pause follows `retry-after` (1 s without it, 1–60 s) instead of a fixed 60 s; a rate-limited email in the one-by-one fallback is retried up to 4 times instead of failing. Files: `packages/core/src/email/sender.ts`, `packages/core/src/email-queue/{jobs,processor}.ts`, `apps/worker/src/jobs/email.ts`, tests in `email/retry.test.ts`, `email-queue/processor.test.ts`, `apps/worker/src/jobs/email.test.ts`; architecture doc, `MIGRATION.md`, build-log index.
 - **Tests:** core 411 → 417, worker 133 → 134. `pnpm lint`, `pnpm test` (with `TEST_REDIS_URL`), `pnpm build` ✅.
+- **Commit:** `05e25d9`.
 
 ### 2026-12-14: PR #74 opened
 - **Why:** the user approved opening the PR into `main`. The branch was cut before `comments` merged; it merges into the current `main` without conflicts, and only `apps/worker/src/jobs/email.ts` (changed here) used the removed `EMAIL_WORKER_LIMITER`.
@@ -51,6 +52,9 @@ Resend's documentation (checked 2026-12-14, [rate limit](https://resend.com/docs
 | Commit | Subject |
 |---|---|
 | `aecbfb3` | email-queue: worker rate from EMAIL_RATE_PER_SEC, default 1 per second |
+| `20400c8` | email-queue-rate: build log, architecture and tracker |
+| `d6fe78b` | email-queue-rate: build log and tracker - PR open |
+| `05e25d9` | email-queue: size the rate to Resend's documented limit, pause for retry-after |
 
 ## Verification
 2026-12-14, after the Resend-limits change: `pnpm lint` ✅; `TEST_REDIS_URL=redis://localhost:6379/15 pnpm test`: db 2, redis 40, sports 269, worker 134, core 417, api 414 ✅; `pnpm build` ✅.
