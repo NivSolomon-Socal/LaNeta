@@ -17,8 +17,8 @@ import {
   validateFromEmail,
   validateFutureDate,
   validateStepBody,
+  validateCampaignForUpdate,
   validateTestEmail,
-  HTML_SCRIPT_REGEX,
   type StepFields,
 } from "./validation";
 
@@ -42,6 +42,13 @@ const conflict = (error: string): Conflict => ({ status: "conflict", error });
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 
+/** Most rows a ?format=csv export holds (the whole filtered list, not the page). */
+export const CSV_MAX_ROWS = 100_000;
+
+/** Paging of a list: the requested page, or every row (up to CSV_MAX_ROWS) for a CSV export. */
+const listWindow = (page: number, limit: number, csv: boolean): { skip: number; take: number } =>
+  csv ? { skip: 0, take: CSV_MAX_ROWS } : { skip: (page - 1) * limit, take: limit };
+
 /** The sender and schedule checks every create and edit shares; null when fine. */
 function checkSendFields(fields: { fromEmail?: string | null; scheduledFor?: Date | null }): string | null {
   return validateFromEmail(fields.fromEmail, getEmailConfig().from) ?? validateFutureDate(fields.scheduledFor);
@@ -56,9 +63,10 @@ const changed = (what: string) => conflict(`The ${what} changed status while sav
 /**
  * GET /api/admin/campaigns. Filters: status (list), search (name), createdById,
  * from/to/days (created), sentFrom/sentTo (startedAt); sortBy createdAt, startedAt,
- * completedAt, name, status; page, limit (1-100, default 20).
+ * completedAt, name, status; page, limit (1-100, default 20). `csv`: every matching
+ * row (up to CSV_MAX_ROWS) instead of the page.
  */
-export async function listCampaigns(params: URLSearchParams, db: PrismaClient = prisma) {
+export async function listCampaigns(params: URLSearchParams, db: PrismaClient = prisma, { csv = false }: { csv?: boolean } = {}) {
   const { page, limit } = parseAdminPaging(params);
   const where: Prisma.CampaignWhereInput = {};
   const statuses = parseList(params, "status", CAMPAIGN_STATUSES);
@@ -76,8 +84,7 @@ export async function listCampaigns(params: URLSearchParams, db: PrismaClient = 
     db.campaign.findMany({
       where,
       orderBy: parseSort(params, ["createdAt", "startedAt", "completedAt", "name", "status"] as const, "createdAt"),
-      skip: (page - 1) * limit,
-      take: limit,
+      ...listWindow(page, limit, csv),
       include: { createdBy: CREATOR },
     }),
     db.campaign.count({ where }),
@@ -168,6 +175,18 @@ export function listCampaignTemplates() {
   });
 }
 
+/** The optional fields of a from-template body must have the right type (else Prisma fails: 500). */
+function fromTemplateTypeProblem(body: Record<string, unknown>): string | null {
+  for (const key of ["audienceType", "subject", "fromName"] as const) {
+    if (body[key] != null && typeof body[key] !== "string") return `${key} must be a string`;
+  }
+  if (body.fromEmail != null && typeof body.fromEmail !== "string") return "fromEmail must be a string or null";
+  for (const key of ["audienceConfig", "staticParams"] as const) {
+    if (body[key] != null && !isObject(body[key])) return `${key} must be an object`;
+  }
+  return null;
+}
+
 /**
  * POST /api/admin/campaigns/from-template { templateType, name, audienceType?,
  * audienceConfig?, subject?, scheduledFor?, fromName?, fromEmail?, staticParams? }:
@@ -182,7 +201,9 @@ export async function createCampaignFromTemplate(actor: AdminActor, rawBody: unk
   if (typeof templateType !== "string" || !templateType || !getRenderer(templateType)) {
     return invalid(`Unknown templateType: ${templateType}. Available: ${listRenderers().join(", ")}`);
   }
-  if (!body.name || typeof body.name !== "string") return invalid("name is required");
+  if (typeof body.name !== "string" || !body.name.trim()) return invalid("name is required");
+  const typeProblem = fromTemplateTypeProblem(body);
+  if (typeProblem) return invalid(typeProblem);
 
   const rendered = renderForCampaign(templateType);
   const audienceType = (body.audienceType as string) || rendered.defaultAudienceType || "segment";
@@ -292,9 +313,18 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
 
   const { fields: body, error } = sanitizeCampaignBody(rawBody);
   if (error) return invalid(error);
-  if (body.html && HTML_SCRIPT_REGEX.test(body.html)) return invalid("html must not contain <script> tags");
+  const fieldProblem = validateCampaignForUpdate(body);
+  if (fieldProblem) return invalid(fieldProblem);
   const sendProblem = checkSendFields(body);
   if (sendProblem) return invalid(sendProblem);
+  const reschedule = "scheduledFor" in body;
+  if (reschedule) {
+    // scheduledFor is step 1's time: once step 1 ran, setting it would schedule nothing.
+    const step1 = await db.campaignStep.findFirst({ where: { campaignId: id, ordinal: 1 }, select: { status: true } });
+    if (step1 && step1.status !== "draft" && step1.status !== "scheduled") {
+      return conflict(`Cannot change scheduledFor: step 1 is ${step1.status}; schedule the later steps instead`);
+    }
+  }
   if (body.audienceType || body.audienceConfig) {
     // A step that already ran sent to the old audience; the next ones must not switch.
     if (await db.campaignStep.count({ where: { campaignId: id, status: { in: ["sending", "sent", "failed"] } } })) {
@@ -325,15 +355,17 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
   };
   const campaign = await db.$transaction(async (tx) => {
     const { count } = await tx.campaign.updateMany({ where: { id, status: { in: ["draft", "scheduled"] } }, data });
-    if (count === 0) return null;
-    const c = await tx.campaign.findUniqueOrThrow({ where: { id } });
+    if (count === 0) throw new StatusChanged();
     if (Object.keys(stepData).length > 0) {
       // never overwrite a step that is already running
-      await tx.campaignStep.updateMany({ where: { campaignId: id, ordinal: 1, status: { in: ["draft", "scheduled"] } }, data: stepData });
+      const moved = await tx.campaignStep.updateMany({ where: { campaignId: id, ordinal: 1, status: { in: ["draft", "scheduled"] } }, data: stepData });
+      if (reschedule && moved.count === 0) throw new StatusChanged(); // step 1 was sent meanwhile
     }
+    // The campaign's status follows its steps (a new scheduledFor schedules step 1).
+    await rollUpCampaignStatus(id, tx);
     await recordAdminAction(tx, actor, { action: "campaign.update", targetId: id, targetType: "Campaign", details: { fields: Object.keys(body) } });
-    return c;
-  });
+    return tx.campaign.findUniqueOrThrow({ where: { id } });
+  }).catch(onStatusChanged);
   if (!campaign) return changed("campaign");
   return { status: "ok", campaign } as const;
 }
@@ -569,14 +601,20 @@ export async function unscheduleCampaign(actor: AdminActor, id: string, db: Pris
   const existing = await db.campaign.findUnique({ where: { id } });
   if (!existing) return { status: "not_found" } as const;
   if (existing.status !== "scheduled") return conflict(`Cannot unschedule campaign in status ${existing.status}`);
+  // Only step 1's schedule is the campaign's; a later scheduled step is unscheduled on its own.
+  const step1 = await db.campaignStep.findFirst({ where: { campaignId: id, ordinal: 1 }, select: { status: true } });
+  if (step1?.status !== "scheduled") {
+    return conflict(`Step 1 is ${step1?.status ?? "missing"}, not scheduled; unschedule the scheduled step via /steps/:stepId/unschedule`);
+  }
   const campaign = await db.$transaction(async (tx) => {
-    const { count } = await tx.campaign.updateMany({ where: { id, status: "scheduled" }, data: { status: "draft", scheduledFor: null } });
-    if (count === 0) return null;
-    await tx.campaignStep.updateMany({ where: { campaignId: id, ordinal: 1, status: "scheduled" }, data: { status: "draft", scheduledFor: null } });
+    const { count } = await tx.campaignStep.updateMany({ where: { campaignId: id, ordinal: 1, status: "scheduled" }, data: { status: "draft", scheduledFor: null } });
+    if (count === 0) throw new StatusChanged();
+    const updated = await tx.campaign.updateMany({ where: { id, status: "scheduled" }, data: { scheduledFor: null } });
+    if (updated.count === 0) throw new StatusChanged();
     await rollUpCampaignStatus(id, tx);
     await recordAdminAction(tx, actor, { action: "campaign.unschedule", targetId: id, targetType: "Campaign" });
     return tx.campaign.findUniqueOrThrow({ where: { id } });
-  });
+  }).catch(onStatusChanged);
   if (!campaign) return changed("campaign");
   return { status: "ok", campaign } as const;
 }
@@ -588,9 +626,11 @@ export async function unscheduleCampaign(actor: AdminActor, id: string, db: Pris
 /**
  * GET /api/admin/campaigns/:id/recipients. Filters: stepId, status (list), search
  * (email), from/to/days; sortBy createdAt, updatedAt, email, status (default createdAt
- * asc); page, limit (1-200, default 50).
+ * asc); page, limit (1-200, default 50). `csv`: every matching row (up to
+ * CSV_MAX_ROWS) instead of the page. Null when the campaign doesn't exist.
  */
-export async function listCampaignRecipients(campaignId: string, params: URLSearchParams, db: PrismaClient = prisma) {
+export async function listCampaignRecipients(campaignId: string, params: URLSearchParams, db: PrismaClient = prisma, { csv = false }: { csv?: boolean } = {}) {
+  if (!(await db.campaign.findUnique({ where: { id: campaignId }, select: { id: true } }))) return null;
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "", 10) || 1);
   const limit = Math.min(200, Math.max(1, Number.parseInt(params.get("limit") ?? "", 10) || 50));
   const where: Prisma.CampaignRecipientWhereInput = { campaignId };
@@ -611,8 +651,7 @@ export async function listCampaignRecipients(campaignId: string, params: URLSear
     db.campaignRecipient.findMany({
       where,
       orderBy,
-      skip: (page - 1) * limit,
-      take: limit,
+      ...listWindow(page, limit, csv),
       // Not paramsSnapshot: it holds each recipient's personal unsubscribe link.
       select: {
         id: true, campaignId: true, campaignStepId: true, userId: true, email: true, status: true, errorMessage: true,
@@ -625,7 +664,7 @@ export async function listCampaignRecipients(campaignId: string, params: URLSear
   return { page, limit, total, totalPages: Math.ceil(total / limit), items };
 }
 
-type ListedRecipient = Awaited<ReturnType<typeof listCampaignRecipients>>["items"][number];
+type ListedRecipient = NonNullable<Awaited<ReturnType<typeof listCampaignRecipients>>>["items"][number];
 
 const RECIPIENTS_CSV: CsvColumn<ListedRecipient>[] = [
   col("email"), col("status"), col("errorMessage"),
@@ -840,18 +879,20 @@ export async function updateStep(actor: AdminActor, campaignId: string, stepId: 
 
 /**
  * DELETE /api/admin/campaigns/:id/steps/:stepId: only a draft step that no other step
- * follows (laneta-server cut those loose, and they waited forever). The rest are
- * renumbered 1..N.
+ * follows (laneta-server cut those loose, and they waited forever), and never step 1
+ * (it is the campaign's own email: /send and /schedule act on it, and the campaign's
+ * fields mirror it). The rest are renumbered 1..N.
  */
 export async function deleteStep(actor: AdminActor, campaignId: string, stepId: string, db: PrismaClient = prisma) {
   const existing = await db.campaignStep.findFirst({ where: { id: stepId, campaignId } });
   if (!existing) return { status: "not_found" } as const;
+  if (existing.ordinal === 1) return conflict("Step 1 is the campaign's own email and can't be deleted; edit it, reorder the steps, or delete the campaign");
   if (existing.status !== "draft") return conflict(`Cannot delete step in status ${existing.status}`);
   const followers = await db.campaignStep.count({ where: { offsetFromStepId: stepId } });
   if (followers > 0) return conflict(`${followers} step(s) follow this step; change or delete them first`);
 
   const deleted = await db.$transaction(async (tx) => {
-    const { count } = await tx.campaignStep.deleteMany({ where: { id: stepId, status: "draft" } });
+    const { count } = await tx.campaignStep.deleteMany({ where: { id: stepId, status: "draft", ordinal: { not: 1 } } });
     if (count === 0) return false;
     const surviving = await tx.campaignStep.findMany({ where: { campaignId }, orderBy: { ordinal: "asc" }, select: { id: true, ordinal: true } });
     for (const [index, step] of surviving.entries()) {
@@ -874,7 +915,8 @@ export async function deleteStep(actor: AdminActor, campaignId: string, stepId: 
  * POST /api/admin/campaigns/:id/steps/reorder { stepIds }: every step, in the new
  * order. Refused once a step has started, and when a relative step would come before
  * the step it follows. Step 1 must be absolute (the campaign's own fields, /send and
- * /schedule act on step 1).
+ * /schedule act on step 1); the campaign's send fields and scheduledFor are copied
+ * from the new step 1.
  */
 export async function reorderSteps(actor: AdminActor, campaignId: string, rawBody: unknown, db: PrismaClient = prisma) {
   const stepIds = bodyObject(rawBody).stepIds;
@@ -903,6 +945,16 @@ export async function reorderSteps(actor: AdminActor, campaignId: string, rawBod
     // Two phases to dodge the (campaignId, ordinal) unique: negative first, then the real ordinals.
     for (const [index, id] of (stepIds as string[]).entries()) await tx.campaignStep.update({ where: { id }, data: { ordinal: -(index + 1) } });
     for (const [index, id] of (stepIds as string[]).entries()) await tx.campaignStep.update({ where: { id }, data: { ordinal: index + 1 } });
+    // The campaign's fields mirror step 1 (list, preview, PATCH): copy the new step 1's.
+    const first = await tx.campaignStep.findUniqueOrThrow({ where: { id: (stepIds as string[])[0]! } });
+    await tx.campaign.update({
+      where: { id: campaignId },
+      data: {
+        subject: first.subject, fromName: first.fromName, fromEmail: first.fromEmail, html: first.html,
+        variables: json(first.variables), staticParams: json(first.staticParams), scheduledFor: first.scheduledFor,
+      },
+    });
+    await rollUpCampaignStatus(campaignId, tx);
     await recordAdminAction(tx, actor, { action: "campaign_step.reorder", targetId: campaignId, targetType: "Campaign", details: { stepIds: stepIds as string[] } });
     return true;
   });

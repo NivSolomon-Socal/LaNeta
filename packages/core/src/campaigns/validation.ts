@@ -1,11 +1,33 @@
-import { isValidEmail, validateAudienceConfig, validateStepFilter, AUDIENCE_TYPES, type AudienceConfig } from "./audience";
+import { isValidEmail, isValidSenderEmail, validateAudienceConfig, validateStepFilter, AUDIENCE_TYPES, type AudienceConfig } from "./audience";
 import { emailDomain, senderAddress } from "./templates";
 
 // Request-body rules of the campaign routes, from laneta-server routes/adminCampaigns.js
 // (sanitizeCampaignBody, validateForCreate, sanitizeStepBody, validateStepBody).
 // Every validator returns the first problem as laneta-server's message, or null.
 
-export const HTML_SCRIPT_REGEX = /<script[\s>]/i;
+/**
+ * Active content an email never needs, refused in campaign and step html: script, frame
+ * and object tags, inline event handlers (onerror=, onload=…) and javascript: URLs. Mail
+ * clients strip them anyway; the admin preview would run them. (laneta-server only
+ * checked `<script ` and `<script>`, which `<script/src=…>` gets past.)
+ */
+const UNSAFE_HTML: [RegExp, string][] = [
+  [/<\s*(script|iframe|frame|frameset|object|embed|applet)\b/i, "html must not contain <$1> tags"],
+  [/<[^>]*[\s"'/]on[a-z]+\s*=/i, "html must not contain inline event handlers (on…=)"],
+  [/(href|src|action|formaction|xlink:href)\s*=\s*["']?\s*(javascript|vbscript|data:text\/html)/i, "html must not contain javascript: URLs"],
+];
+
+/** null when the html has no active content, else the problem. */
+export function unsafeHtmlProblem(html: string): string | null {
+  for (const [pattern, message] of UNSAFE_HTML) {
+    const match = pattern.exec(html);
+    if (match) return message.replace("$1", (match[1] ?? "").toLowerCase());
+  }
+  return null;
+}
+
+/** Longest offset of a relative step: one year, in minutes. */
+export const MAX_OFFSET_MINUTES = 525_600;
 export const STEP_TRIGGER_TYPES = ["absolute", "relative_to_previous"] as const;
 export type StepTrigger = (typeof STEP_TRIGGER_TYPES)[number];
 
@@ -15,11 +37,17 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
 /** The body as an object ({} when it is missing or not an object). */
 export const bodyObject = (body: unknown): Record<string, unknown> => (isObject(body) ? body : {});
 
+/** An ISO date-time with its offset: Z or ±hh:mm (without one it would be read in the server's time zone). */
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+
 /** ISO string or Date -> { value }; null, undefined and "" clear it ({ value: null }). */
-export function parseScheduledFor(raw: unknown): { value: Date | null } | { error: string } {
+export function parseScheduledFor(raw: unknown, field = "scheduledFor"): { value: Date | null } | { error: string } {
   if (raw === null || raw === undefined || raw === "") return { value: null };
-  const date = raw instanceof Date ? raw : new Date(raw as string);
-  if (Number.isNaN(date.getTime())) return { error: "scheduledFor must be a valid ISO date or null" };
+  const date = raw instanceof Date ? raw : new Date(typeof raw === "string" ? raw.trim() : (raw as string));
+  if (Number.isNaN(date.getTime())) return { error: `${field} must be a valid ISO date or null` };
+  if (!(raw instanceof Date) && (typeof raw !== "string" || !ISO_WITH_OFFSET.test(raw.trim()))) {
+    return { error: `${field} must be an ISO date-time with a time zone (e.g. 2026-12-15T18:00:00Z) or null` };
+  }
   return { value: date };
 }
 
@@ -57,11 +85,21 @@ export function sanitizeCampaignBody(raw: unknown): { fields: CampaignFields; er
   return { fields };
 }
 
+/** An edit can't empty what a campaign needs to be sent (create requires them). */
+export function validateCampaignForUpdate(body: CampaignFields): string | null {
+  for (const key of ["name", "subject", "html"] as const) {
+    if (key in body && !body[key]?.trim()) return `${key} can't be empty`;
+  }
+  if (body.html) return unsafeHtmlProblem(body.html);
+  return null;
+}
+
 export function validateCampaignForCreate(body: CampaignFields): string | null {
   if (!body.name) return "name is required";
   if (!body.subject) return "subject is required";
   if (!body.html) return "html is required";
-  if (HTML_SCRIPT_REGEX.test(body.html)) return "html must not contain <script> tags";
+  const htmlProblem = unsafeHtmlProblem(body.html);
+  if (htmlProblem) return htmlProblem;
   if (!body.audienceType) return "audienceType is required";
   if (!(AUDIENCE_TYPES as readonly string[]).includes(body.audienceType)) return "audienceType must be segment, filter, or email_list";
   return validateAudienceConfig(body.audienceType, body.audienceConfig ?? {});
@@ -113,7 +151,17 @@ export function validateStepBody(
   body: StepFields,
   ctx: { existingStepId?: string; allSteps: { id: string; ordinal: number }[] },
 ): string | null {
-  if (body.html && HTML_SCRIPT_REGEX.test(body.html)) return "html must not contain <script> tags";
+  for (const key of ["subject", "html"] as const) {
+    if (key in body && !body[key]?.trim()) return `${key} can't be empty`;
+  }
+  if (body.html) {
+    const htmlProblem = unsafeHtmlProblem(body.html);
+    if (htmlProblem) return htmlProblem;
+  }
+  // (<= 0 keeps laneta-server's message below.)
+  if (body.offsetMinutes != null && body.offsetMinutes > 0 && (!Number.isInteger(body.offsetMinutes) || body.offsetMinutes > MAX_OFFSET_MINUTES)) {
+    return `offsetMinutes must be a whole number of minutes from 1 to ${MAX_OFFSET_MINUTES}`;
+  }
   if (body.audienceFilter) {
     const problem = validateStepFilter(body.audienceFilter);
     if (problem) return problem;
@@ -150,7 +198,7 @@ export function validateTestEmail(email: unknown): string | null {
  */
 export function validateFromEmail(fromEmail: string | null | undefined, defaultFrom: string): string | null {
   if (!fromEmail) return null;
-  if (!isValidEmail(fromEmail)) return "fromEmail is not a valid email address";
+  if (!isValidSenderEmail(fromEmail)) return "fromEmail is not a valid email address";
   const allowed = emailDomain(senderAddress(defaultFrom));
   if (allowed && emailDomain(fromEmail) !== allowed) return `fromEmail must use the sending domain @${allowed}`;
   return null;

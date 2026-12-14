@@ -25,7 +25,10 @@ const isUnique = (error: unknown) => error instanceof Prisma.PrismaClientKnownRe
  * (default false: archived ones are hidden), from/to/days (created); sortBy
  * createdAt, updatedAt, name (default name asc); page, limit (1-100, default 50).
  */
-export async function listSegments(params: URLSearchParams, db: PrismaClient = prisma) {
+/** Most rows a ?format=csv export of the saved segments holds. */
+export const SEGMENTS_CSV_MAX_ROWS = 10_000;
+
+export async function listSegments(params: URLSearchParams, db: PrismaClient = prisma, { csv = false }: { csv?: boolean } = {}) {
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "", 10) || 1);
   const limit = Math.min(100, Math.max(1, Number.parseInt(params.get("limit") ?? "", 10) || 50));
   const where: Prisma.SegmentWhereInput = { isArchived: parseBool(params.get("isArchived")) ?? false };
@@ -43,8 +46,9 @@ export async function listSegments(params: URLSearchParams, db: PrismaClient = p
     db.segment.findMany({
       where,
       orderBy: { [field]: dir },
-      skip: (page - 1) * limit,
-      take: limit,
+      // A CSV export holds every matching segment, not the page.
+      skip: csv ? 0 : (page - 1) * limit,
+      take: csv ? SEGMENTS_CSV_MAX_ROWS : limit,
       include: { createdBy: CREATOR },
     }),
     db.segment.count({ where }),

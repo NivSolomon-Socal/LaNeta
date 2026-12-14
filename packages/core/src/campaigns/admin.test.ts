@@ -411,11 +411,22 @@ describe("steps", () => {
       [{ html: "h" }, "subject is required"],
       [{ subject: "s" }, "html is required"],
       [{ subject: "s", html: "<script>" }, "html must not contain <script> tags"],
+      // Active content the old `<script[\s>]` check let through.
+      [{ subject: "s", html: "<script/src=//x.example>" }, "html must not contain <script> tags"],
+      [{ subject: "s", html: '<img src=x onerror="alert(1)">' }, "html must not contain inline event handlers (on…=)"],
+      [{ subject: "s", html: "<IFRAME srcdoc=x>" }, "html must not contain <iframe> tags"],
+      [{ subject: "s", html: '<a href=" javascript:alert(1)">x</a>' }, "html must not contain javascript: URLs"],
+      [{ subject: "", html: "h" }, "subject is required"],
       [{ subject: "s", html: "h", scheduledFor: "bad" }, "scheduledFor must be a valid ISO date or null"],
+      // Without a time zone it would be read in the server's.
+      [{ subject: "s", html: "h", scheduledFor: "2099-01-01T10:00" }, "scheduledFor must be an ISO date-time with a time zone (e.g. 2026-12-15T18:00:00Z) or null"],
       [{ subject: "s", html: "h", audienceFilter: { language: 1 } }, "language must be a string"],
       [{ subject: "s", html: "h", triggerType: "weekly" }, "triggerType must be one of: absolute, relative_to_previous"],
       [rel, "relative_to_previous requires offsetFromStepId"],
       [{ ...rel, offsetFromStepId: step1!.id, offsetMinutes: 0 }, "relative_to_previous requires offsetMinutes > 0"],
+      // Not an Int (or past a year): Prisma would fail with a 500.
+      [{ ...rel, offsetFromStepId: step1!.id, offsetMinutes: 1.5 }, "offsetMinutes must be a whole number of minutes from 1 to 525600"],
+      [{ ...rel, offsetFromStepId: step1!.id, offsetMinutes: 1e10 }, "offsetMinutes must be a whole number of minutes from 1 to 525600"],
       [{ ...rel, offsetFromStepId: NOBODY, offsetMinutes: 5 }, `offsetFromStepId ${NOBODY} not found in this campaign`],
       [{ subject: "s", html: "h", offsetFromStepId: step1!.id, triggerType: "absolute" }, "offsetFromStepId is only valid when triggerType=relative_to_previous"],
     ];
@@ -615,16 +626,22 @@ describe("recipients and stats views", () => {
     await sendAndFanOut(actor, campaign.id);
     await db.campaignRecipient.create({ data: { campaignId: campaign.id, email: `zeta-${fx.token}@example.com`, status: "failed", errorMessage: "bad" } });
 
-    const all = await listCampaignRecipients(campaign.id, new URLSearchParams(), db);
+    const list = async (query = "", opts: { csv?: boolean } = {}) => (await listCampaignRecipients(campaign.id, new URLSearchParams(query), db, opts))!;
+    const all = await list();
     expect(all).toMatchObject({ total: 2, page: 1, limit: 50, totalPages: 1 });
     expect(all.items[0]!.emailLog).toMatchObject({ status: "queued" });
     expect(all.items[0]).not.toHaveProperty("paramsSnapshot"); // holds the personal unsubscribe link
-    expect((await listCampaignRecipients(campaign.id, new URLSearchParams("status=failed"), db)).items.map((r) => r.errorMessage)).toEqual(["bad"]);
-    expect((await listCampaignRecipients(campaign.id, new URLSearchParams("search=ZETA"), db)).total).toBe(1);
-    expect((await listCampaignRecipients(campaign.id, new URLSearchParams("sortBy=email&sortDir=desc&limit=1"), db)).items[0]!.email).toContain("zeta");
+    expect((await list("status=failed")).items.map((r) => r.errorMessage)).toEqual(["bad"]);
+    expect((await list("search=ZETA")).total).toBe(1);
+    expect((await list("sortBy=email&sortDir=desc&limit=1")).items[0]!.email).toContain("zeta");
     const [step] = await listSteps(campaign.id, db);
-    expect((await listCampaignRecipients(campaign.id, new URLSearchParams(`stepId=${step!.id}`), db)).total).toBe(1);
-    expect((await listCampaignRecipients(campaign.id, new URLSearchParams("limit=9999"), db)).limit).toBe(200);
+    expect((await list(`stepId=${step!.id}`)).total).toBe(1);
+    expect((await list("limit=9999")).limit).toBe(200);
+    // A CSV export holds every matching row, not the page.
+    expect((await list("limit=1")).items).toHaveLength(1);
+    expect((await list("limit=1", { csv: true })).items).toHaveLength(2);
+    // An unknown campaign is not an empty list.
+    expect(await listCampaignRecipients("no-such-campaign", new URLSearchParams(), db)).toBeNull();
 
     const csv = campaignRecipientsCsv(all.items).split("\n");
     expect(csv[0]).toBe("email,status,errorMessage,sentAt,deliveredAt,openedAt,clickedAt,createdAt");
@@ -652,3 +669,86 @@ describe("recipients and stats views", () => {
   });
 });
 
+
+describe("second review fixes", () => {
+  it("PATCH scheduledFor moves the campaign's status with step 1, so /unschedule works", async () => {
+    const { actor, campaign } = await newCampaign();
+    const scheduled = await updateCampaign(actor, campaign.id, { scheduledFor: future() }, db);
+    expect(scheduled).toMatchObject({ status: "ok", campaign: { status: "scheduled" } });
+    expect(await unscheduleCampaign(actor, campaign.id, db)).toMatchObject({ status: "ok", campaign: { status: "draft", scheduledFor: null } });
+
+    await updateCampaign(actor, campaign.id, { scheduledFor: future() }, db);
+    expect(await updateCampaign(actor, campaign.id, { scheduledFor: null }, db)).toMatchObject({ status: "ok", campaign: { status: "draft", scheduledFor: null } });
+  });
+
+  it("PATCH scheduledFor is refused once step 1 ran (it would schedule nothing)", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step1] = await listSteps(campaign.id, db);
+    await createStep(actor, campaign.id, { subject: "2", html: "h", scheduledFor: future() }, db);
+    await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "sent" } });
+    expect(await updateCampaign(actor, campaign.id, { scheduledFor: future() }, db)).toEqual({
+      status: "conflict", error: "Cannot change scheduledFor: step 1 is sent; schedule the later steps instead",
+    });
+  });
+
+  it("/unschedule is refused when only a later step is scheduled, instead of a 200 that changes nothing", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step1] = await listSteps(campaign.id, db);
+    await createStep(actor, campaign.id, { subject: "2", html: "h", scheduledFor: future() }, db);
+    await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "sent" } });
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "scheduled" } });
+    expect(await unscheduleCampaign(actor, campaign.id, db)).toEqual({
+      status: "conflict", error: "Step 1 is sent, not scheduled; unschedule the scheduled step via /steps/:stepId/unschedule",
+    });
+    expect((await auditFor(campaign.id)).map((a) => a.action)).not.toContain("campaign.unschedule");
+  });
+
+  it("PATCH can't empty the name, subject or html", async () => {
+    const { actor, campaign } = await newCampaign();
+    expect(await updateCampaign(actor, campaign.id, { subject: "" }, db)).toEqual({ status: "invalid", error: "subject can't be empty" });
+    expect(await updateCampaign(actor, campaign.id, { html: "  " }, db)).toEqual({ status: "invalid", error: "html can't be empty" });
+    expect(await updateCampaign(actor, campaign.id, { name: " " }, db)).toEqual({ status: "invalid", error: "name can't be empty" });
+    expect(await updateCampaign(actor, campaign.id, { html: '<p onclick="x()">hi</p>' }, db)).toEqual({ status: "invalid", error: "html must not contain inline event handlers (on…=)" });
+  });
+
+  it("a fromEmail that would break the From header is refused", async () => {
+    const { actor, campaign } = await newCampaign();
+    const domain = (process.env.EMAIL_FROM ?? "").match(/@([^>\s]+)/)?.[1] ?? "laneta.com";
+    expect(await updateCampaign(actor, campaign.id, { fromEmail: `a>,<b@${domain}` }, db)).toEqual({ status: "invalid", error: "fromEmail is not a valid email address" });
+  });
+
+  it("step 1 can't be deleted (the campaign's own email; a step-less campaign can't be sent)", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step1] = await listSteps(campaign.id, db);
+    expect(await deleteStep(actor, campaign.id, step1!.id, db)).toEqual({
+      status: "conflict", error: "Step 1 is the campaign's own email and can't be deleted; edit it, reorder the steps, or delete the campaign",
+    });
+    expect(await listSteps(campaign.id, db)).toHaveLength(1);
+  });
+
+  it("reorder copies the new step 1's send fields and time onto the campaign", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [s1] = await listSteps(campaign.id, db);
+    const runAt = future();
+    const s2 = (await createStep(actor, campaign.id, { subject: "Second", html: "<p>2</p>", scheduledFor: runAt }, db)) as { step: { id: string } };
+    expect(await reorderSteps(actor, campaign.id, { stepIds: [s2.step.id, s1!.id] }, db)).toEqual({ status: "ok" });
+    expect(await getCampaign(campaign.id, db)).toMatchObject({ subject: "Second", html: "<p>2</p>", scheduledFor: new Date(runAt), status: "scheduled" });
+  });
+
+  it("from-template refuses wrongly typed fields (400, not a 500 with Prisma's message)", async () => {
+    const { actor } = await fx.makeAdmin();
+    const body = { templateType: "rewards_program", name: "x" };
+    expect(await createCampaignFromTemplate(actor, { ...body, name: "  " }, db)).toEqual({ status: "invalid", error: "name is required" });
+    expect(await createCampaignFromTemplate(actor, { ...body, fromName: {} }, db)).toEqual({ status: "invalid", error: "fromName must be a string" });
+    expect(await createCampaignFromTemplate(actor, { ...body, staticParams: "x" }, db)).toEqual({ status: "invalid", error: "staticParams must be an object" });
+    expect(await createCampaignFromTemplate(actor, { ...body, audienceConfig: [1] }, db)).toEqual({ status: "invalid", error: "audienceConfig must be an object" });
+  });
+
+  it("list CSV holds every matching campaign, not the page", async () => {
+    await newCampaign();
+    await newCampaign();
+    const params = new URLSearchParams(`search=${fx.token}&limit=1`);
+    expect((await listCampaigns(params, db)).items).toHaveLength(1);
+    expect((await listCampaigns(params, db, { csv: true })).items).toHaveLength(2);
+  });
+});
