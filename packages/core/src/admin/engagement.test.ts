@@ -4,6 +4,7 @@ import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
   BOUNCE_RATE_THRESHOLD,
+  ENGAGEMENT_SEGMENTS,
   checkDeliverabilityRates,
   classifyEngagement,
   COMPLAINT_RATE_THRESHOLD,
@@ -17,6 +18,7 @@ import {
   getUserIdsBySegment,
   isEngagementSegment,
   listEngagementUsers,
+  segmentWhere,
   suppressDeadUsers,
 } from "./engagement";
 import { listUsers } from "./users";
@@ -62,6 +64,73 @@ describe("classifyEngagement", () => {
     expect(classifyEngagement({ total: 2, ...none, lastOpened: ago(5), lastDelivered: ago(1) }, now)).toBe("cooling");
     expect(classifyEngagement({ total: 2, ...none, lastDelivered: ago(5) }, now)).toBe("dead");
     expect(classifyEngagement({ total: 1, ...none }, now)).toBe("dead");
+  });
+});
+
+describe("segmentWhere", () => {
+  it("puts every user in the segment classifyEngagement gives them, and in no other", async () => {
+    const t = token();
+    type Mail = { status?: EmailStatus; openedAt?: Date; clickedAt?: Date; deliveredAt?: Date; createdAt?: Date };
+    const cases: Record<string, Mail[]> = {
+      noEmails: [],
+      onlyOldEmails: [{ deliveredAt: ago(9), createdAt: ago(9) }],
+      oldEmailOpenedRecently: [{ openedAt: ago(1), deliveredAt: ago(9), createdAt: ago(9) }],
+      opened: [{ openedAt: ago(2.9), deliveredAt: ago(4), createdAt: ago(4) }],
+      clickedOnly: [{ clickedAt: ago(1), deliveredAt: ago(5), createdAt: ago(5) }],
+      openedTooLongAgo: [{ openedAt: ago(3.1), deliveredAt: ago(6), createdAt: ago(6) }],
+      deliveredRecently: [{ deliveredAt: ago(2.9), createdAt: ago(2.9) }],
+      openedOldDeliveredNew: [
+        { openedAt: ago(5), deliveredAt: ago(6), createdAt: ago(6) },
+        { deliveredAt: ago(1), createdAt: ago(1) },
+      ],
+      deliveredTooLongAgo: [{ deliveredAt: ago(3.1), createdAt: ago(3.1) }],
+      neverDelivered: [{ status: "queued", createdAt: ago(1) }],
+      bouncedOnly: [{ status: "bounced", createdAt: ago(2) }],
+    };
+    const users: Record<string, string> = {};
+    for (const [name, mails] of Object.entries(cases)) {
+      const user = await makeUser(t);
+      users[name] = user.id;
+      for (const mail of mails) await db.emailLog.create({ data: { userId: user.id, subject: "s", status: mail.status ?? "delivered", ...mail } });
+    }
+
+    const now = new Date();
+    const ids = Object.values(users);
+    const matched = Object.fromEntries(
+      await Promise.all(
+        ENGAGEMENT_SEGMENTS.map(async (segment) => [
+          segment,
+          (await db.user.findMany({ where: { AND: [{ id: { in: ids } }, segmentWhere(segment, now)] }, select: { id: true } })).map((u) => u.id),
+        ]),
+      ),
+    ) as Record<string, string[]>;
+
+    const expected: Record<string, string> = {
+      noEmails: "active",
+      onlyOldEmails: "active",
+      oldEmailOpenedRecently: "active",
+      opened: "active",
+      clickedOnly: "active",
+      openedTooLongAgo: "dead",
+      deliveredRecently: "cooling",
+      openedOldDeliveredNew: "cooling",
+      deliveredTooLongAgo: "dead",
+      neverDelivered: "dead",
+      bouncedOnly: "dead",
+    };
+    for (const [name, id] of Object.entries(users)) {
+      const single = await getEngagementSegment(id, db);
+      expect(single, name).toBe(expected[name]);
+      const inSegments = ENGAGEMENT_SEGMENTS.filter((segment) => matched[segment]!.includes(id));
+      expect(inSegments, name).toEqual([single]);
+    }
+  });
+
+  it("never includes deleted users", async () => {
+    const user = await makeUser(token(), undefined, true);
+    for (const segment of ENGAGEMENT_SEGMENTS) {
+      expect(await db.user.count({ where: { AND: [{ id: user.id }, segmentWhere(segment)] } })).toBe(0);
+    }
   });
 });
 

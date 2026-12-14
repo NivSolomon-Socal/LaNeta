@@ -22,6 +22,7 @@ export {
   classifyEngagement,
   getUserIdsBySegment,
   getSegmentUserIds,
+  segmentWhere,
   getEngagementSegment,
   suppressDeadUsers,
   suppressConsecutiveUnopenedUsers,

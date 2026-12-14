@@ -33,70 +33,73 @@ export function classifyEngagement(
   return "dead";
 }
 
-/** One CTE over every ACTIVE user (deleted users are never in a segment). */
-async function classifyAllUsers(db: PrismaClient): Promise<{ id: string; segment: EngagementSegment }[]> {
-  return db.$queryRaw<{ id: string; segment: EngagementSegment }[]>`
-    WITH engagement AS (
-      SELECT
-        u.id,
-        MAX(e."openedAt")    AS last_opened,
-        MAX(e."clickedAt")   AS last_clicked,
-        MAX(e."deliveredAt") AS last_delivered,
-        COUNT(e.id)          AS total_emails
-      FROM "User" u
-      LEFT JOIN "EmailLog" e
-        ON e."userId" = u.id
-        AND e."createdAt" >= NOW() - INTERVAL '7 days'
-      WHERE u."status" = 'ACTIVE'
-      GROUP BY u.id
-    )
-    SELECT id,
-      CASE
-        WHEN total_emails = 0 THEN 'active'
-        WHEN GREATEST(
-          COALESCE(last_opened,  '1970-01-01'::timestamp),
-          COALESCE(last_clicked, '1970-01-01'::timestamp)
-        ) >= NOW() - INTERVAL '3 days' THEN 'active'
-        WHEN last_delivered >= NOW() - INTERVAL '3 days' THEN 'cooling'
-        ELSE 'dead'
-      END AS segment
-    FROM engagement
-  `;
+/**
+ * The Prisma filter for the ACTIVE users in one segment (deleted users are never in a
+ * segment), the rules of classifyEngagement on the emails of the last 7 days:
+ * - active: no email, or one opened or clicked in the last 3 days;
+ * - cooling: not active, and one delivered in the last 3 days;
+ * - dead: the rest (emails, none engaged with or delivered in the last 3 days).
+ * Postgres does the work (EXISTS subqueries on EmailLog(userId, createdAt)), so it
+ * stacks with other user filters, paging and counts without loading ids into Node.
+ */
+export function segmentWhere(segment: EngagementSegment, now = new Date()): Prisma.UserWhereInput {
+  const since7 = new Date(now.getTime() - 7 * DAY_MS);
+  const since3 = new Date(now.getTime() - 3 * DAY_MS);
+  const recent: Prisma.EmailLogWhereInput = { createdAt: { gte: since7 } };
+  const engaged: Prisma.EmailLogWhereInput = { ...recent, OR: [{ openedAt: { gte: since3 } }, { clickedAt: { gte: since3 } }] };
+  const delivered: Prisma.EmailLogWhereInput = { ...recent, deliveredAt: { gte: since3 } };
+  switch (segment) {
+    case "active":
+      return { status: "ACTIVE", OR: [{ emailLogs: { none: recent } }, { emailLogs: { some: engaged } }] };
+    case "cooling":
+      return { status: "ACTIVE", AND: [{ emailLogs: { some: delivered } }, { emailLogs: { none: engaged } }] };
+    case "dead":
+      return {
+        status: "ACTIVE",
+        AND: [{ emailLogs: { some: recent } }, { emailLogs: { none: engaged } }, { emailLogs: { none: delivered } }],
+      };
+  }
 }
 
 /** Ids of the active users in one segment. */
 export async function getUserIdsBySegment(segment: EngagementSegment, db: PrismaClient = prisma): Promise<string[]> {
-  const rows = await classifyAllUsers(db);
-  return rows.filter((r) => r.segment === segment).map((r) => r.id);
+  const rows = await db.user.findMany({ where: segmentWhere(segment), select: { id: true } });
+  return rows.map((r) => r.id);
 }
 
-/** User counts and ids per segment from one query. */
+/** Ids per segment (one query each, with the same `now`). */
 export async function getSegmentUserIds(db: PrismaClient = prisma): Promise<Record<EngagementSegment, string[]>> {
-  const result: Record<EngagementSegment, string[]> = { active: [], cooling: [], dead: [] };
-  for (const row of await classifyAllUsers(db)) result[row.segment].push(row.id);
-  return result;
+  const now = new Date();
+  const [active, cooling, dead] = await Promise.all(
+    ENGAGEMENT_SEGMENTS.map(async (segment) =>
+      (await db.user.findMany({ where: segmentWhere(segment, now), select: { id: true } })).map((r) => r.id),
+    ),
+  );
+  return { active: active!, cooling: cooling!, dead: dead! };
 }
 
-/** GET /api/admin/segments: users per engagement segment (active users only). */
+/** GET /api/admin/segments: users per engagement segment (active users only). Counts only, no ids. */
 export async function getEngagementCounts(db: PrismaClient = prisma) {
-  const ids = await getSegmentUserIds(db);
-  const { active, cooling, dead } = { active: ids.active.length, cooling: ids.cooling.length, dead: ids.dead.length };
-  return { active, cooling, dead, total: active + cooling + dead };
+  const now = new Date();
+  const [active, cooling, dead] = await Promise.all(ENGAGEMENT_SEGMENTS.map((segment) => db.user.count({ where: segmentWhere(segment, now) })));
+  return { active: active!, cooling: cooling!, dead: dead!, total: active! + cooling! + dead! };
 }
 
 /** GET /api/admin/segments/:segment (active|cooling|dead): its users, newest first; search, page, limit (1-100, default 20). */
 export async function listEngagementUsers(segment: EngagementSegment, params: URLSearchParams, db: PrismaClient = prisma) {
   const { page, limit } = parseAdminPaging(params);
-  const ids = (await getSegmentUserIds(db))[segment];
-  const where: Prisma.UserWhereInput = { id: { in: ids } };
+  const and: Prisma.UserWhereInput[] = [segmentWhere(segment)];
   const search = params.get("search");
   if (search) {
-    where.OR = [
-      { email: { contains: search, mode: "insensitive" } },
-      { firstName: { contains: search, mode: "insensitive" } },
-      { lastName: { contains: search, mode: "insensitive" } },
-    ];
+    and.push({
+      OR: [
+        { email: { contains: search, mode: "insensitive" } },
+        { firstName: { contains: search, mode: "insensitive" } },
+        { lastName: { contains: search, mode: "insensitive" } },
+      ],
+    });
   }
+  const where: Prisma.UserWhereInput = { AND: and };
   const [users, total] = await Promise.all([
     db.user.findMany({
       where,
@@ -132,12 +135,9 @@ export async function getEngagementSegment(userId: string, db: PrismaClient = pr
  * (email.suppress) is written in the same transaction, also when the count is 0.
  */
 export async function suppressDeadUsers(actor: AdminActor, db: PrismaClient = prisma): Promise<number> {
-  const deadIds = await getUserIdsBySegment("dead", db);
   return db.$transaction(async (tx) => {
-    const { count } =
-      deadIds.length === 0
-        ? { count: 0 }
-        : await tx.userPreferences.updateMany({ where: { userId: { in: deadIds }, alerts: true }, data: { alerts: false } });
+    // One UPDATE: the dead filter runs in Postgres, no ids pass through Node.
+    const { count } = await tx.userPreferences.updateMany({ where: { alerts: true, user: segmentWhere("dead") }, data: { alerts: false } });
     await recordAdminAction(tx, actor, { action: "email.suppress", details: { suppressed: count } });
     return count;
   });
