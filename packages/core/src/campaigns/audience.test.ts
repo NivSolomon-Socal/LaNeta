@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { getSegmentUserIds } from "../admin/engagement";
-import { buildFilterWhere, engagementSegmentWhere, previewAudience, resolveAudience, resolveStepAudience, validateAudienceConfig, validateStepFilter } from "./audience";
+import { buildFilterWhere, previewAudience, resolveAudience, resolveStepAudience, validateAudienceConfig, validateStepFilter } from "./audience";
 import { createFixture, db } from "./test-support";
 
 const fx = createFixture();
@@ -165,33 +164,21 @@ describe("resolveStepAudience", () => {
   });
 });
 
-describe("engagementSegmentWhere", () => {
-  it("puts each user in the same segment as the admin's engagement classification (no list of ids)", async () => {
+describe("engagement segment audiences", () => {
+  it("are the segment's users who accept marketing email, as a database filter (no list of ids)", async () => {
     const day = 86_400_000;
     const now = Date.now();
-    const log = (userId: string, ageDays: number, extra: object = {}) =>
-      db.emailLog.create({ data: { userId, subject: "s", status: "delivered", createdAt: new Date(now - ageDays * day), ...extra } });
-    const noEmails = await fx.makeUser();
-    const opened = await fx.makeUser();
-    await log(opened.id, 2, { openedAt: new Date(now - 1 * day) });
-    const clicked = await fx.makeUser();
-    await log(clicked.id, 2, { clickedAt: new Date(now - 2 * day) });
+    const delivered = (userId: string) =>
+      db.emailLog.create({ data: { userId, subject: "s", status: "delivered", createdAt: new Date(now - day), deliveredAt: new Date(now - day) } });
     const cooling = await fx.makeUser();
-    await log(cooling.id, 1, { deliveredAt: new Date(now - 1 * day) });
-    await log(cooling.id, 5, { deliveredAt: new Date(now - 5 * day), openedAt: new Date(now - 5 * day) }); // opened, but not lately
-    const dead = await fx.makeUser();
-    await log(dead.id, 5, { deliveredAt: new Date(now - 5 * day) });
-    const oldOnly = await fx.makeUser(); // only emails older than 7 days: "active"
-    await log(oldOnly.id, 10, { deliveredAt: new Date(now - 10 * day) });
-    const mine = [noEmails, opened, clicked, cooling, dead, oldOnly].map((u) => u.id);
+    await delivered(cooling.id);
+    const coolingNoPromotions = await fx.makeUser({ promotions: false });
+    await delivered(coolingNoPromotions.id);
+    const active = await fx.makeUser(); // no emails in 7 days: "active"
+    const mine = new Set([cooling.id, coolingNoPromotions.id, active.id]);
 
-    const classified = await getSegmentUserIds(db);
-    for (const segment of ["active", "cooling", "dead"] as const) {
-      const viaFilter = await db.user.findMany({ where: { AND: [engagementSegmentWhere(segment, now), { id: { in: mine } }] }, select: { id: true } });
-      expect(viaFilter.map((u) => u.id).sort()).toEqual(classified[segment].filter((id) => mine.includes(id)).sort());
-    }
-    expect(classified.active.filter((id) => mine.includes(id)).sort()).toEqual([noEmails.id, opened.id, clicked.id, oldOnly.id].sort());
-    expect(classified.cooling.filter((id) => mine.includes(id))).toEqual([cooling.id]);
-    expect(classified.dead.filter((id) => mine.includes(id))).toEqual([dead.id]);
+    const ids = async (segment: string) => (await resolveAudience("segment", { segment }, db)).map((u) => u.id).filter((id) => mine.has(id));
+    expect(await ids("cooling")).toEqual([cooling.id]);
+    expect(await ids("active")).toEqual([active.id]);
   });
 });

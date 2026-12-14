@@ -1,5 +1,5 @@
 import { prisma, RewardTaskType, Role, SignupMethod, SubscriptionType, type AudienceType, type Prisma, type PrismaClient } from "@laneta/db";
-import type { EngagementSegment } from "../admin/engagement";
+import { segmentWhere } from "../admin/engagement";
 
 // Audience resolution, rewritten from laneta-server services/email/campaignService.js
 // (validateAudienceConfig, buildFilterWhere, resolveAudience, previewAudience,
@@ -14,8 +14,8 @@ import type { EngagementSegment } from "../admin/engagement";
 //   so their result could never be recorded and their step never finished.
 // - An audience is a database filter (audienceWhere), so counts use COUNT and the send
 //   reads users in pages instead of loading everyone into memory. That includes the
-//   engagement segments (engagementSegmentWhere), not a list of their user ids (a list of
-//   100k ids is over Postgres's 65,535 bind parameters per query).
+//   engagement segments (@laneta/core/admin segmentWhere), not a list of their user ids (a
+//   list of 100k ids is over Postgres's 65,535 bind parameters per query).
 // - Filter values outside their enums are refused (laneta-server let the query fail: 500).
 
 const SAMPLE_SIZE = 10;
@@ -170,7 +170,7 @@ export async function audienceWhere(
     const segment = audienceConfig.segment;
     if (segment === "all_subscribers") return { ...MARKETING_AUDIENCE_BASE };
     if (segment !== "active" && segment !== "cooling" && segment !== "dead") return null;
-    return { AND: [MARKETING_AUDIENCE_BASE, engagementSegmentWhere(segment)] };
+    return { AND: [MARKETING_AUDIENCE_BASE, segmentWhere(segment)] };
   }
   if (audienceType === "filter") return buildFilterWhere(audienceConfig.filter);
   if (audienceType === "email_list") {
@@ -178,23 +178,6 @@ export async function audienceWhere(
     return emails.length === 0 ? null : { AND: [MARKETING_AUDIENCE_BASE, { email: { in: emails } }] };
   }
   return null;
-}
-
-/**
- * The users of an engagement segment as a filter, the same rule as
- * @laneta/core/admin classifyEngagement over their emails of the last 7 days: no
- * emails, or an open or click in the last 3 days, is "active"; else a delivery in the
- * last 3 days is "cooling"; else "dead".
- */
-export function engagementSegmentWhere(segment: EngagementSegment, now = Date.now()): Prisma.UserWhereInput {
-  const recent = { createdAt: { gte: new Date(now - 7 * DAY_MS) } };
-  const threeDaysAgo = new Date(now - 3 * DAY_MS);
-  const engaged: Prisma.UserWhereInput = { emailLogs: { some: { ...recent, OR: [{ openedAt: { gte: threeDaysAgo } }, { clickedAt: { gte: threeDaysAgo } }] } } };
-  const delivered: Prisma.UserWhereInput = { emailLogs: { some: { ...recent, deliveredAt: { gte: threeDaysAgo } } } };
-  const hasEmails: Prisma.UserWhereInput = { emailLogs: { some: recent } };
-  if (segment === "active") return { OR: [{ emailLogs: { none: recent } }, engaged] };
-  if (segment === "cooling") return { AND: [hasEmails, { NOT: engaged }, delivered] };
-  return { AND: [hasEmails, { NOT: engaged }, { NOT: delivered }] };
 }
 
 /**
