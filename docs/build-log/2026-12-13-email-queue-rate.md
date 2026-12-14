@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `email-queue-rate` |
-| **PR** | none yet → `main` |
+| **PR** | [#74](https://github.com/NivSolomon-Socal/LaNeta/pull/74) → `main` |
 | **Dates** | started 2026-12-13 |
-| **Last updated** | 2026-12-13 |
+| **Last updated** | 2026-12-14 |
 | **Last logged commit** | `aecbfb3` email-queue: worker rate from EMAIL_RATE_PER_SEC, default 1 per second |
 | **Tests** | db 2, redis 40, sports 269, worker 133 (with `TEST_REDIS_URL`), core 411, api 414, all passing (2026-12-13) |
 | **Depends on** | `worker` (#34, merged): the `email` queue and its consumer |
@@ -21,6 +21,9 @@ The `email` queue's worker started up to 4 jobs a second, as laneta-server did. 
 - Throughput: hot-game alerts go out in batches of up to 100 emails per job, so 1 job a second is still up to 100 emails a second for them.
 
 ## Changelog
+### 2026-12-14: PR #74 opened
+- **Why:** the user approved opening the PR into `main`. The branch was cut before `comments` merged; it merges into the current `main` without conflicts, and only `apps/worker/src/jobs/email.ts` (changed here) used the removed `EMAIL_WORKER_LIMITER`.
+
 ### 2026-12-13: first version
 - **Why:** above. **Asked by:** the user ("fix the relevant issues in their branches").
 - **Changed:** `packages/core/src/email-queue/jobs.ts`, `apps/worker/src/jobs/email.ts`, `apps/worker/src/jobs/email.test.ts` (rate tests: default, `2`, `0.5`, invalid, negative); architecture doc (env table, worker jobs), `MIGRATION.md`.
