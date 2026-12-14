@@ -165,18 +165,20 @@ export async function getOnlineUsers(db: PrismaClient = prisma) {
   return { count: online.length, users: rows.map((u) => ({ ...u, socketCount: sockets.get(u.clerkId) ?? 0 })) };
 }
 
-/** POST /notifications/broadcast: audited as notification.broadcast. `recipientCount`: users online when it was sent. */
+/**
+ * POST /notifications/broadcast: audited as notification.broadcast (the admin is the
+ * audit row's adminId; users get only title, message, type). `recipientCount`: users
+ * online when it was sent.
+ */
 export async function broadcastNotification(
   actor: AdminActor,
   input: { title: string; message: string; type?: string },
-  sentBy: string | null,
   db: PrismaClient = prisma,
 ) {
   const recipientCount = await getRealtimeAdminGateway().broadcastNotification({
     title: input.title,
     message: input.message,
     type: input.type || "info",
-    sentBy,
   });
   await recordAdminAction(db, actor, {
     action: "notification.broadcast",

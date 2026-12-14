@@ -61,6 +61,10 @@ describe("parseDateRange", () => {
     expect(parseDateRange("2025-01-01", null)).toEqual({ gte: new Date("2025-01-01") });
     expect(parseDateRange(null, null, "9999")!.gte!.getTime()).toBeGreaterThan(Date.now() - 366 * 86_400_000);
     expect(parseDateRange("nope", "nope")).toBeNull();
+    // a date-only `to` includes that whole day; a full time stays as given
+    expect(parseDateRange(null, "2026-12-15")).toEqual({ lte: new Date("2026-12-15T23:59:59.999Z") });
+    expect(parseDateRange("2026-12-15", "2026-12-15")).toEqual({ gte: new Date("2026-12-15T00:00:00.000Z"), lte: new Date("2026-12-15T23:59:59.999Z") });
+    expect(parseDateRange(null, "2026-12-15T10:00:00Z")).toEqual({ lte: new Date("2026-12-15T10:00:00Z") });
   });
 });
 

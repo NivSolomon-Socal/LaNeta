@@ -7,18 +7,18 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-14, branch `campaign` (stacked on `admin` #68 at `3884c69`; `main` merged in at `107e207`, after `comments` #57; campaigns, saved segments and campaign delivery; review fixes at `54790d6`).
+**Last updated:** 2026-12-14, branch `campaign` (stacked on `admin` #68, merged in at `17ca923`: weekly suppression, engagement segments in Postgres, date-only `to`; `main` merged in at `107e207`, after `comments` #57; campaigns, saved segments and campaign delivery; second review fixes).
 
 ## Summary
 
 | Piece | In the code | Not started (target) |
 |---|---|---|
 | `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, comments (`/api/events/:eventId/comments`, `/api/comments/*`, 7 routes), `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`), `/api/admin/*` (users, stats, audit log, search, email, email templates, segments, campaigns, comment moderation, watchlist, notifications, system health, hot games) | rewards, support, other admin routes, other webhooks; `withErrors` |
-| `packages/db` | Prisma schema (32 models, 25 enums), 34 migrations, subscription and banned-word seeds, test-DB setup | — |
+| `packages/db` | Prisma schema (32 models, 25 enums), 36 migrations, subscription and banned-word seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `comments`, `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist`, `admin`, `email-templates`, `segments`, `campaigns`, `comments-admin`, `admin-ops` | everything else |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
-| `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email`, `campaign-start`, `campaign-email` and `comment-moderation` queue consumers; the `campaign-steps`, `campaign-recovery`, `hot-game-alerts` and `odds-watchlist` cron jobs | the other jobs themselves (digest, Tremendous stuck orders) |
+| `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email`, `campaign-start`, `campaign-email` and `comment-moderation` queue consumers; the `campaign-steps`, `campaign-recovery`, `digest` (weekly suppression and deliverability alert), `hot-game-alerts` and `odds-watchlist` cron jobs | the other jobs themselves (Tremendous stuck orders) |
 | `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
@@ -33,7 +33,7 @@ flowchart TB
       WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers<br/>campaign delivery<br/>hot-game alerts Mon/Thu 09:00]
     end
     subgraph packages
-      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · comments · realtime · watchlist · admin · admin-ops · campaigns · segments]
+      CORE[@laneta/core<br/>users · onboarding · profile · email · email-events · email-queue · hot-games · odds-watchlist · comments · realtime · watchlist · admin · admin-ops · email-templates · comments-admin · campaigns · segments]
       TYPES[@laneta/types<br/>socket events · rooms]
       DB[@laneta/db<br/>Prisma 7.10 · pg adapter]
       REDISPKG[@laneta/redis<br/>ioredis 5.11 · cache · rate limiter]
@@ -172,7 +172,7 @@ All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system h
 | `GET/PUT/DELETE /email-templates/:type`, `GET /email-templates`, `POST /email-templates/:type/reset` | `email-templates` | Overrides cached in-process + Redis `email_template:<type>`, cleared after commit |
 | `/segments` (8 saved-segment routes + engagement counts and lists) | `segments` (saved), `admin` `engagement.ts` (engagement) | `GET /segments` = engagement counts, `?type=custom` = saved segments; `GET /segments/:id` = engagement list or saved segment (added on `campaign`) |
 | `/campaigns` (28 routes: campaigns, steps, preview/test/send/schedule/cancel, recipients, stats) | `campaigns` | Added on `campaign`. `/send` and send-now claim the step and queue its fan-out (`{ recipientsCreated, enqueued }` = audience size); 503 without Redis. Test sends go straight through Resend. Delivery: see Campaign delivery below |
-| `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; the status change keeps the parent's `repliesCount` right (a reply removed or restored moves it by one); banned-word cache shared with the future player comments code |
+| `/comments/{all,reports,flagged,stats}`, `PATCH /comments/:id/status`, `POST/DELETE /comments/ban`, `/banned-words` | `comments-admin` | Prisma direct; the status change keeps the parent's `repliesCount` right (a reply removed or restored moves it by one); banned-word changes clear both this cache and the comment filter's (`@laneta/core/comments`) |
 | `/watchlist/{stats,items}`, `/notifications/{online-users,broadcast}`, `/system/health` | `admin-ops` | `RealtimeAdminGateway`, default `realtimeAdminGateway` on `@laneta/core/realtime` (presence, `notification` to everyone); health: BullMQ email queue counts, `scheduler` in laneta-server's shape with status unknown until the worker publishes it |
 
 **`audit:action`:** `recordAdminAction` announces each AuditLog row to the admin room (`{ id, action, targetType, targetId, adminId, createdAt }`). `withRole` runs every handler inside `withAuditEvents` (AsyncLocalStorage), so the events go out after the handler returns (its transactions committed) and only for a 2xx response; outside a request they go out right away. Hot games list each game with laneta-server's field names too (`event_id`, `league_name`, `sport_code`, `event_start_time`).
@@ -190,7 +190,7 @@ All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system h
 
 **Counters:** the campaign keeps the sum of its steps' `totalRecipients`, `queuedCount`, `failedCount` (render failures included) and the funnel counters.
 
-**Audience:** engagement segments (`active`, `cooling`) are a database filter (`engagementSegmentWhere`, same rule as `classifyEngagement`), not a list of user ids. A fan-out stopped by an undone send (step back to `draft`/`scheduled`) removes the rows it added, so the next send reaches everyone.
+**Audience:** engagement segments (`active`, `cooling`) are a database filter (`admin`'s `segmentWhere`, same rule as `classifyEngagement`) joined with marketing consent, not a list of user ids. A fan-out stopped by an undone send (step back to `draft`/`scheduled`) removes the rows it added, so the next send reaches everyone.
 
 **Status roll-up:** once a step has run, draft steps don't count, so a campaign that has sent never goes back to `draft`; it can't be deleted once an email went out, and its audience can't change after a step ran. Relative steps: unschedule holds them (`draft`), `POST .../schedule` (no `runAt`) re-arms them, and editing a scheduled one re-times it from its parent.
 
@@ -287,7 +287,7 @@ Writes are fire and forget; errors are never cached.
 - `src/client.ts`: `PrismaPg` adapter; one client reused across Next.js hot reloads; the exported `prisma` is a lazy proxy, so importing during a build without `DATABASE_URL` doesn't throw. `createPrismaClient()` for explicit clients.
 - Exports: `.`, `./testing` (test-DB helpers for other workspaces), `./testing/global-setup`.
 - Scripts: `db:generate`, `db:migrate`, `db:deploy`, `db:seed` (subscription rows and 422 banned words, `prisma/seed.ts`; adds missing rows, leaves existing ones alone except retired banned words, which it turns off), `db:studio`.
-- **32 models, 25 enums, 33 migrations.** The first 23 are the old server's migrations, unchanged; then:
+- **32 models, 25 enums, 36 migrations.** The first 23 are the old server's migrations, unchanged; then:
 
 | Migration | Change |
 |---|---|
@@ -301,6 +301,9 @@ Writes are fire and forget; errors are never cached.
 | `20261203160000_add_user_phone_number` | `User.phoneNumber` |
 | `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
 | `20261209120000_remove_daily_stats` | Drops `DailyStats` and `TelegramDailyStats` (and their rows): the daily stats snapshots are not part of the new system (user's decision) |
+| `20261213120000_retire_banned_words` | Turns off retired banned words (comments #57) |
+| `20261214000000_campaign_recipient_unique_per_step` | Drops `CampaignRecipient (campaignId, email)` unique (step 2+ skipped everyone); keeps `(campaignStepId, email)`, plus a partial unique for step-less rows |
+| `20261214120000_email_log_user_created_at_index` | Index on `EmailLog (userId, createdAt)` for the engagement segments (`admin`) |
 
 Every query by email must filter on `status`.
 
@@ -350,6 +353,7 @@ Every query by email must filter on `status`.
 | `RESEND_API_KEY` | api, worker | Resend; without it signup emails and queued emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api, worker | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
 | `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |
+| `ALERT_EMAILS` | worker | Recipients of the weekly deliverability alert (bounce >= 3% or complaint >= 0.05% over 7 days), comma-separated; empty: not sent, only logged and the digest run fails. Replaces laneta-server's `ERROR_RECIPIENTS` for this alert |
 | `EMAIL_FROM`, `EMAIL_REPLY_TO` | api, worker | Optional sender overrides |
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api, worker (`CLIENT_URL`: hot-game alert links) | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api, worker (logo) | Optional images in emails |

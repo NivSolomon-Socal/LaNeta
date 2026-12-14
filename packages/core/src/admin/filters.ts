@@ -25,9 +25,13 @@ function parseDate(value: string | null): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
- * from/to (any Date-parsable string; invalid ones ignored). With neither,
- * `days` (1-365) means "the last N days".
+ * from/to (any Date-parsable string; invalid ones ignored). A date-only `to`
+ * (2026-12-15) includes that whole day (UTC), as a date-only `from` starts at its
+ * midnight; laneta-server read it as midnight, leaving the last day out. With
+ * neither, `days` (1-365) means "the last N days".
  */
 export function parseDateRange(
   from: string | null,
@@ -35,7 +39,8 @@ export function parseDateRange(
   days?: string | null,
 ): { gte?: Date; lte?: Date } | null {
   const gte = parseDate(from);
-  const lte = parseDate(to);
+  let lte = parseDate(to);
+  if (lte && DATE_ONLY.test(to!.trim())) lte = new Date(lte.getTime() + 86_400_000 - 1);
   if (gte || lte) return { ...(gte && { gte }), ...(lte && { lte }) };
   if (days != null && days !== "") {
     const n = Math.min(365, Math.max(1, Number.parseInt(days, 10) || 30));

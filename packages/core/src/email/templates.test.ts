@@ -28,6 +28,7 @@ describe("getEmailConfig", () => {
       logoUrl: "https://storage.googleapis.com/mediaai-influencers/logos/favicon.svg",
       founderPhotoUrl: null,
       adminNotifyEmails: [],
+      alertEmails: [],
     });
   });
 
@@ -39,6 +40,12 @@ describe("getEmailConfig", () => {
     expect(config.from).toBe("X <x@example.com>");
     expect(config.adminUrl).toBe("https://admin.example.com");
     expect(config.adminNotifyEmails).toEqual(["a@example.com", "b@example.com"]);
+  });
+
+  it("splits ALERT_EMAILS on commas (no fallback address)", () => {
+    expect(getEmailConfig().alertEmails).toEqual([]);
+    vi.stubEnv("ALERT_EMAILS", "ops@example.com, ,dev@example.com");
+    expect(getEmailConfig().alertEmails).toEqual(["ops@example.com", "dev@example.com"]);
   });
 });
 

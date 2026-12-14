@@ -395,7 +395,11 @@ describe("realtime (no Redis in tests: nobody connected)", () => {
 
     const res = await broadcast.POST(req("/x", { method: "POST", body: { title: "A", message: "B", type: "warning" } }), routeCtx);
     expect(await res.json()).toEqual({ success: true, recipientCount: 5 });
-    expect(sent).toHaveBeenCalledWith({ title: "A", message: "B", type: "warning", sentBy: admin.email });
+    // Users get no admin details; the admin is in the audit row.
+    expect(sent).toHaveBeenCalledWith({ title: "A", message: "B", type: "warning" });
+    expect(JSON.stringify(sent.mock.calls)).not.toContain(admin.email);
+    const audit = await testDb.auditLog.findFirst({ where: { adminId: admin.id, action: "notification.broadcast" }, orderBy: { createdAt: "desc" } });
+    expect(audit).toMatchObject({ adminId: admin.id, details: { title: "A", message: "B", recipientCount: 5 } });
   });
 });
 

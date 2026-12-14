@@ -1,7 +1,7 @@
 import { prisma, type Prisma, type PrismaClient, type Role } from "@laneta/db";
 import { deleteUserByClerkId } from "../users/service";
 import { recordAdminAction, type AdminActor } from "./audit";
-import { ENGAGEMENT_SEGMENTS, getEngagementSegment, getSegmentUserIds } from "./engagement";
+import { ENGAGEMENT_SEGMENTS, getEngagementSegment, segmentWhere } from "./engagement";
 import { toCsv, type CsvColumn } from "./csv";
 import { parseAdminPaging, parseBool, parseDateRange, parseList, parseSort } from "./filters";
 
@@ -85,8 +85,8 @@ export async function listUsers(params: URLSearchParams, db: PrismaClient = pris
 
   const segments = parseList(params, "segment", ENGAGEMENT_SEGMENTS);
   if (segments) {
-    const bySegment = await getSegmentUserIds(db);
-    and.push({ id: { in: segments.flatMap((s) => bySegment[s]) } });
+    const now = new Date();
+    and.push({ OR: segments.map((s) => segmentWhere(s, now)) });
   }
 
   const where = { AND: and };
