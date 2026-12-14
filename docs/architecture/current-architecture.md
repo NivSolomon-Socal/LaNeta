@@ -302,8 +302,8 @@ Writes are fire and forget; errors are never cached.
 | `20261206120000_amount_to_bet_default_100` | `UserPreferences.amountToBet` defaults to 100 |
 | `20261209120000_remove_daily_stats` | Drops `DailyStats` and `TelegramDailyStats` (and their rows): the daily stats snapshots are not part of the new system (user's decision) |
 | `20261213120000_retire_banned_words` | Turns off retired banned words (comments #57) |
-| `20261214000000_campaign_recipient_unique_per_step` | Drops `CampaignRecipient (campaignId, email)` unique (step 2+ skipped everyone); keeps `(campaignStepId, email)`, plus a partial unique for step-less rows |
 | `20261214120000_email_log_user_created_at_index` | Index on `EmailLog (userId, createdAt)` for the engagement segments (`admin`) |
+| `20261214130000_campaign_recipient_unique_per_step` | Drops `CampaignRecipient (campaignId, email)` unique (step 2+ skipped everyone); keeps `(campaignStepId, email)`, plus a partial unique for step-less rows |
 
 Every query by email must filter on `status`.
 
