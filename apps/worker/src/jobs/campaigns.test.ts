@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   bullmqDispatcher,
+  CAMPAIGN_EMAIL_QUEUE,
   createCampaignQueues,
+  recipientJobId,
   sendStep,
   setCampaignDispatcher,
   type CampaignEmailJob,
@@ -12,7 +14,7 @@ import { createUserFromClerk } from "@laneta/core/users";
 import { createPrismaClient, type PrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { createRedisClient, type RedisClient } from "@laneta/redis";
-import { UnrecoverableError } from "bullmq";
+import { UnrecoverableError, Worker } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   campaignEmailConsumer,
@@ -186,5 +188,59 @@ d("campaign delivery", () => {
     expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).status).toBe("queued");
     await expect(processCampaignEmail({ data: job, id: "4", attemptsMade: 2, opts: { attempts: 3 } }, { db, sender })).rejects.toThrow("Internal error");
     expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).status).toBe("failed");
+  });
+
+  it("a user who opted out after the fan-out is not emailed: the recipient fails and the step can finish", async () => {
+    const { job, recipient, log, step } = await queuedRecipient();
+    await db.userPreferences.update({ where: { userId: recipient.userId! }, data: { promotions: false } });
+    const sender: EmailSender = { send: vi.fn() };
+    expect(await processCampaignEmail({ data: job, id: "5", attemptsMade: 0, opts: { attempts: 3 } }, { db, sender })).toEqual({ kind: "skipped", reason: "opted out" });
+    expect(sender.send).not.toHaveBeenCalled();
+    expect(await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).toMatchObject({ status: "failed", errorMessage: "Not sent: opted out" });
+    expect((await db.emailLog.findUniqueOrThrow({ where: { id: log.id } })).status).toBe("failed");
+    expect((await db.campaignStep.findUniqueOrThrow({ where: { id: step.id } })).status).toBe("failed");
+  });
+
+  it("an error on the last attempt (not from Resend) fails the email, so the step doesn't stay sending", async () => {
+    const { job, recipient } = await queuedRecipient();
+    const sender: EmailSender = { send: vi.fn() };
+    const spy = vi.spyOn(db.campaignRecipient, "findUnique").mockRejectedValueOnce(new Error("db hiccup"));
+    try {
+      await expect(processCampaignEmail({ data: job, id: "6", attemptsMade: 0, opts: { attempts: 3 } }, { db, sender })).rejects.toThrow("db hiccup");
+      expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).status).toBe("queued"); // will be retried
+      spy.mockRejectedValueOnce(new Error("db hiccup"));
+      await expect(processCampaignEmail({ data: job, id: "6", attemptsMade: 2, opts: { attempts: 3 } }, { db, sender })).rejects.toThrow("db hiccup");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).toMatchObject({ status: "failed", errorMessage: "Failed after 3 attempts: db hiccup" });
+    expect(sender.send).not.toHaveBeenCalled();
+  });
+
+  it("recovery re-queues a recipient whose job BullMQ kept as failed (a no-op while the job is still waiting)", async () => {
+    const prefix = `test-campaign-${randomUUID()}`;
+    const redis: RedisClient = createRedisClient(url as string, { name: "campaign:test" });
+    const queues = createCampaignQueues(redis, { prefix });
+    const dispatcher = bullmqDispatcher(() => ({ redis, ...queues }));
+    const { job } = await queuedRecipient();
+    const failing = new Worker(CAMPAIGN_EMAIL_QUEUE, async () => { throw new UnrecoverableError("stalled twice"); }, { connection: createRedisClient(url as string, { blocking: true }), prefix });
+    try {
+      await dispatcher.enqueueRecipients([job]);
+      await vi.waitFor(async () => expect(await (await queues.email.getJob(recipientJobId(job.campaignRecipientId)))!.getState()).toBe("failed"), { timeout: 10_000, interval: 100 });
+      await failing.close();
+
+      await dispatcher.enqueueRecipients([job]); // same job id: BullMQ ignores it while the failed job is kept
+      expect(await (await queues.email.getJob(recipientJobId(job.campaignRecipientId)))!.getState()).toBe("failed");
+      await dispatcher.requeueRecipients([job]);
+      expect(await (await queues.email.getJob(recipientJobId(job.campaignRecipientId)))!.getState()).toBe("waiting");
+      await dispatcher.requeueRecipients([job]); // still waiting: left alone
+      expect(await queues.email.getJobCounts("waiting", "failed")).toMatchObject({ waiting: 1, failed: 0 });
+    } finally {
+      await failing.close();
+      await Promise.allSettled([queues.start.obliterate({ force: true }), queues.email.obliterate({ force: true })]);
+      await queues.start.close();
+      await queues.email.close();
+      redis.disconnect();
+    }
   });
 });

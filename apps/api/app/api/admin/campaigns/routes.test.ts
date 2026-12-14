@@ -16,7 +16,7 @@ vi.mock("@laneta/core/email", async (importOriginal) => {
 
 const { runStepFanOut, setCampaignDispatcher } = await import("@laneta/core/campaigns");
 /** No Redis here: the campaign queues only record (removing a job "removes" it). */
-const recordingQueues = { startStep: async () => {}, enqueueRecipients: async () => {}, removeRecipientJobs: async (ids: string[]) => ids.length };
+const recordingQueues = { startStep: async () => {}, enqueueRecipients: async () => {}, requeueRecipients: async () => {}, removeRecipientJobs: async (ids: string[]) => ids.length };
 const campaigns = await import("./route");
 const templates = await import("./templates/list/route");
 const fromTemplate = await import("./from-template/route");
