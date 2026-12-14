@@ -2,8 +2,8 @@ import type { CronJob } from "./cron";
 
 // laneta-server services/scheduler/digestScheduler.js. Only the suppression part of the old
 // digest is left: turn off alerts for dead users, then for users with 5 unopened emails in a
-// row, then check the deliverability rates. The three steps are passed in (they come from the
-// admin / engagement code).
+// row, then check the deliverability rates (a rate over its threshold emails ALERT_EMAILS and
+// fails the run). The three steps are passed in (they come from the admin / engagement code).
 
 /** laneta-server's cron expression: Monday 09:00 (Mexico City time, the runner's default zone). */
 export const DIGEST_SCHEDULE = "0 9 * * 1";

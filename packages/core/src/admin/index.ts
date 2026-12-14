@@ -36,4 +36,10 @@ export {
   type EngagementSegment,
   type DeliverabilityRates,
 } from "./engagement";
+export {
+  sendDeliverabilityAlert,
+  deliverabilityAlertSubject,
+  deliverabilityAlertBody,
+  type DeliverabilityAlertInput,
+} from "./deliverability-alert";
 export { TEST_EMAIL_TYPES, sendTestEmail, getEmailStats, listEmailLogs, emailLogsCsv, type TestEmailResult } from "./email-ops";

@@ -3,6 +3,7 @@ import { recordAdminAction, type AdminActor } from "./audit";
 
 /** The actor of scheduled jobs (apps/worker): no admin and no IP, like internal API key requests. */
 export const SYSTEM_ACTOR: AdminActor = { adminId: null, ipAddress: null };
+import { sendDeliverabilityAlert } from "./deliverability-alert";
 import { parseAdminPaging } from "./filters";
 
 // Rewritten from laneta-server services/email/engagementSegment.js (segments,
@@ -227,12 +228,15 @@ export function evaluateDeliverability(counts: { sent: number; bounced: number; 
 
 /**
  * Bounce and complaint rates of the last 7 days of emails ("sent" = sent, delivered,
- * bounced or complained). Returns them (null when nothing was sent), or throws
- * DeliverabilityAlert when one is at or over its threshold, so the worker's digest
- * run fails and the alert is in its log and lastError (laneta-server sent an error
- * email; the new system has no error mail yet).
+ * bounced or complained). Returns them (null when nothing was sent). When one is at or
+ * over its threshold it emails ALERT_EMAILS (`notify`, default sendDeliverabilityAlert,
+ * as laneta-server's error email did) and then throws DeliverabilityAlert, so the
+ * worker's digest run also fails and the alert is in its log and lastError.
  */
-export async function checkDeliverabilityRates(db: PrismaClient = prisma): Promise<DeliverabilityRates | null> {
+export async function checkDeliverabilityRates(
+  db: PrismaClient = prisma,
+  notify: (alert: { rates: DeliverabilityRates; alerts: string[] }) => Promise<unknown> = sendDeliverabilityAlert,
+): Promise<DeliverabilityRates | null> {
   const [row] = await db.$queryRaw<{ sent: bigint; bounced: bigint; complained: bigint }[]>`
     SELECT
       COUNT(*) FILTER (WHERE status IN ('sent', 'delivered', 'bounced', 'complained')) AS sent,
@@ -243,6 +247,10 @@ export async function checkDeliverabilityRates(db: PrismaClient = prisma): Promi
   `;
   const result = evaluateDeliverability({ sent: Number(row?.sent ?? 0), bounced: Number(row?.bounced ?? 0), complained: Number(row?.complained ?? 0) });
   if (!result) return null;
-  if (result.alerts.length > 0) throw new DeliverabilityAlert(`Email deliverability alert: ${result.alerts.join("; ")}`, result.rates);
+  if (result.alerts.length > 0) {
+    // A failed email must not hide the alert: log it and still throw below.
+    await notify(result).catch((error: unknown) => console.error("[deliverability] alert email failed:", error));
+    throw new DeliverabilityAlert(`Email deliverability alert: ${result.alerts.join("; ")}`, result.rates);
+  }
   return result.rates;
 }

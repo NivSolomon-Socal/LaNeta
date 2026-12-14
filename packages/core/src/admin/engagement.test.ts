@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createPrismaClient, type EmailStatus } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   BOUNCE_RATE_THRESHOLD,
   ENGAGEMENT_SEGMENTS,
@@ -308,7 +308,7 @@ describe("deliverability rates", () => {
   it("checkDeliverabilityRates counts the last 7 days and throws DeliverabilityAlert when a rate is too high", async () => {
     // The table is shared, so compare against the counts it already has.
     const user = await makeUser(token());
-    const before = await checkDeliverabilityRates(db).catch((error: unknown) => (error as DeliverabilityAlert).rates);
+    const before = await checkDeliverabilityRates(db, async () => true).catch((error: unknown) => (error as DeliverabilityAlert).rates);
     const base = before ?? { sent: 0, bounced: 0, complained: 0 };
     // Enough complaints to cross the threshold whatever was there before.
     const extra = Math.max(10, Math.ceil(base.sent * COMPLAINT_RATE_THRESHOLD * 2) + 1);
@@ -319,15 +319,43 @@ describe("deliverability rates", () => {
         { userId: user.id, subject: "s", status: "bounced" as const, createdAt: ago(8) }, // outside the window
       ],
     });
-    const error = await checkDeliverabilityRates(db).then(
+    const notify = vi.fn(async (_alert: unknown) => true);
+    const error = await checkDeliverabilityRates(db, notify).then(
       () => null,
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(DeliverabilityAlert);
+    // The alert email went out once, with the same rates, before the run failed.
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify.mock.calls[0]![0]).toMatchObject({ rates: (error as DeliverabilityAlert).rates, alerts: [expect.stringContaining("Complaint rate")] });
+
+    // A failing email doesn't hide the alert.
+    const failing = vi.fn(async () => { throw new Error("resend down"); });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(checkDeliverabilityRates(db, failing)).rejects.toBeInstanceOf(DeliverabilityAlert);
+    expect(failing).toHaveBeenCalledOnce();
     expect((error as DeliverabilityAlert).message).toContain("Complaint rate");
     // Other test files may write emails at the same time, so at least our rows.
     const rates = (error as DeliverabilityAlert).rates;
     expect(rates.sent).toBeGreaterThanOrEqual(base.sent + extra);
     expect(rates.complained).toBeGreaterThanOrEqual(base.complained + extra);
+  });
+});
+
+describe("checkDeliverabilityRates without an alert", () => {
+  const counts = (sent: number, bounced: number, complained: number) =>
+    ({ $queryRaw: async () => [{ sent: BigInt(sent), bounced: BigInt(bounced), complained: BigInt(complained) }] }) as unknown as typeof db;
+
+  it("sends no email when the rates are under the thresholds, or nothing was sent", async () => {
+    const notify = vi.fn(async (_alert: unknown) => true);
+    expect(await checkDeliverabilityRates(counts(10_000, 100, 1), notify)).toMatchObject({ sent: 10_000, bounceRate: 0.01 });
+    expect(await checkDeliverabilityRates(counts(0, 0, 0), notify)).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("emails and fails at the threshold", async () => {
+    const notify = vi.fn(async (_alert: unknown) => true);
+    await expect(checkDeliverabilityRates(counts(100, 3, 0), notify)).rejects.toThrow("Bounce rate 3.00% exceeds 3% threshold");
+    expect(notify).toHaveBeenCalledOnce();
   });
 });

@@ -330,6 +330,7 @@ Every query by email must filter on `status`.
 | `RESEND_API_KEY` | api, worker | Resend; without it signup emails and queued emails fail and are logged |
 | `UNSUBSCRIBE_SECRET` | api, worker | Signs and checks unsubscribe links; required for user emails and `POST /api/unsubscribe` (no fallback). Must be laneta-server's value so old links keep working |
 | `ADMIN_NOTIFY_EMAILS` | api | New-signup notification recipients, comma-separated; empty: not sent |
+| `ALERT_EMAILS` | worker | Recipients of the weekly deliverability alert (bounce >= 3% or complaint >= 0.05% over 7 days), comma-separated; empty: not sent, only logged and the digest run fails. Replaces laneta-server's `ERROR_RECIPIENTS` for this alert |
 | `EMAIL_FROM`, `EMAIL_REPLY_TO` | api, worker | Optional sender overrides |
 | `CLIENT_URL`, `APP_BASE_URL`, `ADMIN_BASE_URL` | api, worker (`CLIENT_URL`: hot-game alert links) | Optional link bases in emails (`/unsubscribe`, app, admin) |
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api, worker (logo) | Optional images in emails |
