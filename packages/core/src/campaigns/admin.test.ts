@@ -40,7 +40,7 @@ beforeAll(() => {
   process.env.UNSUBSCRIBE_SECRET = "test-unsubscribe-secret";
 });
 /** No Redis in these tests: the queues only record. */
-const recording: CampaignDispatcher = { startStep: async () => {}, enqueueRecipients: async () => {}, removeRecipientJobs: async (ids) => ids.length };
+const recording: CampaignDispatcher = { startStep: async () => {}, enqueueRecipients: async () => {}, requeueRecipients: async () => {}, removeRecipientJobs: async (ids) => ids.length };
 beforeEach(() => setCampaignDispatcher(recording));
 
 /** /send, then what the worker does for it (the fan-out). */
@@ -210,6 +210,29 @@ describe("updateCampaign", () => {
     expect(await updateCampaign(actor, campaign.id, { scheduledFor: "bad" }, db)).toEqual({ status: "invalid", error: "scheduledFor must be a valid ISO date or null" });
     await db.campaign.update({ where: { id: campaign.id }, data: { status: "sent" } });
     expect(await updateCampaign(actor, campaign.id, { name: "x" }, db)).toEqual({ status: "conflict", error: "Cannot edit campaign in status sent" });
+  });
+});
+
+describe("a campaign that started sending", () => {
+  it("can't change its audience", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step] = await listSteps(campaign.id, db);
+    await db.campaignStep.update({ where: { id: step!.id }, data: { status: "sent", completedAt: new Date() } });
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "scheduled" } }); // e.g. a later step is scheduled
+    expect(await updateCampaign(actor, campaign.id, { audienceType: "segment", audienceConfig: { segment: "active" } }, db)).toEqual({
+      status: "conflict", error: "Cannot change the audience after the campaign started sending",
+    });
+    expect(await updateCampaign(actor, campaign.id, { name: "renamed" }, db)).toMatchObject({ status: "ok" });
+  });
+
+  it("can't be deleted once an email went out (its recipients and stats would cascade away)", async () => {
+    const u = await fx.makeUser();
+    const { actor, campaign } = await newCampaign({}, [u.email]);
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "canceled" } });
+    await db.campaignRecipient.create({ data: { campaignId: campaign.id, userId: u.id, email: u.email, status: "delivered" } });
+    expect(await deleteCampaign(actor, campaign.id, db)).toEqual({ status: "conflict", error: "Cannot delete a campaign that has sent emails" });
+    await db.campaignRecipient.updateMany({ where: { campaignId: campaign.id }, data: { status: "failed" } });
+    expect(await deleteCampaign(actor, campaign.id, db)).toEqual({ status: "ok" });
   });
 });
 
@@ -544,11 +567,44 @@ describe("steps", () => {
 
     expect(await unscheduleStep(actor, campaign.id, step1!.id, db)).toMatchObject({ status: "ok", step: { status: "draft", scheduledFor: null } });
     expect(await unscheduleStep(actor, campaign.id, step1!.id, db)).toEqual({ status: "conflict", error: "Cannot unschedule step in status draft" });
-    // a scheduled relative step goes back to waiting and keeps its time
+    // a scheduled relative step is held (draft): nothing would release it from "waiting" again
     await db.campaignStep.update({ where: { id: rel.step.id }, data: { status: "scheduled", scheduledFor: new Date(when) } });
-    expect(await unscheduleStep(actor, campaign.id, rel.step.id, db)).toMatchObject({ step: { status: "waiting", scheduledFor: new Date(when) } });
+    expect(await unscheduleStep(actor, campaign.id, rel.step.id, db)).toMatchObject({ step: { status: "draft", scheduledFor: null } });
+    // re-armed by /schedule (no runAt): its parent hasn't run, so it waits for it again
+    expect(await scheduleStep(actor, campaign.id, rel.step.id, {}, db)).toMatchObject({ status: "ok", step: { status: "waiting", scheduledFor: null } });
     expect(await unscheduleStep(actor, campaign.id, NOBODY, db)).toEqual({ status: "not_found" });
     expect((await auditFor(step1!.id)).map((a) => a.action)).toEqual(["campaign_step.schedule", "campaign_step.unschedule"]);
+  });
+
+  it("a held relative step whose parent was sent: an edit keeps it held, /schedule times it from the parent", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step1] = await listSteps(campaign.id, db);
+    const rel = (await createStep(actor, campaign.id, { subject: "r", html: "h", triggerType: "relative_to_previous", offsetFromStepId: step1!.id, offsetMinutes: 5 }, db)) as { step: { id: string } };
+    const completedAt = new Date(Date.now() - 60_000);
+    await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "sent", completedAt } });
+    await db.campaignStep.update({ where: { id: rel.step.id }, data: { status: "scheduled", scheduledFor: new Date(completedAt.getTime() + 5 * 60_000) } });
+
+    expect(await unscheduleStep(actor, campaign.id, rel.step.id, db)).toMatchObject({ step: { status: "draft" } });
+    // an edit doesn't send it (it used to be re-timed from the old completedAt and go out at once)
+    expect(await updateStep(actor, campaign.id, rel.step.id, { subject: "edited" }, db)).toMatchObject({ status: "ok", step: { status: "draft", scheduledFor: null } });
+    expect(await scheduleStep(actor, campaign.id, rel.step.id, {}, db)).toMatchObject({
+      status: "ok",
+      step: { status: "scheduled", scheduledFor: new Date(completedAt.getTime() + 5 * 60_000) },
+    });
+  });
+
+  it("editing a scheduled relative step re-times it from its (new) offset", async () => {
+    const { actor, campaign } = await newCampaign();
+    const [step1] = await listSteps(campaign.id, db);
+    const rel = (await createStep(actor, campaign.id, { subject: "r", html: "h", triggerType: "relative_to_previous", offsetFromStepId: step1!.id, offsetMinutes: 5 }, db)) as { step: { id: string } };
+    const completedAt = new Date(Date.now() - 60_000);
+    await db.campaignStep.update({ where: { id: step1!.id }, data: { status: "sent", completedAt } });
+    await db.campaignStep.update({ where: { id: rel.step.id }, data: { status: "scheduled", scheduledFor: new Date(completedAt.getTime() + 5 * 60_000) } });
+
+    expect(await updateStep(actor, campaign.id, rel.step.id, { offsetMinutes: 120 }, db)).toMatchObject({
+      status: "ok",
+      step: { status: "scheduled", scheduledFor: new Date(completedAt.getTime() + 120 * 60_000) },
+    });
   });
 });
 

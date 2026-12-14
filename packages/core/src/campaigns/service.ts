@@ -42,6 +42,20 @@ type Db = PrismaClient | Prisma.TransactionClient;
 export const TERMINAL_STEP_STATUSES: readonly CampaignStepStatus[] = ["sent", "failed", "canceled"];
 const OPEN_STEP_STATUSES: CampaignStepStatus[] = ["draft", "waiting", "scheduled", "sending"];
 
+// Row locks are always taken in one order, campaign -> step -> recipients, so a result,
+// a cancel and a fan-out batch on the same step can't deadlock each other.
+
+/** Locks the campaign row until the transaction ends. */
+async function lockCampaign(tx: Db, campaignId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR UPDATE`;
+}
+
+/** Locks the step row until the transaction ends; true while it is "sending". */
+async function lockStepIfSending(tx: Db, stepId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ status: CampaignStepStatus }[]>`SELECT status FROM "CampaignStep" WHERE id = ${stepId} FOR UPDATE`;
+  return rows[0]?.status === "sending";
+}
+
 const asObject = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -164,6 +178,9 @@ export async function enqueueStep(
     if (jobs.size > 0) {
       const list = [...jobs.values()];
       moved = await db.$transaction(async (tx) => {
+        // Lock the step first (lock order: campaign, step, recipients; see lockCampaign) and
+        // re-check it inside the lock, so a cancel can't slip in between.
+        if (!(await lockStepIfSending(tx, stepId))) return [];
         await tx.emailLog.createMany({
           data: list.map((job) => ({
             id: job.emailLogId,
@@ -186,12 +203,14 @@ export async function enqueueStep(
         // Rows a cancel got to first: their EmailLog will never be sent.
         const orphans = list.filter((job) => !movedIds.has(job.campaignRecipientId)).map((job) => job.emailLogId);
         if (orphans.length > 0) await tx.emailLog.updateMany({ where: { id: { in: orphans } }, data: { status: "failed", errorMessage: "Step canceled" } });
+        // Counted with the move: if queueing the jobs fails below, recovery re-queues these
+        // recipients and the count is already right.
+        if (movedIds.size > 0) await tx.campaignStep.update({ where: { id: stepId }, data: { queuedCount: { increment: movedIds.size } } });
         return [...movedIds];
       });
     }
     if (moved.length > 0) {
       await dispatcher.enqueueRecipients(moved.map((id) => jobs.get(id)!));
-      await db.campaignStep.update({ where: { id: stepId }, data: { queuedCount: { increment: moved.length } } });
       enqueued += moved.length;
     }
     if (moved.length === 0 && renderFailures.length === 0) break; // nothing moved: don't spin
@@ -218,46 +237,53 @@ export type SendStepResult =
   | { status: "no_recipients" };
 
 /**
- * Sends a step now (admin): claims it (draft or scheduled -> sending), counts its
- * audience and queues its fan-out; the worker does the rest. "waiting" steps are
- * refused (the step they follow hasn't been sent). An empty audience fails the step
- * (and cancels the steps that follow it). If the fan-out can't be queued (no Redis), the
- * claim is undone and the error is thrown (CampaignQueueUnavailableError: 503).
+ * Sends a step now (admin): counts its audience, then claims it (draft or scheduled ->
+ * sending) and writes the audit row in one transaction, then queues its fan-out; the
+ * worker does the rest. "waiting" steps are refused (the step they follow hasn't been
+ * sent). An empty audience fails the step (and cancels the steps that follow it). If the
+ * fan-out can't be queued (no Redis), the claim is undone (audited as `<action>.undone`)
+ * and the error is thrown (CampaignQueueUnavailableError: 503). Nothing can fail between
+ * the claim and its audit row, so a step that goes out always has one.
  */
 export async function sendStep(stepId: string, audit: SendAudit, db: PrismaClient = prisma): Promise<SendStepResult> {
   const before = await db.campaignStep.findUnique({ where: { id: stepId }, select: { status: true, campaignId: true, audienceFilter: true, startedAt: true } });
   if (!before) return { status: "not_found" };
   if (before.status !== "draft" && before.status !== "scheduled") return { status: "bad_status", current: before.status };
-  const claim = await db.campaignStep.updateMany({ where: { id: stepId, status: before.status }, data: { status: "sending", startedAt: new Date() } });
-  if (claim.count === 0) {
+  const auditRow = (details: Prisma.InputJsonValue, action = audit.action) => ({ action, targetId: audit.targetId, targetType: audit.targetType, details });
+
+  const audience = await countStepAudience(before.campaignId, before.audienceFilter, db);
+  const claimed = await db.$transaction(async (tx) => {
+    await lockCampaign(tx, before.campaignId);
+    const claim = await tx.campaignStep.updateMany({ where: { id: stepId, status: before.status }, data: { status: "sending", startedAt: new Date() } });
+    if (claim.count === 0) return false;
+    if (audience === 0) {
+      await endStep(tx, stepId, before.campaignId, "failed");
+      await recordAdminAction(tx, audit.actor, auditRow({ ...(audit.details({ audience: 0 }) as object), error: "Audience resolved to 0 recipients" }));
+    } else {
+      await rollUpCampaignStatus(before.campaignId, tx);
+      await recordAdminAction(tx, audit.actor, auditRow(audit.details({ audience })));
+    }
+    return true;
+  });
+  if (!claimed) {
     const current = await db.campaignStep.findUnique({ where: { id: stepId }, select: { status: true } });
     return current ? { status: "bad_status", current: current.status } : { status: "not_found" };
   }
-
-  const audience = await countStepAudience(before.campaignId, before.audienceFilter, db);
-  if (audience === 0) {
-    await db.$transaction(async (tx) => {
-      await endStep(tx, stepId, before.campaignId, "failed");
-      await recordAdminAction(tx, audit.actor, {
-        action: audit.action,
-        targetId: audit.targetId,
-        targetType: audit.targetType,
-        details: { ...(audit.details({ audience: 0 }) as object), error: "Audience resolved to 0 recipients" },
-      });
-    });
-    return { status: "no_recipients" };
-  }
+  if (audience === 0) return { status: "no_recipients" };
 
   try {
     await getCampaignDispatcher().startStep(stepId);
   } catch (error) {
-    await db.campaignStep.updateMany({ where: { id: stepId, status: "sending" }, data: { status: before.status, startedAt: before.startedAt } });
+    await db.$transaction(async (tx) => {
+      await lockCampaign(tx, before.campaignId);
+      // Only while the fan-out hasn't started (it can't have: its job was never queued).
+      const { count } = await tx.campaignStep.updateMany({ where: { id: stepId, status: "sending", totalRecipients: 0 }, data: { status: before.status, startedAt: before.startedAt } });
+      if (count === 0) return;
+      await rollUpCampaignStatus(before.campaignId, tx);
+      await recordAdminAction(tx, audit.actor, auditRow({ error: `Not queued: ${errorText(error)}` }, `${audit.action}.undone`));
+    });
     throw error;
   }
-  await db.$transaction(async (tx) => {
-    await rollUpCampaignStatus(before.campaignId, tx);
-    await recordAdminAction(tx, audit.actor, { action: audit.action, targetId: audit.targetId, targetType: audit.targetType, details: audit.details({ audience }) });
-  });
   return { status: "ok", audience };
 }
 
@@ -304,13 +330,27 @@ export async function runStepFanOut(stepId: string, db: PrismaClient = prisma): 
   let created = 0;
   if (step.totalRecipients === 0) {
     const where = await stepAudienceWhere(step.campaignId, step.audienceFilter, db);
+    let stopped = false;
     if (where) {
       await forEachAudiencePage(where, async (users) => {
+        // A cancel (or anything else) ended the step: stop adding recipients it will never send.
+        const current = await db.campaignStep.findUnique({ where: { id: stepId }, select: { status: true } });
+        if (current?.status !== "sending") {
+          stopped = true;
+          return false;
+        }
         created += (await createStepRecipients(stepId, users, db)) ?? 0;
+        return true;
       }, { db, pageSize: CHUNK_SIZE_RECIPIENTS });
     }
-    const total = await db.campaignRecipient.count({ where: { campaignStepId: stepId } });
-    await db.campaignStep.update({ where: { id: stepId }, data: { totalRecipients: total } });
+    const total = stopped ? 0 : await db.campaignRecipient.count({ where: { campaignStepId: stepId } });
+    const written = stopped ? 0 : (await db.campaignStep.updateMany({ where: { id: stepId, status: "sending" }, data: { totalRecipients: total } })).count;
+    if (written === 0) {
+      // The step ended while its recipients were being added (a page can land just after
+      // the cancel failed the open ones): those can't be sent either.
+      await failOpenRecipients(db, { campaignStepId: stepId }, "Step canceled");
+      return { status: "skipped", current: (await db.campaignStep.findUnique({ where: { id: stepId }, select: { status: true } }))?.status ?? null };
+    }
   }
   const enqueue = await enqueueStep(stepId, db);
   await finishStepIfDone(stepId, db);
@@ -327,6 +367,7 @@ export async function runStepFanOut(stepId: string, db: PrismaClient = prisma): 
  * step had already ended.
  */
 async function endStep(db: Db, stepId: string, campaignId: string, outcome: "sent" | "failed" | "canceled"): Promise<boolean> {
+  await lockCampaign(db, campaignId);
   const { count } = await db.campaignStep.updateMany({
     where: { id: stepId, status: { in: OPEN_STEP_STATUSES } },
     data: { status: outcome, completedAt: new Date() },
@@ -359,12 +400,17 @@ export async function finishStepIfDone(stepId: string, db: PrismaClient = prisma
 /**
  * The campaign's status from its steps: all finished -> sent (one or more sent),
  * canceled (all canceled) or failed; any sending -> sending; any scheduled or waiting
- * -> scheduled; else draft. Sets completedAt / startedAt the first time they apply.
+ * -> scheduled; else draft. Once a step has run (sending, sent or failed), draft steps
+ * don't count: a campaign that has sent never goes back to "draft" (which could be
+ * deleted or re-targeted). A canceled campaign stays canceled. Sets completedAt /
+ * startedAt (completedAt is cleared when a finished campaign sends again).
  * Idempotent; null when the campaign has no steps.
  */
 export async function rollUpCampaignStatus(campaignId: string, db: Db = prisma): Promise<CampaignStatus | null> {
-  const steps = await db.campaignStep.findMany({ where: { campaignId }, select: { status: true } });
-  if (steps.length === 0) return null;
+  const all = await db.campaignStep.findMany({ where: { campaignId }, select: { status: true } });
+  if (all.length === 0) return null;
+  const ran = all.some((s) => s.status === "sending" || s.status === "sent" || s.status === "failed");
+  const steps = ran ? all.filter((s) => s.status !== "draft") : all;
 
   const allTerminal = steps.every((s) => TERMINAL_STEP_STATUSES.includes(s.status));
   const anySending = steps.some((s) => s.status === "sending");
@@ -378,10 +424,14 @@ export async function rollUpCampaignStatus(campaignId: string, db: Db = prisma):
   else next = "draft";
 
   const current = await db.campaign.findUnique({ where: { id: campaignId }, select: { status: true, completedAt: true, startedAt: true } });
-  if (!current || current.status === next) return next;
+  if (!current) return null;
+  if (current.status === "canceled") return "canceled";
+  if (current.status === next) return next;
 
   const data: Prisma.CampaignUpdateInput = { status: next };
-  if ((next === "sent" || next === "failed" || next === "canceled") && !current.completedAt) data.completedAt = new Date();
+  const finished = next === "sent" || next === "failed" || next === "canceled";
+  if (finished && !current.completedAt) data.completedAt = new Date();
+  if (!finished && current.completedAt) data.completedAt = null;
   if (next === "sending" && !current.startedAt) data.startedAt = new Date();
   await db.campaign.update({ where: { id: campaignId }, data });
   return next;
@@ -529,14 +579,21 @@ export async function cancelCampaign(actor: AdminActor, campaignId: string, db: 
     });
   }
 
-  await db.$transaction(async (tx) => {
+  const canceled = await db.$transaction(async (tx) => {
     const now = new Date();
-    const ids = open.map((s) => s.id);
-    await tx.campaignStep.updateMany({ where: { id: { in: ids }, status: { in: OPEN_STEP_STATUSES } }, data: { status: "canceled", completedAt: now } });
+    // Campaign first (lock order), and only while it is still open: a campaign whose last
+    // step finished meanwhile stays "sent".
+    const { count } = await tx.campaign.updateMany({ where: { id: campaignId, status: { in: ["draft", "scheduled", "sending"] } }, data: { status: "canceled", completedAt: now } });
+    if (count === 0) return false;
+    await tx.campaignStep.updateMany({ where: { campaignId, status: { in: OPEN_STEP_STATUSES } }, data: { status: "canceled", completedAt: now } });
     await failOpenRecipients(tx, { campaignId }, "Campaign canceled");
-    await tx.campaign.update({ where: { id: campaignId }, data: { status: "canceled", completedAt: now } });
     await recordAdminAction(tx, actor, { action: "campaign.cancel", targetId: campaignId, targetType: "Campaign", details: { drained } });
+    return true;
   });
+  if (!canceled) {
+    const current = await db.campaign.findUnique({ where: { id: campaignId }, select: { status: true } });
+    return current ? { status: "bad_status", current: current.status } : { status: "not_found" };
+  }
   return { status: "ok", drained };
 }
 
@@ -575,7 +632,9 @@ const FUNNEL = ["sent", "delivered", "opened", "clicked"] as const;
  */
 export function countersFor(from: CampaignRecipientStatus, to: RecipientResultStatus): (keyof typeof COUNTERS)[] {
   if (STATUS_RANK[to] <= STATUS_RANK[from]) return [];
-  if (to === "failed") return ["failed"];
+  // "failed" means never sent: a late Resend email.failed can't undo a sent or delivered
+  // email (it would count the person as both delivered and failed).
+  if (to === "failed") return STATUS_RANK[from] < STATUS_RANK.sent ? ["failed"] : [];
   if (to === "bounced") return STATUS_RANK[from] < STATUS_RANK.sent ? ["sent", "bounced"] : ["bounced"];
   return FUNNEL.filter((s) => STATUS_RANK[s] > STATUS_RANK[from] && STATUS_RANK[s] <= STATUS_RANK[to]);
 }
@@ -615,6 +674,12 @@ export async function recordRecipientResult(
   db: PrismaClient = prisma,
 ): Promise<string | null> {
   const result = await db.$transaction(async (tx) => {
+    // Lock order campaign -> step -> recipient (see lockCampaign); the counters below
+    // update the campaign and step rows anyway, so this adds no waiting.
+    const owner = await tx.campaignRecipient.findFirst({ where: { emailLogId }, select: { campaignId: true, campaignStepId: true } });
+    if (!owner) return null;
+    await lockCampaign(tx, owner.campaignId);
+    if (owner.campaignStepId) await tx.$queryRaw`SELECT id FROM "CampaignStep" WHERE id = ${owner.campaignStepId} FOR UPDATE`;
     const rows = await tx.$queryRaw<{ id: string; campaignId: string; campaignStepId: string | null; status: CampaignRecipientStatus }[]>`
       SELECT id, "campaignId", "campaignStepId", status FROM "CampaignRecipient" WHERE "emailLogId" = ${emailLogId} FOR UPDATE
     `;
@@ -649,7 +714,7 @@ export async function recordRecipientResult(
 
 /** A step "sending" this long without finishing gets its fan-out queued again. */
 export const STUCK_STEP_MS = 15 * 60_000;
-/** A recipient "queued" this long gets its email job queued again (a no-op while the job exists). */
+/** A recipient "queued" this long gets its email job queued again (a no-op while the job is waiting or running). */
 export const STUCK_RECIPIENT_MS = 30 * 60_000;
 const RECOVERY_BATCH = 500;
 
@@ -658,8 +723,10 @@ const RECOVERY_BATCH = 500;
  * - Steps "sending" for STUCK_STEP_MS with recipients still pending (or none created
  *   yet): their fan-out is queued again (safe to re-run); a step with nothing left ends.
  * - Recipients "queued" for STUCK_RECIPIENT_MS: if their EmailLog already went out, the
- *   result is recorded; else their job is queued again (same job id: a no-op while the
- *   job is still in the queue; the Resend idempotency key stops a second send).
+ *   result is recorded; else their job is queued again (requeueRecipients: a no-op while
+ *   the job is still waiting or running; a job BullMQ kept as failed or completed, e.g.
+ *   one that stalled twice in a deploy, is replaced; the Resend idempotency key stops a
+ *   second send).
  */
 export async function recoverStuckCampaigns(db: PrismaClient = prisma, now = Date.now()): Promise<{ steps: number; recipients: number }> {
   const dispatcher = getCampaignDispatcher();
@@ -710,7 +777,7 @@ export async function recoverStuckCampaigns(db: PrismaClient = prisma, now = Dat
     }
   }
   if (requeue.length > 0) {
-    await dispatcher.enqueueRecipients(requeue);
+    await dispatcher.requeueRecipients(requeue);
     await db.campaignRecipient.updateMany({ where: { id: { in: requeue.map((j) => j.campaignRecipientId) }, status: "queued" }, data: { updatedAt: new Date() } });
   }
   return { steps, recipients: requeue.length };

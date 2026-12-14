@@ -70,6 +70,12 @@ export interface CampaignDispatcher {
   startStep(stepId: string): Promise<void>;
   /** Queues recipient emails (after their EmailLog rows exist and they are "queued"). */
   enqueueRecipients(jobs: CampaignEmailJob[]): Promise<void>;
+  /**
+   * Recovery: queues these emails again. A job still waiting, delayed or running is left
+   * alone; one BullMQ keeps as failed or completed (it would block a new job with the same
+   * id for days) is removed first.
+   */
+  requeueRecipients(jobs: CampaignEmailJob[]): Promise<void>;
   /** Removes the not-yet-started email jobs of these recipients; returns how many. Running jobs still finish. */
   removeRecipientJobs(recipientIds: string[]): Promise<number>;
 }
@@ -111,6 +117,23 @@ export function bullmqDispatcher(getQueues: () => { redis: RedisClient; start: Q
       if (jobs.length === 0) return;
       const { email } = await ready();
       await email.addBulk(jobs.map((data) => ({ name: CAMPAIGN_EMAIL_JOB, data, opts: { jobId: recipientJobId(data.campaignRecipientId) } })));
+    },
+    async requeueRecipients(jobs) {
+      if (jobs.length === 0) return;
+      const { email } = await ready();
+      const fresh: CampaignEmailJob[] = [];
+      for (const data of jobs) {
+        const existing = await email.getJob(recipientJobId(data.campaignRecipientId));
+        if (existing) {
+          const state = await existing.getState();
+          if (state !== "failed" && state !== "completed") continue; // still in the queue
+          await existing.remove();
+        }
+        fresh.push(data);
+      }
+      if (fresh.length > 0) {
+        await email.addBulk(fresh.map((data) => ({ name: CAMPAIGN_EMAIL_JOB, data, opts: { jobId: recipientJobId(data.campaignRecipientId) } })));
+      }
     },
     async removeRecipientJobs(recipientIds) {
       if (recipientIds.length === 0) return 0;

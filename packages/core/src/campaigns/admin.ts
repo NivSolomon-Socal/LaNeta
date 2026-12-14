@@ -1,4 +1,4 @@
-import { prisma, Prisma, type CampaignStatus, type PrismaClient } from "@laneta/db";
+import { prisma, Prisma, type CampaignRecipientStatus, type CampaignStatus, type PrismaClient } from "@laneta/db";
 import { recordAdminAction, type AdminActor } from "../admin/audit";
 import { toCsv, type CsvColumn } from "../admin/csv";
 import { parseAdminPaging, parseDateRange, parseList, parseSort } from "../admin/filters";
@@ -296,6 +296,10 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
   const sendProblem = checkSendFields(body);
   if (sendProblem) return invalid(sendProblem);
   if (body.audienceType || body.audienceConfig) {
+    // A step that already ran sent to the old audience; the next ones must not switch.
+    if (await db.campaignStep.count({ where: { campaignId: id, status: { in: ["sending", "sent", "failed"] } } })) {
+      return conflict("Cannot change the audience after the campaign started sending");
+    }
     const problem = validateAudienceConfig(
       body.audienceType || existing.audienceType,
       body.audienceConfig || (isObject(existing.audienceConfig) ? existing.audienceConfig : {}),
@@ -334,13 +338,17 @@ export async function updateCampaign(actor: AdminActor, id: string, rawBody: unk
   return { status: "ok", campaign } as const;
 }
 
-/** DELETE /api/admin/campaigns/:id: only draft, canceled or failed (recipients and steps cascade). */
+const REACHED = ["sent", "delivered", "opened", "clicked", "bounced"] satisfies CampaignRecipientStatus[];
+
+/** DELETE /api/admin/campaigns/:id: only draft, canceled or failed, and only if no email went out (recipients and steps cascade). */
 export async function deleteCampaign(actor: AdminActor, id: string, db: PrismaClient = prisma) {
   const existing = await db.campaign.findUnique({ where: { id } });
   if (!existing) return { status: "not_found" } as const;
   if (!["draft", "canceled", "failed"].includes(existing.status)) return conflict(`Cannot delete campaign in status ${existing.status}`);
+  // Its recipients and stats would cascade away: keep the record of every email that went out.
+  if (await db.campaignRecipient.count({ where: { campaignId: id, status: { in: REACHED } } })) return conflict("Cannot delete a campaign that has sent emails");
   const deleted = await db.$transaction(async (tx) => {
-    const { count } = await tx.campaign.deleteMany({ where: { id, status: { in: ["draft", "canceled", "failed"] } } });
+    const { count } = await tx.campaign.deleteMany({ where: { id, status: { in: ["draft", "canceled", "failed"] }, recipients: { none: { status: { in: REACHED } } } } });
     if (count === 0) return false;
     await recordAdminAction(tx, actor, { action: "campaign.delete", targetId: id, targetType: "Campaign", details: { name: existing.name } });
     return true;
@@ -808,11 +816,13 @@ export async function updateStep(actor: AdminActor, campaignId: string, stepId: 
   } else {
     const sendProblem = checkSendFields({ fromEmail: body.fromEmail });
     if (sendProblem) return invalid(sendProblem);
-    if (existing.triggerType !== "relative_to_previous") {
+    if (existing.triggerType !== "relative_to_previous" || existing.status !== "draft") {
+      // Waits for its parent again; settleWaitingStep below schedules it at once from the
+      // (possibly new) parent's completedAt + (possibly new) offset if the parent already ran.
       data.scheduledFor = null;
       data.status = "waiting";
     } else {
-      delete data.scheduledFor; // a relative step's time comes from the step it follows
+      delete data.scheduledFor; // held (unscheduled): stays draft until scheduled again
     }
   }
 
@@ -900,11 +910,28 @@ export async function reorderSteps(actor: AdminActor, campaignId: string, rawBod
   return { status: "ok" } as const;
 }
 
-/** POST .../steps/:stepId/schedule { runAt }: absolute-trigger steps in draft or scheduled. */
+/**
+ * POST .../steps/:stepId/schedule { runAt }: absolute-trigger steps in draft or scheduled.
+ * A relative step that was unscheduled (draft) is re-armed instead, without runAt: it
+ * waits for the step it follows again, or is scheduled at once from that step's
+ * completedAt + offset if it already ran.
+ */
 export async function scheduleStep(actor: AdminActor, campaignId: string, stepId: string, rawBody: unknown, db: PrismaClient = prisma) {
   const step = await db.campaignStep.findFirst({ where: { id: stepId, campaignId } });
   if (!step) return { status: "not_found" } as const;
-  if (step.triggerType !== "absolute") return conflict("Only absolute-trigger steps can be scheduled directly");
+  if (step.triggerType !== "absolute") {
+    if (step.status !== "draft") return conflict("Only absolute-trigger steps can be scheduled directly");
+    const rearmed = await db.$transaction(async (tx) => {
+      const { count } = await tx.campaignStep.updateMany({ where: { id: stepId, status: "draft" }, data: { status: "waiting", scheduledFor: null } });
+      if (count === 0) return null;
+      await settleWaitingStep(stepId, tx);
+      await rollUpCampaignStatus(campaignId, tx);
+      await recordAdminAction(tx, actor, { action: "campaign_step.schedule", targetId: stepId, targetType: "CampaignStep", details: { relative: true } });
+      return tx.campaignStep.findUniqueOrThrow({ where: { id: stepId } });
+    });
+    if (!rearmed) return changed("step");
+    return { status: "ok", step: rearmed } as const;
+  }
   if (!["draft", "scheduled"].includes(step.status)) return conflict(`Cannot schedule step in status ${step.status}`);
   const parsed = parseRunAt(rawBody, "/send-now");
   if ("status" in parsed) return parsed;
@@ -925,17 +952,17 @@ export async function scheduleStep(actor: AdminActor, campaignId: string, stepId
   return { status: "ok", step: updated } as const;
 }
 
-/** POST .../steps/:stepId/unschedule: relative steps go back to "waiting", absolute ones to "draft". */
+/**
+ * POST .../steps/:stepId/unschedule: back to "draft" (held). A relative step is not put
+ * back to "waiting": its parent already ran, so nothing would ever release it again (and
+ * a later edit would have sent it at once). POST .../schedule re-arms it.
+ */
 export async function unscheduleStep(actor: AdminActor, campaignId: string, stepId: string, db: PrismaClient = prisma) {
   const step = await db.campaignStep.findFirst({ where: { id: stepId, campaignId } });
   if (!step) return { status: "not_found" } as const;
   if (step.status !== "scheduled") return conflict(`Cannot unschedule step in status ${step.status}`);
-  const next = step.triggerType === "relative_to_previous" ? "waiting" : "draft";
   const updated = await db.$transaction(async (tx) => {
-    const { count } = await tx.campaignStep.updateMany({
-      where: { id: stepId, status: "scheduled" },
-      data: { status: next, scheduledFor: next === "waiting" ? step.scheduledFor : null },
-    });
+    const { count } = await tx.campaignStep.updateMany({ where: { id: stepId, status: "scheduled" }, data: { status: "draft", scheduledFor: null } });
     if (count === 0) return null;
     await rollUpCampaignStatus(campaignId, tx);
     await recordAdminAction(tx, actor, { action: "campaign_step.unschedule", targetId: stepId, targetType: "CampaignStep" });

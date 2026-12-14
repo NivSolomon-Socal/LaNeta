@@ -46,6 +46,15 @@ export const MARKETING_AUDIENCE_BASE = {
   preferences: { is: { alerts: true, promotions: true } },
 } as const satisfies Prisma.UserWhereInput;
 
+/**
+ * True while the user is still in MARKETING_AUDIENCE_BASE. The worker asks right before
+ * each send: a big step takes hours at the campaign rate, and anyone who unsubscribes,
+ * complains, bounces hard or is banned meanwhile must not get the email.
+ */
+export async function acceptsMarketingEmail(userId: string, db: PrismaClient = prisma): Promise<boolean> {
+  return (await db.user.count({ where: { id: userId, ...MARKETING_AUDIENCE_BASE } })) > 0;
+}
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const isValidEmail = (value: string) => EMAIL_REGEX.test(value);
 
@@ -179,10 +188,10 @@ export async function countStepAudience(campaignId: string, stepFilter: unknown,
   return where ? db.user.count({ where }) : 0;
 }
 
-/** Calls `onPage` with the audience's users, `pageSize` at a time, in id order. */
+/** Calls `onPage` with the audience's users, `pageSize` at a time, in id order. `onPage` returning false stops. */
 export async function forEachAudiencePage(
   where: Prisma.UserWhereInput,
-  onPage: (users: AudienceUser[]) => Promise<void>,
+  onPage: (users: AudienceUser[]) => Promise<boolean | void>,
   { pageSize = 1000, db = prisma }: { pageSize?: number; db?: PrismaClient } = {},
 ): Promise<void> {
   let cursor: string | undefined;
@@ -194,7 +203,7 @@ export async function forEachAudiencePage(
       take: pageSize,
     });
     if (users.length === 0) return;
-    await onPage(users);
+    if ((await onPage(users)) === false) return;
     if (users.length < pageSize) return;
     cursor = users[users.length - 1]!.id;
   }

@@ -1,4 +1,5 @@
 export {
+  acceptsMarketingEmail,
   AUDIENCE_TYPES,
   audienceWhere,
   buildFilterWhere,

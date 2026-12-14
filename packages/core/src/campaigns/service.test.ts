@@ -26,6 +26,7 @@ const fx = createFixture();
 /** Records what the dispatcher got. `removed` lists the recipient ids whose jobs were removed. */
 function fakeDispatcher(opts: { failStart?: boolean; failEnqueue?: boolean } = {}) {
   const jobs: CampaignEmailJob[] = [];
+  const requeued: CampaignEmailJob[] = [];
   const started: string[] = [];
   const removed: string[] = [];
   const dispatcher: CampaignDispatcher = {
@@ -37,12 +38,15 @@ function fakeDispatcher(opts: { failStart?: boolean; failEnqueue?: boolean } = {
       if (opts.failEnqueue) throw new Error("redis down");
       jobs.push(...batch);
     },
+    async requeueRecipients(batch) {
+      requeued.push(...batch);
+    },
     async removeRecipientJobs(ids) {
       removed.push(...ids);
       return ids.length;
     },
   };
-  return { jobs, started, removed, dispatcher };
+  return { jobs, requeued, started, removed, dispatcher };
 }
 
 beforeAll(() => {
@@ -205,6 +209,8 @@ describe("sendStep and the fan-out", () => {
     setCampaignDispatcher(fakeDispatcher({ failStart: true }).dispatcher);
     await expect(sendStep(steps[0]!.id, sendAudit(actor, campaign.id), db)).rejects.toBeInstanceOf(CampaignQueueUnavailableError);
     expect(await stepOf(steps[0]!.id)).toMatchObject({ status: "scheduled", startedAt: null });
+    // the claim was audited with it, and so was the undo
+    expect((await auditFor(campaign.id)).map((a) => a.action).sort()).toEqual(["campaign.send", "campaign.send.undone"]);
   });
 
   it("a failing render fails that recipient only; a step where every render fails ends failed instead of staying sending", async () => {
@@ -410,8 +416,8 @@ describe("recoverStuckCampaigns", () => {
     setCampaignDispatcher(fake.dispatcher);
     const result = await recoverStuckCampaigns(db);
     expect(fake.started).toContain(stuckStep.steps[0]!.id);
-    expect(fake.jobs.map((j) => j.campaignRecipientId)).toEqual([r2!.id]);
-    expect(fake.jobs[0]!.emailLogId).toBe(r2!.emailLogId);
+    expect(fake.requeued.map((j) => j.campaignRecipientId)).toEqual([r2!.id]);
+    expect(fake.requeued[0]!.emailLogId).toBe(r2!.emailLogId);
     expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: r1!.id } })).status).toBe("sent");
     expect(result).toMatchObject({ recipients: 1 });
   });
@@ -432,5 +438,92 @@ describe("stats", () => {
     const stepStats = await getCampaignStepStats(campaign.id, db);
     expect(stepStats.steps).toHaveLength(1);
     expect(stepStats.aggregate).toHaveProperty("sentCount", 0);
+  });
+});
+
+describe("review fixes", () => {
+  it("a campaign that has sent never rolls back to draft while a later step is still a draft", async () => {
+    const u1 = await fx.makeUser();
+    const { campaign } = await seed([u1.email], [{ status: "sent", completedAt: new Date() }, { status: "draft" }]);
+    expect(await rollUpCampaignStatus(campaign.id, db)).toBe("sent");
+    expect((await campaignOf(campaign.id)).completedAt).not.toBeNull();
+    // before any step ran, drafts still make a draft campaign
+    const other = await seed([u1.email], [{ status: "draft" }, { status: "draft" }]);
+    expect(await rollUpCampaignStatus(other.campaign.id, db)).toBe("draft");
+  });
+
+  it("a finished campaign that sends again is 'sending' with completedAt cleared", async () => {
+    const u1 = await fx.makeUser();
+    const { campaign } = await seed([u1.email], [{ status: "sent", completedAt: new Date() }, { status: "sending" }]);
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "sent", completedAt: new Date() } });
+    expect(await rollUpCampaignStatus(campaign.id, db)).toBe("sending");
+    expect((await campaignOf(campaign.id)).completedAt).toBeNull();
+  });
+
+  it("a canceled campaign stays canceled when a step result rolls the status up later", async () => {
+    const u1 = await fx.makeUser();
+    const { campaign } = await seed([u1.email], [{ status: "sent", completedAt: new Date() }]);
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "canceled" } });
+    expect(await rollUpCampaignStatus(campaign.id, db)).toBe("canceled");
+    expect((await campaignOf(campaign.id)).status).toBe("canceled");
+  });
+
+  it("cancelCampaign refuses a campaign that already finished", async () => {
+    const u1 = await fx.makeUser();
+    const { actor, campaign } = await seed([u1.email], [{ status: "sent", completedAt: new Date() }]);
+    await db.campaign.update({ where: { id: campaign.id }, data: { status: "sent" } });
+    expect(await cancelCampaign(actor, campaign.id, db)).toEqual({ status: "bad_status", current: "sent" });
+    expect((await campaignOf(campaign.id)).status).toBe("sent");
+  });
+
+  it("a late Resend email.failed doesn't undo a sent or delivered email", async () => {
+    expect(countersFor("delivered", "failed")).toEqual([]);
+    expect(countersFor("sent", "failed")).toEqual([]);
+    expect(countersFor("queued", "failed")).toEqual(["failed"]);
+
+    const u1 = await fx.makeUser();
+    const { actor, campaign, steps } = await seed([u1.email]);
+    await sendAndFanOut(steps[0]!.id, actor, campaign.id);
+    const recipient = await db.campaignRecipient.findFirstOrThrow({ where: { campaignStepId: steps[0]!.id } });
+    await recordRecipientResult(recipient.emailLogId!, "sent", null, db);
+    await recordRecipientResult(recipient.emailLogId!, "delivered", null, db);
+    await recordRecipientResult(recipient.emailLogId!, "failed", "late failure", db);
+    expect((await db.campaignRecipient.findUniqueOrThrow({ where: { id: recipient.id } })).status).toBe("delivered");
+    expect(await campaignOf(campaign.id)).toMatchObject({ sentCount: 1, deliveredCount: 1, failedCount: 0 });
+  });
+
+  it("queuedCount is counted with the move, so it is right even when queueing the jobs fails", async () => {
+    const u1 = await fx.makeUser();
+    const u2 = await fx.makeUser();
+    const { actor, campaign, steps } = await seed([u1.email, u2.email]);
+    setCampaignDispatcher(fakeDispatcher().dispatcher);
+    await sendStep(steps[0]!.id, sendAudit(actor, campaign.id), db);
+    setCampaignDispatcher(fakeDispatcher({ failEnqueue: true }).dispatcher);
+    await expect(runStepFanOut(steps[0]!.id, db)).rejects.toThrow("redis down");
+    expect(await stepOf(steps[0]!.id)).toMatchObject({ status: "sending", queuedCount: 2 });
+    expect(await db.campaignRecipient.count({ where: { campaignStepId: steps[0]!.id, status: "queued" } })).toBe(2);
+  });
+
+  it("the fan-out of a step canceled while its recipients were being added fails them and stops", async () => {
+    const u1 = await fx.makeUser();
+    const { actor, campaign, steps } = await seed([u1.email]);
+    const fake = fakeDispatcher();
+    setCampaignDispatcher(fake.dispatcher);
+    await sendStep(steps[0]!.id, sendAudit(actor, campaign.id), db);
+    // the cancel lands between the last page and totalRecipients
+    const audience = await import("./audience");
+    const real = audience.forEachAudiencePage;
+    const spy = (await import("vitest")).vi.spyOn(audience, "forEachAudiencePage").mockImplementation(async (where, onPage, opts) => {
+      await real(where, onPage, opts);
+      await cancelStep(actor, campaign.id, steps[0]!.id, db);
+    });
+    try {
+      expect(await runStepFanOut(steps[0]!.id, db)).toEqual({ status: "skipped", current: "canceled" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.campaignRecipient.findMany({ where: { campaignStepId: steps[0]!.id }, select: { status: true } })).toEqual([{ status: "failed" }]);
+    expect(await stepOf(steps[0]!.id)).toMatchObject({ status: "canceled", totalRecipients: 0 });
+    expect(fake.jobs).toHaveLength(0);
   });
 });
