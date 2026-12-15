@@ -9,6 +9,7 @@ import type {
   CalienteSportCode,
 } from '@/types/caliente'
 import type { Event, Team, League, MarketOdds, OddsValue, SportType } from '@/types'
+import { hotGameToEvent, type NeutralGame } from '@/lib/sports-format'
 
 // Use local API proxy to avoid CORS issues
 // The API routes in /app/api/ proxy requests to the Caliente server
@@ -193,35 +194,6 @@ function transformEventWithOdds(
 }
 
 /**
- * Fetch markets/odds for a specific event
- */
-export async function fetchMarketsForEvent(
-  eventId: string
-): Promise<CalienteMarket[] | null> {
-  try {
-    const response = await fetch(`${CALIENTE_API_URL}/api/sports/event/${eventId}/markets`, {
-      cache: 'no-store',
-    })
-
-    if (!response.ok) {
-      console.error(`Failed to fetch markets for event ${eventId}:`, response.statusText)
-      return null
-    }
-
-    const data = await response.json()
-    if (!data.success || !data.data?.Sport?.SBClass?.SBType?.Ev?.Mkt) {
-      return null
-    }
-
-    const markets = data.data.Sport.SBClass.SBType.Ev.Mkt
-    return Array.isArray(markets) ? markets : [markets]
-  } catch (error) {
-    console.error(`Error fetching markets for event ${eventId}:`, error)
-    return null
-  }
-}
-
-/**
  * Fetch odds for a specific event with market sort filter
  */
 export async function fetchOddsForEvent(
@@ -284,15 +256,15 @@ export async function fetchTopEvents(days: number = 7): Promise<Event[]> {
 
     if (hotGames && hotGames.length > 0) {
       // hotGames already have odds - fast path
-      return hotGames.map((game: any) => transformHotGameToEvent(game)).filter(Boolean)
+      return hotGames.map((game: NeutralGame) => hotGameToEvent(game)).filter((e: Event | null): e is Event => e !== null)
     }
 
     // No hotGames - just return transformed events without fetching individual odds
     // This keeps the response fast. Odds will be fetched on-demand when opening modal.
     return events
       .slice(0, 10) // Limit to 10 events for carousel
-      .map((event: any) => transformHotGameToEvent(event))
-      .filter(Boolean) as Event[]
+      .map((event: NeutralGame) => hotGameToEvent(event))
+      .filter((e: Event | null): e is Event => e !== null)
 
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
@@ -512,242 +484,6 @@ function transformMarkets(markets: CalienteMarket | CalienteMarket[]): MarketOdd
       outcomes,
     },
   ]
-}
-
-/**
- * Transform event from top-events endpoint to Event format
- * API returns: { sport_code, name, start_time, event_id, sb_type_id, priority, league_name, is_womens, odds? }
- */
-function transformHotGameToEvent(game: any): Event | null {
-  if (!game?.event_id) return null
-
-  const name = game.name || game.event_name || ''
-  const { homeTeam, awayTeam } = parseEventName(name)
-
-  // Map sport code to laneta sport type
-  const sportCode = game.sport_code as CalienteSportCode
-  const sport: SportType = SPORT_CODE_MAP[sportCode] || 'futbol'
-
-  // Extract odds if available (from enriched response)
-  const markets: MarketOdds[] = []
-  if (game.odds?.markets && Array.isArray(game.odds.markets)) {
-    game.odds.markets.forEach((market: any) => {
-      const outcomes: MarketOdds['outcomes'] = {}
-
-      const selections = market.selections || []
-      selections.forEach((sel: any, index: number) => {
-        const oddsValue: OddsValue = {
-          value: parseFloat(sel.dec_prc) || 0,
-          movement: 'stable',
-          lastUpdated: new Date(),
-          isBest: true,
-          betRef: sel.bet_ref ?? (sel.Price?.bet_ref) ?? undefined,
-        }
-
-        // Try to map by name or position
-        let outcomeKey: string
-        const selName = (sel.name || '').toLowerCase()
-        if (selName.includes('draw') || selName.includes('empate')) {
-          outcomeKey = 'draw'
-        } else if (index === 0) {
-          outcomeKey = 'home'
-        } else if (index === 2 || (index === 1 && selections.length === 2)) {
-          outcomeKey = 'away'
-        } else {
-          outcomeKey = 'draw'
-        }
-
-        outcomes[outcomeKey] = {
-          name: sel.name || '',
-          odds: { caliente: oddsValue },
-        }
-      })
-
-      markets.push({
-        marketId: '1x2',
-        marketName: market.name || 'Match Result',
-        outcomes,
-      })
-    })
-  }
-
-  return {
-    id: game.event_id,
-    sport,
-    league: {
-      id: (game.league_name || 'featured').toLowerCase().replace(/\s+/g, '-'),
-      name: game.league_name || 'Featured',
-      shortName: game.league_name || 'Featured',
-      country: 'International',
-      priority: game.priority || 1,
-    },
-    homeTeam,
-    awayTeam,
-    startTime: new Date(game.start_time || game.event_start_time || Date.now()),
-    status: 'scheduled',
-    markets,
-    isFeatured: true,
-  }
-}
-
-/**
- * Parse home and away teams from event name string
- */
-function parseEventName(name: string): { homeTeam: Team; awayTeam: Team } {
-  let homeName = 'Home'
-  let awayName = 'Away'
-
-  // Try different separators
-  const separators = [' v ', ' vs ', ' V ', ' VS ', ' @ ', ' - ']
-
-  for (const sep of separators) {
-    if (name.includes(sep)) {
-      const parts = name.split(sep)
-      if (parts.length >= 2) {
-        homeName = parts[0].trim()
-        awayName = parts[1].trim()
-        break
-      }
-    }
-  }
-
-  return {
-    homeTeam: { id: '0', name: homeName, shortName: homeName },
-    awayTeam: { id: '1', name: awayName, shortName: awayName },
-  }
-}
-
-/**
- * Fetch ALL markets with odds for a specific event (no market type filter).
- * Used by the event detail page to display every available market.
- *
- * @param eventId - Caliente event ID
- * @param search  - Optional search string to filter markets by name (min 2 chars, server-side)
- * @returns Parsed event info with all markets, or null on failure
- */
-export async function fetchAllMarketsForEvent(
-  eventId: string,
-  search?: string
-): Promise<{
-  eventName: string
-  eventId: string
-  markets: Array<{
-    mkt_id: string
-    name: string
-    mkt_sort: string
-    mkt_sort_name: string
-    status: string
-    disporder: string
-    selections: Array<{
-      seln_id: string
-      name: string
-      status: string
-      dec_prc?: string
-      frac_prc?: string
-      us_prc?: string
-      bet_ref?: string
-      hcap_value?: string
-    }>
-  }>
-} | null> {
-  try {
-    const params = new URLSearchParams()
-    if (search && search.trim().length >= 2) {
-      params.set('search', search.trim())
-    }
-
-    const queryString = params.toString()
-    const url = `/api/sports/event/${eventId}/markets${queryString ? `?${queryString}` : ''}`
-
-    const response = await fetch(url, { cache: 'no-store' })
-    if (!response.ok) return null
-
-    const json = await response.json()
-    if (!json.success || !json.data?.Sport) return null
-
-    // Navigate the nested XML-to-JSON structure
-    const sport = json.data.Sport
-    const sbClasses = Array.isArray(sport.SBClass) ? sport.SBClass : [sport.SBClass]
-
-    let eventName = ''
-    const markets: Array<{
-      mkt_id: string
-      name: string
-      mkt_sort: string
-      mkt_sort_name: string
-      status: string
-      disporder: string
-      selections: Array<{
-        seln_id: string
-        name: string
-        status: string
-        dec_prc?: string
-        frac_prc?: string
-        us_prc?: string
-        bet_ref?: string
-        hcap_value?: string
-      }>
-    }> = []
-
-    for (const sbClass of sbClasses) {
-      if (!sbClass?.SBType) continue
-      const sbTypes = Array.isArray(sbClass.SBType) ? sbClass.SBType : [sbClass.SBType]
-
-      for (const sbType of sbTypes) {
-        if (!sbType?.Ev) continue
-        const events = Array.isArray(sbType.Ev) ? sbType.Ev : [sbType.Ev]
-
-        for (const ev of events) {
-          if (!ev) continue
-          eventName = ev.name || eventName
-
-          if (!ev.Mkt) continue
-          const mkts = Array.isArray(ev.Mkt) ? ev.Mkt : [ev.Mkt]
-
-          for (const mkt of mkts) {
-            if (!mkt) continue
-
-            const selections: typeof markets[0]['selections'] = []
-
-            if (mkt.Seln) {
-              const selns = Array.isArray(mkt.Seln) ? mkt.Seln : [mkt.Seln]
-              for (const seln of selns) {
-                if (!seln) continue
-                selections.push({
-                  seln_id: seln.seln_id || '',
-                  name: seln.name || '',
-                  status: seln.status || '',
-                  dec_prc: seln.Price?.dec_prc,
-                  frac_prc: seln.Price?.frac_prc,
-                  us_prc: seln.Price?.us_prc,
-                  bet_ref: seln.Price?.bet_ref,
-                  hcap_value: seln.hcap_value,
-                })
-              }
-            }
-
-            markets.push({
-              mkt_id: mkt.mkt_id || '',
-              name: mkt.name || '',
-              mkt_sort: mkt.mkt_sort || '',
-              mkt_sort_name: mkt.mkt_sort_name || '',
-              status: mkt.status || '',
-              disporder: mkt.disporder || '0',
-              selections,
-            })
-          }
-        }
-      }
-    }
-
-    // Sort by display order
-    markets.sort((a, b) => parseInt(a.disporder) - parseInt(b.disporder))
-
-    return { eventName, eventId, markets }
-  } catch (error) {
-    console.error(`Error fetching all markets for event ${eventId}:`, error)
-    return null
-  }
 }
 
 // Export sport code utilities

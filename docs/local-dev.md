@@ -72,8 +72,6 @@ A new user goes to onboarding first.
 
 | What you see | Why | Fixed by |
 |---|---|---|
-| Event page shows "404 Pagina no encontrada" | The client reads the old market format | `client-sports-format` |
-| Dashboard top events missing | Same: old top-events field names | `client-sports-format` |
 | `/api/rewards/*` answers 500 | Rewards isn't on `main` yet | Rewards #63, #64 (on hold) |
 | First dashboard load takes ~30 s | The sports service's top events are cold; the next loads are cached | — |
 

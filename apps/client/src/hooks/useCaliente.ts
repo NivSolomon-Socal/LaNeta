@@ -6,9 +6,7 @@ import {
   fetchEventsForSport,
   fetchEventsWithOdds,
   fetchTopEvents,
-  fetchMarketsForEvent,
   fetchOddsForEvent,
-  fetchAllMarketsForEvent,
   LANETA_TO_CALIENTE,
 } from '@/services/caliente'
 import type { CalienteMarket } from '@/types/caliente'
@@ -93,41 +91,6 @@ export function useTopEvents(days: number = 7): UseCalienteEventsResult {
   }, [fetchData])
 
   return { events, loading, error, refetch: fetchData }
-}
-
-/**
- * Hook to fetch markets/odds for a specific event
- */
-export function useEventMarkets(eventId: string | null): UseCalienteMarketsResult {
-  const [markets, setMarkets] = useState<CalienteMarket[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const fetchData = useCallback(async () => {
-    if (!eventId) {
-      setMarkets([])
-      return
-    }
-
-    setLoading(true)
-    setError(null)
-
-    try {
-      const data = await fetchMarketsForEvent(eventId)
-      setMarkets(data || [])
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch markets')
-      setMarkets([])
-    } finally {
-      setLoading(false)
-    }
-  }, [eventId])
-
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
-
-  return { markets, loading, error, refetch: fetchData }
 }
 
 /**
@@ -243,37 +206,6 @@ export function useAllSportsEventsWithOdds(): UseCalienteEventsResult {
   }, [fetchData])
 
   return { events, loading, error, refetch: fetchData }
-}
-
-/**
- * Fetch ALL markets for an event (used by event detail page).
- * Supports server-side search filtering.
- */
-export function useAllEventMarkets(eventId: string | null, search?: string) {
-  type MarketsResult = Awaited<ReturnType<typeof fetchAllMarketsForEvent>>
-  const [data, setData] = useState<MarketsResult>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const fetchData = useCallback(async () => {
-    if (!eventId) return
-    setLoading(true)
-    setError(null)
-    try {
-      const result = await fetchAllMarketsForEvent(eventId, search)
-      setData(result)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch markets')
-    } finally {
-      setLoading(false)
-    }
-  }, [eventId, search])
-
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
-
-  return { data, loading, error, refetch: fetchData }
 }
 
 /**

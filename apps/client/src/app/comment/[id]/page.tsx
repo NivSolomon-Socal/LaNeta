@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { BarChart3, Users, Gift, ArrowRight, Heart, MessageCircle } from 'lucide-react'
 import { getTeamLogo } from '@/utils/teamLogoResolver'
 import { getLeagueImage } from '@/utils/leagueImages'
+import { mainMarket, teamsFromName, type NeutralEventMarkets } from '@/lib/sports-format'
 
 const API_URL = process.env.NEXT_PUBLIC_CALIENTE_API_URL || 'http://localhost:3002'
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'https://app.laneta.ai'
@@ -61,49 +62,20 @@ async function getEventMarket(eventId: string): Promise<MarketData | null> {
     })
     if (!res.ok) return null
     const json = await res.json()
-    if (!json.success || !json.data?.Sport?.SBClass) return null
+    const event: NeutralEventMarkets | undefined = json?.success ? json.data?.event : undefined
+    if (!event) return null
 
-    const sport = json.data.Sport
-    const sbClasses = Array.isArray(sport.SBClass) ? sport.SBClass : [sport.SBClass]
-
-    for (const sbClass of sbClasses) {
-      if (!sbClass.SBType) continue
-      const sbTypes = Array.isArray(sbClass.SBType) ? sbClass.SBType : [sbClass.SBType]
-      for (const sbType of sbTypes) {
-        if (!sbType.Ev) continue
-        const events = Array.isArray(sbType.Ev) ? sbType.Ev : [sbType.Ev]
-        const event = events[0]
-        if (!event) continue
-
-        let homeTeam = ''
-        let awayTeam = ''
-        if (event.Teams?.Team) {
-          const teams = Array.isArray(event.Teams.Team) ? event.Teams.Team : [event.Teams.Team]
-          homeTeam = teams.find((t: any) => t.team_order === '0')?.name || teams[0]?.name || ''
-          awayTeam = teams.find((t: any) => t.team_order === '1')?.name || teams[1]?.name || ''
-        } else {
-          const parts = (event.name || '').split(/\s*[-]\s*/)
-          homeTeam = parts[0]?.trim() || ''
-          awayTeam = parts[1]?.trim() || ''
-        }
-
-        const mkts = event.Mkt ? (Array.isArray(event.Mkt) ? event.Mkt : [event.Mkt]) : []
-        const heroMkt = mkts.find((m: any) => m.Seln)
-        const selections = heroMkt
-          ? (Array.isArray(heroMkt.Seln) ? heroMkt.Seln : [heroMkt.Seln])
-              .filter((s: any) => s.Price?.dec_prc)
-              .slice(0, 3)
-          : []
-
-        return {
-          homeTeam,
-          awayTeam,
-          selections,
-          isLive: event.inplay_now === 'Y' || event.status === 'I',
-        }
-      }
+    const { home, away } = teamsFromName(event.name)
+    const main = mainMarket(event.markets)
+    return {
+      homeTeam: event.teams[0]?.name || home,
+      awayTeam: event.teams[1]?.name || away,
+      selections: (main?.selections ?? [])
+        .filter((s) => s.odds > 0)
+        .slice(0, 3)
+        .map((s) => ({ seln_id: s.id ?? '', name: s.name, Price: { dec_prc: s.odds.toFixed(2) } })),
+      isLive: event.is_live,
     }
-    return null
   } catch {
     return null
   }
