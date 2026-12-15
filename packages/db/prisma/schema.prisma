@@ -216,6 +216,8 @@ model EmailLog {
   updatedAt         DateTime      @updatedAt
 
   @@index([userId])
+  // Engagement segments: a user's emails of the last 7 days (admin segmentWhere).
+  @@index([userId, createdAt])
   @@index([status])
   @@index([sentAt])
   @@index([resendMessageId])

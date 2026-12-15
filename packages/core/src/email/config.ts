@@ -16,6 +16,8 @@ export interface EmailConfig {
   founderPhotoUrl: string | null;
   /** Who gets the new-signup notification. Empty: it isn't sent. */
   adminNotifyEmails: string[];
+  /** Who gets operational alerts (weekly deliverability check). Empty: they aren't sent. */
+  alertEmails: string[];
 }
 
 // Same defaults as laneta-server, except the founder photo (it defaulted to a stock photo).
@@ -32,6 +34,13 @@ function env(name: string): string | undefined {
   return value ? value : undefined;
 }
 
+function emailList(name: string): string[] {
+  return (env(name) ?? "")
+    .split(",")
+    .map((address) => address.trim())
+    .filter(Boolean);
+}
+
 export function getEmailConfig(): EmailConfig {
   const clientUrl = env("CLIENT_URL") ?? DEFAULTS.clientUrl;
   return {
@@ -43,10 +52,9 @@ export function getEmailConfig(): EmailConfig {
     adminUrl: env("ADMIN_BASE_URL") ?? `${clientUrl}/admin`,
     logoUrl: env("EMAIL_LOGO_URL") ?? DEFAULTS.logoUrl,
     founderPhotoUrl: env("FOUNDER_PHOTO_URL") ?? null,
-    adminNotifyEmails: (env("ADMIN_NOTIFY_EMAILS") ?? "")
-      .split(",")
-      .map((address) => address.trim())
-      .filter(Boolean),
+    adminNotifyEmails: emailList("ADMIN_NOTIFY_EMAILS"),
+    // laneta-server's ERROR_RECIPIENTS, without its hard-coded fallback address.
+    alertEmails: emailList("ALERT_EMAILS"),
   };
 }
 

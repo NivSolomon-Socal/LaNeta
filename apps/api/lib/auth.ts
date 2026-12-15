@@ -1,4 +1,5 @@
 import { verifyToken } from "@clerk/backend";
+import { withAuditEvents } from "@laneta/core/admin";
 import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
 import { authorizedParties } from "./clerk";
@@ -102,7 +103,9 @@ export function withRole(
     if (auth.kind === "user" && !roles.includes(auth.user.role)) {
       return jsonError(403, "Forbidden - insufficient role");
     }
-    return handler(req, auth, ctx);
+    // audit:action events for the AuditLog rows this request writes go out once it
+    // has finished (its transactions committed), and only for a successful response.
+    return withAuditEvents(() => handler(req, auth, ctx), (res) => res.ok);
   }, { allowApiKey: options.allowApiKey });
 }
 

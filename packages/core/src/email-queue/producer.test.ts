@@ -12,6 +12,7 @@ import {
   EmailQueueUnavailableError,
   enqueueEmail,
   enqueueEmailBulk,
+  getEmailQueueCounts,
   setDirectSendDeps,
   setEmailQueue,
   type EmailQueueLike,
@@ -183,5 +184,29 @@ describe("without REDIS_URL", () => {
 
     expect(await enqueueEmail(log)).toEqual({ queued: false, result: null, error: "Invalid `to` field" });
     expect(await db.emailLog.findUniqueOrThrow({ where: { id: log.emailLogId } })).toMatchObject({ status: "failed", errorMessage: "Invalid `to` field" });
+  });
+});
+
+describe("getEmailQueueCounts", () => {
+  const base = { add: async () => ({}), addBulk: async () => [], close: async () => {} };
+
+  it("is null without REDIS_URL (no queue)", async () => {
+    expect(await getEmailQueueCounts()).toBeNull();
+  });
+
+  it("is null for a queue that can't count", async () => {
+    setEmailQueue(base);
+    expect(await getEmailQueueCounts()).toBeNull();
+  });
+
+  it("returns waiting, active, completed and failed", async () => {
+    setEmailQueue({
+      ...base,
+      getWaitingCount: async () => 3,
+      getActiveCount: async () => 1,
+      getCompletedCount: async () => 40,
+      getFailedCount: async () => 2,
+    });
+    expect(await getEmailQueueCounts()).toEqual({ waiting: 3, active: 1, completed: 40, failed: 2 });
   });
 });

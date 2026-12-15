@@ -13,6 +13,18 @@ export interface EmailQueueLike {
   add(name: string, data: EmailJobData, opts?: JobsOptions): Promise<{ id?: string }>;
   addBulk(jobs: { name: string; data: EmailJobData; opts?: JobsOptions }[]): Promise<{ id?: string }[]>;
   close(): Promise<void>;
+  /** Job counts (a BullMQ Queue has them; fakes may leave them out). */
+  getWaitingCount?(): Promise<number>;
+  getActiveCount?(): Promise<number>;
+  getCompletedCount?(): Promise<number>;
+  getFailedCount?(): Promise<number>;
+}
+
+export interface EmailQueueCounts {
+  waiting: number;
+  active: number;
+  completed: number;
+  failed: number;
 }
 
 export type EnqueueResult =
@@ -119,6 +131,24 @@ export async function enqueueEmailBulk(jobs: { data: EmailJobData; opts?: JobsOp
   const added = await target.addBulk(jobs.map((job) => ({ name: job.name ?? EMAIL_JOB_NAME, data: job.data, opts: job.opts ?? {} })));
   console.info(`[email-queue] queued ${added.length} jobs`);
   return added.map((job) => ({ queued: true, jobId: job.id }));
+}
+
+/**
+ * The `email` queue's job counts, for admin system health (laneta-server's
+ * emailQueue block). null without REDIS_URL (no queue: emails are sent right
+ * away) or when the queue can't count. Throws when Redis is unreachable.
+ */
+export async function getEmailQueueCounts(): Promise<EmailQueueCounts | null> {
+  const target = currentQueue();
+  if (!target?.getWaitingCount || !target.getActiveCount || !target.getCompletedCount || !target.getFailedCount) return null;
+  await ensureConnected();
+  const [waiting, active, completed, failed] = await Promise.all([
+    target.getWaitingCount(),
+    target.getActiveCount(),
+    target.getCompletedCount(),
+    target.getFailedCount(),
+  ]);
+  return { waiting, active, completed, failed };
 }
 
 /**

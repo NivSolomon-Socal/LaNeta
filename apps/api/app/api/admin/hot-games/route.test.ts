@@ -55,6 +55,8 @@ describe("GET /api/admin/hot-games", () => {
       const json = await res.json();
       expect(json.hotGames.map((g: { id: string }) => g.id)).toEqual(["2", "1"]);
       expect(json).toMatchObject({ total: 2, page: 1, limit: 20, totalPages: 1, sports: ["football", "basketball"], scheduler: { accumulation: { message: "2 games" } } });
+      // The worker's hot-game-alerts status, in laneta-server's getStatus() shape; no worker in tests.
+      expect(json.scheduler).toMatchObject({ isActive: false, isRunning: false, lastExecution: null, schedule: "Worker status not available" });
       expect(json.metadata).toEqual({ count: 2, earliestGame: "2026-12-14T20:00:00Z", latestGame: "2026-12-15T00:00:00Z" });
     }
     expect(topEvents).toHaveBeenCalledWith({ days: "7", odds: "false" });
