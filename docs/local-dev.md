@@ -72,7 +72,6 @@ A new user goes to onboarding first.
 
 | What you see | Why | Fixed by |
 |---|---|---|
-| Onboarding fails with "phoneNumber is required" | The form doesn't ask for a phone number yet | `client-onboarding-phone` |
 | Event page shows "404 Pagina no encontrada" | The client reads the old market format | `client-sports-format` |
 | Dashboard top events missing | Same: old top-events field names | `client-sports-format` |
 | `/api/rewards/*` answers 500 | Rewards isn't on `main` yet | Rewards #63, #64 (on hold) |

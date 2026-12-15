@@ -19,7 +19,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` and `comment-moderation` queue consumers; the `hot-game-alerts`, `odds-watchlist` and `digest` (weekly suppression) cron jobs; job status published to Redis and manual runs requested by the admin API | the other jobs themselves (schedulers) |
-| `apps/client` | The player app from `laneta-client-main` (Next.js 16, React 19, Clerk 7): pages, its own `/api/*` routes that call `apps/api`, Socket.io notifications from `apps/worker`, browser PostHog | the landing pages (`laneta-lp-dev`) as a route group; reading the new sports format; onboarding phone number; rewards (waits for the API) |
+| `apps/client` | The player app from `laneta-client-main` (Next.js 16, React 19, Clerk 7): pages, its own `/api/*` routes that call `apps/api`, Socket.io notifications from `apps/worker`, browser PostHog | the landing pages (`laneta-lp-dev`) as a route group; reading the new sports format; rewards (waits for the API) |
 | `apps/admin`, `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
@@ -192,7 +192,7 @@ The player web app, copied from `laneta-client-main` and upgraded. Next.js **16.
 - **Sign-in:** Clerk components on `/sign-in` and `/sign-up`; `src/proxy.ts` (`clerkMiddleware`) protects every route except `/`, sign-in/up, `/onboarding`, `/comment/*`, `/api/top-events`, `/api/submit-offer`. The OG image route `/api/og/comment/:id` is therefore behind sign-in, as in the old client.
 - **Live notifications:** `src/contexts/SocketContext.tsx` connects to `NEXT_PUBLIC_SOCKET_URL`, or to the API URL when it isn't set (on GCP the load balancer routes `/socket.io` to the worker), with the Clerk token in `auth.token`. Listens for `notification`, `rewards:points_earned` and the comment events.
 - **Analytics:** PostHog in the browser only, through the `/ingest` rewrite to PostHog EU.
-- **Known gaps with `apps/api`:** reads the old raw-feed shape for event markets and laneta-server's top-events names (the event page answers 404, top events are empty); onboarding doesn't send `phoneNumber` (400); `/api/rewards/*` answers 500 until rewards is on `main`. Details in [old-client-compatibility.md](../old-client-compatibility.md).
+- **Known gaps with `apps/api`:** reads the old raw-feed shape for event markets and laneta-server's top-events names (the event page answers 404, top events are empty); `/api/rewards/*` answers 500 until rewards is on `main`. Details in [old-client-compatibility.md](../old-client-compatibility.md).
 - **Local run:** `pnpm dev` with `apps/api` and `apps/worker`, see [local-dev.md](../local-dev.md).
 
 ## apps/worker
@@ -394,7 +394,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | `withErrors` | Not started |
 | `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the odds-movement, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous, reports, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters are in `@laneta/sports`, from `sports` #10) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` and `comment-moderation` consumers are built; the cron jobs are hot-game alerts, the odds watchlist and the weekly suppression (`digest`), so the old server still runs the other schedulers. The admin API reads the job status and starts manual runs through Redis (`worker:status`, `worker:cron:run`). Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet; `apps/client` connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
-| `apps/client` | The old player app is in, upgraded to Next 16 / Clerk 7. Not yet: the landing pages as a route group, the new sports format, the onboarding phone number, deploy config |
+| `apps/client` | The old player app is in, upgraded to Next 16 / Clerk 7. Not yet: the landing pages as a route group, the new sports format, deploy config |
 | `apps/admin`, `apps/telegram-bot` | Not started; the old admin and bot are still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |

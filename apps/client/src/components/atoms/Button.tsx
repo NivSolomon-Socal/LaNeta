@@ -55,10 +55,12 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
                 d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
               />
             </svg>
-            Cargando...
+            <span>Cargando...</span>
           </>
         ) : (
-          children
+          // Wrapped so browser translation or extensions that rewrite text nodes can't
+          // break React when the label switches to "Cargando..." and back (removeChild error).
+          <span className="contents">{children}</span>
         )}
       </button>
     )

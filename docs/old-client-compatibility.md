@@ -7,7 +7,7 @@
 | **Plan** | [old-client-support-plan.md](old-client-support-plan.md) |
 | **Updated** | 2026-12-15 |
 
-Only what breaks or needs a change is listed. Everything else the client uses works against the new server: checked by running all three apps locally ([local-dev.md](local-dev.md)).
+Only what breaks or needs a change is listed. Fixed on `client` so far: Clerk sign-in (SDK upgrade) and the onboarding phone number. Everything else the client uses works against the new server: checked by running all three apps locally ([local-dev.md](local-dev.md)).
 
 ## Tech stack
 
@@ -29,7 +29,6 @@ The client and the server share no code, so their versions only need to speak th
 |---|---|---|---|---|
 | 1 | **Rate limit can't see the user's IP on GCP.** `apps/api/lib/rate-limit.ts` reads only `X-Real-IP` in production. Railway set it; Cloudflare and Google's load balancer don't | One shared `ip:unknown` bucket: **100 requests a minute for the whole site** | Read `CF-Connecting-IP`, trusted only from Cloudflare | `rate-limit-gcp` |
 | 2 | **The client's own route handlers share one IP.** `user/me`, `onboarding`, `tracking`, `alerts/toggle`, `subscription`, `rewards/*` go through `apps/client/src/app/api/*`, so the API sees the client server's IP | Even after fix 1, those users share one limit | Count signed-in requests per verified Clerk user | `rate-limit-gcp` |
-| 3 | **Onboarding needs `phoneNumber`.** `src/app/onboarding/page.tsx` doesn't send it | `400 Validation failed`: no new user can finish onboarding | Phone field, send `phoneNumber` and `phoneCountry` | `client-onboarding-phone` |
 | 4 | **Top events changed format.** `id`, `name`, `league`, `sport` ("football"), `start_time`; the client's `transformHotGameToEvent` needs `event_id` and drops a game without it | The dashboard's top events come back empty | Read the new names in `services/caliente.ts` | `client-sports-format` |
 | 5 | **Event markets changed format.** `data.event.markets[]`; the client reads `data.Sport.SBClass.SBType.Ev.Mkt` | The event page answers 404; the comment page shows no markets | Read `data.event.markets[]` | `client-sports-format` |
 | 6 | **User data is still in the Railway PostgreSQL.** | `GET /api/user/me` creates an empty row for an existing Clerk user: onboarding again, no points, watchlist or comments | `pg_dump` / restore into Cloud SQL, then `prisma migrate deploy` (all 23 laneta-server migrations are identical in `packages/db`) | `db-cutover` |

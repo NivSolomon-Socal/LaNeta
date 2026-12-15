@@ -10,9 +10,11 @@ import { useNavigationLoader } from '@/contexts/NavigationLoaderContext'
 import { Button } from '@/components/atoms/Button'
 import { BrandSelector } from '@/components/molecules/BrandSelector'
 import { cn } from '@/lib/utils'
+import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneErrorToSpanish, toE164 } from '@/lib/phone'
+import type { CountryCode } from 'libphonenumber-js/max'
 import {
   Target, Flame, Diamond, Rocket, Coffee, Zap, Trophy, Coins, Timer, Bell,
-  Check, Sparkles, PartyPopper, CheckCircle, BellOff, Building2
+  Check, Sparkles, PartyPopper, CheckCircle, BellOff, Building2, Phone
 } from 'lucide-react'
 
 const BUDGET_PRESETS = [
@@ -71,6 +73,9 @@ export default function OnboardingPage() {
   const [weeklyDigest, setWeeklyDigest] = useState(true)
   const [promotions, setPromotions] = useState(true)
   const [existingAccounts, setExistingAccounts] = useState<string[]>([])
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(DEFAULT_PHONE_COUNTRY)
+  const [phoneInput, setPhoneInput] = useState('')
+  const [phoneTouched, setPhoneTouched] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showSuccess, setShowSuccess] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -126,6 +131,9 @@ export default function OnboardingPage() {
   }, [amountToBet])
 
   const timeIndex = TIME_STEPS.findIndex((t) => t.value === timeToSpend)
+  // Required by the API; checked here with the same rules, sent as E.164.
+  const phoneE164 = toE164(phoneInput, phoneCountry)
+  const showPhoneError = phoneTouched && phoneInput.trim() !== '' && !phoneE164
 
   const goNext = useCallback(() => {
     if (step === 1) {
@@ -180,6 +188,13 @@ export default function OnboardingPage() {
       return
     }
 
+    if (!phoneE164) {
+      setPhoneTouched(true)
+      setErrors([phoneInput.trim() ? 'Ingresa un número de teléfono válido' : 'Ingresa tu número de teléfono'])
+      setIsSubmitting(false)
+      return
+    }
+
     try {
       const token = await getToken()
       if (!token) {
@@ -203,6 +218,8 @@ export default function OnboardingPage() {
           coordinates,
           alerts,
           existingAccounts,
+          phoneNumber: phoneE164,
+          phoneCountry,
           emailPreferences: {
             sportsAlerts,
             weeklyDigest,
@@ -220,7 +237,7 @@ export default function OnboardingPage() {
           router.push('/dashboard')
         }, 2000)
       } else {
-        setErrors(data.details || [data.error || 'Error al completar'])
+        setErrors((data.details || [data.error || 'Error al completar']).map(phoneErrorToSpanish))
       }
     } catch (err) {
       console.error('Onboarding error:', err)
@@ -610,6 +627,56 @@ export default function OnboardingPage() {
                   <p className="text-sm text-[#71717A]">Te avisamos cuando encuentres la mejor cuota</p>
                 </div>
 
+                {/* Phone number (required) */}
+                <div className="mb-5">
+                  <label htmlFor="onboarding-phone" className="flex items-center gap-2 text-sm font-semibold text-white mb-2">
+                    <Phone className="w-4 h-4 text-emerald-400" />
+                    <span>Tu número de teléfono</span>
+                  </label>
+                  <div
+                    className={cn(
+                      'flex rounded-xl border bg-white/[0.04] transition-colors focus-within:border-[#2DD4A0]/60',
+                      showPhoneError ? 'border-[#EF4444]/60' : 'border-white/[0.08]'
+                    )}
+                  >
+                    <select
+                      aria-label="País"
+                      value={phoneCountry}
+                      onChange={(e) => setPhoneCountry(e.target.value as CountryCode)}
+                      className="bg-transparent text-white text-sm pl-3 pr-1 py-3 rounded-l-xl outline-none border-r border-white/[0.08] cursor-pointer"
+                    >
+                      {PHONE_COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code} className="bg-[#121214]">
+                          {`${c.flag} ${c.dialCode}`}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      id="onboarding-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="55 1234 5678"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      onBlur={() => setPhoneTouched(true)}
+                      aria-invalid={showPhoneError}
+                      aria-describedby="onboarding-phone-hint"
+                      className="flex-1 min-w-0 bg-transparent text-white text-sm px-3 py-3 rounded-r-xl outline-none placeholder:text-[#52525B]"
+                    />
+                  </div>
+                  <p
+                    id="onboarding-phone-hint"
+                    className={cn('text-xs mt-1.5', showPhoneError ? 'text-[#EF4444]' : 'text-[#71717A]')}
+                  >
+                    <span>
+                      {showPhoneError
+                        ? 'Ingresa un número de teléfono válido'
+                        : 'Lo usamos para tu cuenta. Puedes escribirlo con o sin código de país.'}
+                    </span>
+                  </p>
+                </div>
+
                 {/* Big animated toggle */}
                 <button
                   type="button"
@@ -739,6 +806,7 @@ export default function OnboardingPage() {
                 type="button"
                 onClick={handleSubmit}
                 isLoading={isSubmitting}
+                disabled={!phoneE164}
                 className="flex-1 !py-3.5 !text-sm !font-bold !tracking-wide !rounded-xl !shadow-[0_0_25px_rgba(45,212,160,0.3)] active:!scale-[0.95]"
                 style={{
                   background: 'linear-gradient(90deg, #2DD4A0, #22B88A)',
