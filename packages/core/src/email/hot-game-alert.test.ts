@@ -136,6 +136,33 @@ describe("sendHotGameAlertBurst", () => {
     });
   });
 
+  it("leaves out users in the dead engagement segment (laneta-server's burst exclusion), keeps cooling and active ones", async () => {
+    const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
+    const mail = (userId: string, data: { createdAt: Date; deliveredAt?: Date; openedAt?: Date; status?: "queued" | "failed" }) =>
+      db.emailLog.create({ data: { userId, subject: "s", status: "sent" as const, ...data } });
+
+    const neverEmailed = await newUser(); // active: no emails in the last 7 days
+    const opened = await newUser(); // active: opened in the last 3 days
+    await mail(opened.id, { createdAt: hoursAgo(30), deliveredAt: hoursAgo(30), openedAt: hoursAgo(20) });
+    const cooling = await newUser(); // delivered in the last 3 days, not opened
+    await mail(cooling.id, { createdAt: hoursAgo(30), deliveredAt: hoursAgo(30) });
+    const dead = await newUser(); // emailed 5 days ago, never delivered or opened
+    await mail(dead.id, { createdAt: hoursAgo(5 * 24) });
+    const oldDead = await newUser(); // only emails older than 7 days: active again
+    await mail(oldDead.id, { createdAt: hoursAgo(8 * 24) });
+    // Emails that never left don't count (laneta-server counted them; the admin segments still do).
+    const unsent = await newUser();
+    await mail(unsent.id, { createdAt: hoursAgo(5 * 24), status: "failed" });
+    await mail(unsent.id, { createdAt: hoursAgo(4 * 24), status: "queued" });
+    const { enqueue, items } = fakeEnqueue();
+
+    await sendHotGameAlertBurst(games, { db, enqueue, now });
+
+    const sentTo = new Set(items().map((item) => item.to));
+    for (const user of [neverEmailed, opened, cooling, oldDead, unsent]) expect(sentTo.has(user.email)).toBe(true);
+    expect(sentTo.has(dead.email)).toBe(false);
+  });
+
   it("uses the admin's subject override when it is active", async () => {
     await newUser();
     await db.emailTemplate.create({ data: { type: "hot_game_alert", name: "Hot game", subject: "¡Partidos calientes!", htmlContent: "", isActive: true } });
