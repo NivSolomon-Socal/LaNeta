@@ -7,7 +7,7 @@
 | **PR** | [#72](https://github.com/NivSolomon-Socal/LaNeta/pull/72) → `main` (draft) |
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-15 |
-| **Last logged commit** | `8030180` analytics: docs match the built events (server_app, person_deleted, built-so-far list), env examples for person deletion |
+| **Last logged commit** | `c9870e1` analytics: build log, architecture and tracker for events that name the user |
 | **Tests** | analytics 25, core 712, api 540, worker 149 (with `TEST_REDIS_URL`), sports 269, redis 40, db 2 (2026-12-15) |
 | **Depends on** | everything on `main` up to #68 (merged in 2026-12-15). Telegram bot, Genius, rewards and client events come with those branches |
 
@@ -78,7 +78,7 @@ laneta-server sent product events to PostHog from `configs/posthog.js`, and the 
 ### 2026-12-15: every event names its user and item; API and worker events from the catalog
 - **Why:** the user asked that each event be specific: who (email) and what (which item, which comment), "as many events as you can", from `docs/posthog/event-catalog.md`. **Asked by:** the user.
 - **Changed:** `track(distinctId, …)` → `trackUser` / `trackAdmin` / `trackSystem` with common properties; "no email on events" rule reversed (user's decision). 15 events → about 120 (catalog "Built so far"): account, onboarding, profile with old/new values, sports and watchlist views, watchlist, comments (incl. received likes/replies), email (webhook and queue), alerts, admin actions, friction from `withAuth`, worker jobs. Core: `deleteUserByClerkId` returns name and createdAt; `getWatchlist` also returns the expired rows; `findWatchlistItem`, `countUpcomingWatchlistItems`; comment analytics facts carry ids, text and author.
-- **Commits:** `c6cff14`, `1818f5b`, `6e13fc8`, `78468ca`, `4ff235c`, `68f48ee`, `8030180`
+- **Commits:** `c6cff14`, `1818f5b`, `6e13fc8`, `78468ca`, `4ff235c`, `68f48ee`, `8030180`, `c9870e1`
 - **Files:** `packages/analytics/src/**`, `apps/api/lib/{analytics,analytics-email,analytics-requests,viewer,comment-effects,auth}.ts`, about 50 route files, `apps/worker/src/analytics.ts` and jobs, `packages/core/src/{comments,watchlist,users}`, `docs/posthog/*`
 - **Tests:** analytics 12 → 25, api 394 → 540 (most from `main`; `analytics-events.test.ts` rewritten: 25 tests), worker +6 (`src/analytics.test.ts`), core +1.
 - **Checked:** `pnpm lint` (9 workspaces), `pnpm test` all green (one `odds-email-gate` flake inside the turbo run, untouched by this branch, passed 4 reruns), `pnpm build` ✅.
@@ -132,6 +132,7 @@ laneta-server sent product events to PostHog from `configs/posthog.js`, and the 
   - `4ff235c` 2026-12-15 analytics: admin actions name the admin and the target user; friction events from withAuth; tests for the new event contract
   - `68f48ee` 2026-12-15 analytics: worker events (alerts, target reached, email sent/failed, hot games, AI flag, became_inactive) under the user they are about
   - `8030180` 2026-12-15 analytics: docs match the built events (server_app, person_deleted, built-so-far list), env examples for person deletion
+  - `c9870e1` 2026-12-15 analytics: build log, architecture and tracker for events that name the user
 
 ## Verification
 2026-12-15: `pnpm lint` 9/9 ✅; `pnpm test` (with `TEST_REDIS_URL`) analytics 25, core 712, api 540, worker 149, sports 269, redis 40, db 2 ✅; `pnpm build` ✅ (the `instrumentation.ts` Edge-runtime warning about `process.once` predates this change). Not checked against a live PostHog project.
