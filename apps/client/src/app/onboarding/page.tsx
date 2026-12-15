@@ -10,7 +10,8 @@ import { useNavigationLoader } from '@/contexts/NavigationLoaderContext'
 import { Button } from '@/components/atoms/Button'
 import { BrandSelector } from '@/components/molecules/BrandSelector'
 import { cn } from '@/lib/utils'
-import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneErrorToSpanish, toE164 } from '@/lib/phone'
+import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, countryOfTypedNumber, phoneErrorToSpanish, toE164 } from '@/lib/phone'
+import { CountryPhonePicker } from '@/components/molecules/CountryPhonePicker'
 import type { CountryCode } from 'libphonenumber-js/max'
 import {
   Target, Flame, Diamond, Rocket, Coffee, Zap, Trophy, Coins, Timer, Bell,
@@ -639,18 +640,7 @@ export default function OnboardingPage() {
                       showPhoneError ? 'border-[#EF4444]/60' : 'border-white/[0.08]'
                     )}
                   >
-                    <select
-                      aria-label="País"
-                      value={phoneCountry}
-                      onChange={(e) => setPhoneCountry(e.target.value as CountryCode)}
-                      className="bg-transparent text-white text-sm pl-3 pr-1 py-3 rounded-l-xl outline-none border-r border-white/[0.08] cursor-pointer"
-                    >
-                      {PHONE_COUNTRIES.map((c) => (
-                        <option key={c.code} value={c.code} className="bg-[#121214]">
-                          {`${c.flag} ${c.dialCode}`}
-                        </option>
-                      ))}
-                    </select>
+                    <CountryPhonePicker value={phoneCountry} onChange={setPhoneCountry} />
                     <input
                       id="onboarding-phone"
                       type="tel"
@@ -658,7 +648,13 @@ export default function OnboardingPage() {
                       autoComplete="tel"
                       placeholder="55 1234 5678"
                       value={phoneInput}
-                      onChange={(e) => setPhoneInput(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value
+                        setPhoneInput(next)
+                        // A number typed with "+" picks its own country, when the picker has it.
+                        const typed = countryOfTypedNumber(next)
+                        if (typed && typed !== phoneCountry && PHONE_COUNTRIES.some((c) => c.code === typed)) setPhoneCountry(typed)
+                      }}
                       onBlur={() => setPhoneTouched(true)}
                       aria-invalid={showPhoneError}
                       aria-describedby="onboarding-phone-hint"
