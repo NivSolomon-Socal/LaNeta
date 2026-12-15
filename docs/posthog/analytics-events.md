@@ -7,7 +7,8 @@ The events we track to see where users get stuck and to follow each user from fi
 - **Server events record facts**: a signup, a postback, points awarded, an email delivered. Ad blockers can't block them, so counts and revenue come from them.
 - **Client events record intent and friction**: what the user saw, clicked, gave up on, or hit an error on. They show where users get stuck.
 - **One identity**: our database `User.id` is the `distinct_id` everywhere (client, API, worker, bot), as in the old code. The client calls `posthog.identify(User.id)` at sign-up and login, so the visitor before sign-up and the user after it are one person. See [Identity](#identity-linking-pre-sign-up-activity-to-the-user) below.
-- **One list of names**: event names and property types live in `packages/types`, so every app sends the same events.
+- **One list of names**: event names and property types live in `packages/analytics` (`events.ts`), so every app sends the same events. The full list is [event-catalog.md](event-catalog.md).
+- **Every event names its person**: server events carry `user_id`, `user_email` and `user_full_name` as properties, plus the item they acted on. The event name is the action, never the person.
 - **Super properties on every event**: `market`, `platform` (web, pwa, telegram), `app_version`, `is_logged_in`, `days_since_signup`. When a P1 number moves, these are the first breakdowns to check: did it change for one market, one platform, or since one release?
 
 Events marked *(exists)* are already sent by the old code. Some old names differ from the names here; the old name is given in the table.
@@ -46,7 +47,7 @@ sequenceDiagram
 | 4 | Set person properties with `identify`: `$set_once` for first-touch values (`initial_utm_source`, `initial_var1`, `signup_method`, `signed_up_at`, `market`), `$set` for values that change (`onboarding_completed`, `time_zone`, `alerts_enabled`). | `$set_once` keeps the original acquisition source even if the user later arrives through another campaign. |
 | 5 | Landing pages and the app share **one domain and one PostHog instance**. The landing pages move into `apps/client` as a route group, so the anonymous cookie carries over by itself. | Then no hand-off is needed. If the landing pages ever live on another domain again, pass the ID with PostHog's `bootstrap: { distinctID }` option on `posthog.init`, not with `identify`. |
 | 6 | Telegram users start with their Telegram ID as the `distinct_id`. When a bot user links their La Neta account (`telegram_linked`), the server calls `posthog.alias({ distinctId: User.id, alias: telegramId })` once. | This merges the bot history into the same person, so funnel 12 (Telegram) and the full life-cycle funnel see one user. This is the only place `alias` is needed. |
-| 7 | Decide which personal data goes to PostHog. The old client sends email, first and last name as person properties. Keep only what support and campaigns actually need. | PostHog then holds personal data, which matters for privacy rules and account-deletion requests. On `user_deleted`, delete the person in PostHog too. |
+| 7 | Every event carries the user's email and name (decided 2026-12-15, see [event-catalog.md](event-catalog.md)), so any event can be filtered to one person. The `distinct_id` stays `User.id` (rule 2). | PostHog then holds personal data on every event. A deleted account deletes its PostHog person and events (event-catalog.md, "Privacy"). |
 
 ### Bugs in the old code (don't carry over)
 

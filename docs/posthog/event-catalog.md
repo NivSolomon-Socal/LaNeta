@@ -32,7 +32,8 @@ Added automatically by `trackUser(user, event, props)` on the server and by the 
 | `days_since_signup` | `12` | |
 | `onboarding_completed` | `true` | |
 | `market` | `mx` | |
-| `platform` | `web` / `pwa` / `telegram` / `email` / `server` | Where the action happened |
+| `platform` | `web` / `pwa` / `telegram` / `email` / `server` | Where the action happened (`server` for every API and worker event) |
+| `server_app` | `api` / `worker` / `bot` | Server events: which app sent it. Not called `source`, because several events have their own `source` |
 | `app_version` | `2026.12.15` | |
 | `is_logged_in` | `true` | |
 | `anon_id` | `0193…` | Client only, before sign-up |
@@ -49,6 +50,36 @@ Abbreviations in the tables below:
 
 - **Side:** S = server (apps/api), C = client (browser), W = worker, B = Telegram bot.
 - **Event fields:** "event" means a sports event (match). `event_ref` stands for the four properties `event_id`, `event_name`, `sport_code` and `league_name`.
+
+---
+
+## Built so far
+
+On the `analytics` branch, the API (`apps/api`) and the worker (`apps/worker`) send these events. Each one goes through `trackUser`, `trackAdmin` or `trackSystem` in `@laneta/analytics`, and TypeScript refuses an event without its user. The client, Telegram bot, Genius and rewards events come with their own branches.
+
+| Section | Events sent now |
+|---|---|
+| 2 Sign-up and sign-in | `user_signed_up`, `user_logged_in`, `account_linked_existing`, `auth_rejected_banned` |
+| 3 Onboarding | `onboarding_completed`, `onboarding_failed` |
+| 4 Profile | `user_profile_updated`, `user_profile_update_failed`, `alerts_toggled`, `weekly_digest_toggled`, `promotions_toggled`, `subscription_viewed`, `user_deleted` (or `person_deleted`, see Privacy) |
+| 5 Sports | `top_events_viewed`, `sports_list_viewed`, `sport_tab_viewed`, `league_viewed`, `event_odds_viewed`, `event_markets_viewed` |
+| 6 Watchlist | `watchlist_viewed`, `watchlist_item_added`, `watchlist_item_add_failed`, `watchlist_item_removed`, `watchlist_item_remove_failed`, `watchlist_target_odds_set` / `_updated` / `_cleared`, `watchlist_target_odds_reached`, `watchlist_item_expired` |
+| 7 Alerts | `alert_sent`, `alert_skipped` |
+| 8 Affiliate | `affiliate_tracking_saved`, `affiliate_tracking_ignored` |
+| 9 Comments | `comment_thread_viewed`, `comment_page_viewed`, `comment_replies_viewed`, `comment_posted`, `comment_post_failed`, `comment_blocked`, `comment_flagged_by_ai`, `comment_liked`, `comment_unliked`, `comment_like_received`, `comment_reply_received`, `comment_reported`, `comment_report_failed`, `comment_deleted`, `comment_delete_failed`, `user_comment_banned`, `user_comment_unbanned` |
+| 10 Email | `email_sent`, `email_send_failed`, `email_delivered`, `email_opened`, `email_clicked`, `email_bounced`, `email_complained`, `unsubscribed`, `welcome_email_sent`, `user_suppressed` |
+| 11 Hot games | `hot_games_sent` |
+| 16 Life cycle | `became_inactive` |
+| 17 Errors | `api_error`, `rate_limited`, `validation_failed`, `slow_request` (any signed-in request, from `withAuth`) |
+| 18 Admin | `admin_dashboard_viewed`, `admin_search_performed`, `admin_users_listed`, `admin_user_viewed`, `admin_user_banned` / `_unbanned`, `admin_user_role_changed`, `admin_user_preferences_changed`, `admin_user_deleted`, `admin_audit_log_viewed`, `admin_comments_viewed`, `admin_comment_status_changed`, `admin_comment_user_banned` / `_unbanned`, `admin_banned_words_viewed`, `admin_banned_word_added` / `_removed`, `admin_email_templates_listed`, `admin_email_template_viewed` / `_updated` / `_reset` / `_deleted`, `admin_test_email_sent`, `admin_email_suppressed`, `admin_email_logs_viewed`, `admin_email_stats_viewed`, `admin_engagement_segments_viewed`, `admin_hot_games_viewed`, `admin_hot_games_triggered`, `admin_broadcast_sent`, `admin_online_users_viewed`, `admin_watchlist_viewed`, `admin_top_events_populated`, `admin_system_health_viewed` |
+
+Differences from the tables below, found while building:
+
+- Admin events made with the internal API key are sent under `distinct_id` `internal-api-key`, with `user_email: null` and `user_role: "internal"`.
+- `admin_email_suppressed` is the admin's bulk "suppress dead users" action: `suppressed_count`, not one address.
+- `admin_broadcast_sent` carries `title`, `body`, `type` and `recipients_count`.
+- Server events can't see the odds of an event at removal time, so `watchlist_item_removed` has `odds_when_added` and `target_odds`, not `current_odds`.
+- Sports view events read the event name from the answer; when the feed doesn't name it, `event_name` is `null` and `event_id` identifies it.
 
 ---
 
@@ -396,4 +427,6 @@ Not events: these sit on the person and are always current.
 
 ## Privacy
 
-Every event now carries `user_email`, so PostHog holds personal data on each event. On `user_deleted`, delete the person in PostHog **with their events** (PostHog's "delete person and events"). Never send passwords, OTP codes or full card or payment data, even when a form contains them.
+Every event now carries `user_email`, so PostHog holds personal data on each event. Never send passwords, OTP codes or full card or payment data, even when a form contains them.
+
+When an account is deleted (by the user through Clerk, or by a superadmin), the API deletes the PostHog person **with all their events**, if `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` are set. Since `user_deleted` would be erased with the rest, it then sends `person_deleted` instead: a system event (`distinct_id` `laneta-system`, no email, no person profile) with only `user_id`, `deleted_by` and `days_since_signup`, so deletions can still be counted. Without the key, `user_deleted` is sent under the user and nothing is erased.
