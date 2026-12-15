@@ -1,5 +1,13 @@
 import { PostHog } from "posthog-node";
-import type { EventMap, EventName } from "./events";
+import {
+  INTERNAL_ACTOR_ID,
+  internalContext,
+  userContext,
+  type AnalyticsSource,
+  type AnalyticsTarget,
+  type AnalyticsUser,
+} from "./context";
+import type { AdminEventMap, AdminEventName, EventMap, UserEventName } from "./events";
 
 /** The part of the posthog-node client we use (lets tests pass a fake). */
 export interface PostHogLike {
@@ -13,7 +21,24 @@ export interface PostHogLike {
 export interface Analytics {
   /** False when no API key is configured: every call below does nothing. */
   readonly enabled: boolean;
-  track<E extends EventName>(distinctId: string, event: E, properties: EventMap[E]): void;
+  /** Which app sends the events ("api", "worker", "bot"); on every event as `source`. */
+  readonly source: AnalyticsSource;
+  /**
+   * Sends `event` about `user`, under their id, with the common properties
+   * (user_id, user_email, user_full_name, role, plan, …) added. The only way to send
+   * a user event, so none can go out without naming its person.
+   */
+  trackUser<E extends UserEventName>(user: AnalyticsUser, event: E, properties: EventMap[E]): void;
+  /**
+   * Sends an admin action, under the admin's id (or "internal-api-key" for API key
+   * calls), with the admin's common properties plus target_user_id / target_user_email.
+   */
+  trackAdmin<E extends AdminEventName>(
+    admin: AnalyticsUser | null,
+    target: AnalyticsTarget | null,
+    event: E,
+    properties: AdminEventMap[E],
+  ): void;
   /** Sets person properties. `set` can change later; `setOnce` is kept from the first call. */
   identify(distinctId: string, set: Record<string, unknown>, setOnce?: Record<string, unknown>): void;
   /** Merges an anonymous (landing page) distinct id into `distinctId`. */
@@ -27,7 +52,7 @@ export interface Analytics {
  * Wraps a PostHog client. Analytics must never break a request: every method is
  * synchronous from the caller's side and swallows (logs) any error.
  */
-export function createAnalytics(client: PostHogLike | null): Analytics {
+export function createAnalytics(client: PostHogLike | null, source: AnalyticsSource = "api"): Analytics {
   const safe = (what: string, fn: (c: PostHogLike) => void) => {
     if (!client) return;
     try {
@@ -38,7 +63,24 @@ export function createAnalytics(client: PostHogLike | null): Analytics {
   };
   return {
     enabled: client !== null,
-    track: (distinctId, event, properties) => safe(event, (c) => c.capture({ distinctId, event, properties })),
+    source,
+    trackUser: (user, event, properties) =>
+      safe(event, (c) =>
+        c.capture({ distinctId: user.id, event, properties: { ...userContext(user, source), ...properties } }),
+      ),
+    trackAdmin: (admin, target, event, properties) =>
+      safe(event, (c) =>
+        c.capture({
+          distinctId: admin?.id ?? INTERNAL_ACTOR_ID,
+          event,
+          properties: {
+            ...(admin ? userContext(admin, source) : internalContext(source)),
+            target_user_id: target?.id ?? null,
+            target_user_email: target?.email ?? null,
+            ...properties,
+          },
+        }),
+      ),
     identify: (distinctId, set, setOnce) =>
       safe("identify", (c) =>
         c.identify({ distinctId, properties: { $set: set, ...(setOnce && { $set_once: setOnce }) } }),
@@ -58,6 +100,13 @@ export function createAnalytics(client: PostHogLike | null): Analytics {
 }
 
 let shared: Analytics | undefined;
+let sharedSource: AnalyticsSource = "api";
+
+/** Sets the `source` of the process-wide client. Call once at startup, before any event (worker: "worker"). */
+export function setAnalyticsSource(source: AnalyticsSource): void {
+  sharedSource = source;
+  shared = undefined;
+}
 
 /**
  * The process-wide client, created on first use from POSTHOG_API_KEY and
@@ -77,6 +126,7 @@ export function getAnalytics(): Analytics {
             enableExceptionAutocapture: false,
           })
         : null,
+      sharedSource,
     );
   }
   return shared;

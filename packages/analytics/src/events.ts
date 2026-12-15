@@ -1,50 +1,247 @@
 /**
- * Every server-side PostHog event and its properties, named exactly as in
- * laneta-server so existing dashboards and funnels keep working.
+ * Every server-side PostHog event and its own properties, from
+ * docs/posthog/event-catalog.md (section numbers below match it).
  *
- * Deliberate differences from laneta-server (personal data):
- * - No `email` on events (it stays on the person profile, set by identify).
- * - user_profile_updated sends the names of the changed fields, plus the values
- *   of the non-personal ones, not first name, last name, phone or accounts.
+ * The common properties (`user_id`, `user_email`, `user_full_name`, role, plan, …) are
+ * not listed here: `trackUser` and `trackAdmin` add them to every event, so each event
+ * names one specific person. The event name is the action, never the person.
+ *
+ * Names that already exist in PostHog (laneta-server) keep their names, so existing
+ * dashboards keep working: user_logged_in, watchlist_target_odds_updated,
+ * reward_points_earned, bot_message_blocked.
  */
-export interface EventMap {
-  user_signed_up: { signup_method: string };
-  user_deleted: Record<string, never>;
-  user_logged_in: { subscription: string };
-  user_profile_updated: {
-    changed_fields: string[];
-    time_zone?: string;
-    language?: string;
-    amount_to_bet?: number;
-    time_to_spend_minutes?: number;
-    alerts_enabled?: boolean;
+
+/** A sports event (match), named so it can be read without a lookup. */
+export interface EventRef {
+  event_id: string;
+  event_name: string | null;
+  sport_code: string | null;
+}
+
+/** A comment, named so it can be read without a lookup. */
+export interface CommentRef {
+  comment_id: string;
+  comment_author_id: string | null;
+  comment_author_email: string | null;
+  comment_excerpt: string;
+}
+
+/** Old and new values of one changed field. */
+export type Change<T> = { from: T; to: T };
+
+export interface AdminEventMap {
+  admin_dashboard_viewed: Record<string, never>;
+  admin_search_performed: { query: string; results_count: number };
+  admin_users_listed: { filters: Record<string, string>; page: number | null; format: "json" | "csv" };
+  admin_user_viewed: Record<string, never>;
+  admin_user_banned: Record<string, never>;
+  admin_user_unbanned: Record<string, never>;
+  admin_user_role_changed: { role_from: string; role_to: string };
+  admin_user_preferences_changed: { changed_fields: string[]; changes: Record<string, Change<unknown>> };
+  admin_user_deleted: Record<string, never>;
+  admin_audit_log_viewed: { filters: Record<string, string>; format: "json" | "csv" };
+  admin_comments_viewed: { list: "all" | "flagged" | "reports" | "stats"; filters: Record<string, string> };
+  admin_comment_status_changed: CommentRef & { status_from: string | null; status_to: string };
+  admin_comment_user_banned: { reason: string | null; until: string | null };
+  admin_comment_user_unbanned: Record<string, never>;
+  admin_banned_word_added: { word: string };
+  admin_banned_word_updated: { word: string; changed_fields: string[] };
+  admin_banned_word_removed: { word: string };
+  admin_banned_words_viewed: { count: number };
+  admin_email_template_viewed: { template: string };
+  admin_email_templates_listed: { count: number };
+  admin_email_template_updated: { template: string; changed_fields: string[] };
+  admin_email_template_reset: { template: string };
+  admin_test_email_sent: { template: string; to_email: string };
+  admin_email_suppressed: { suppressed_email: string; reason: string | null };
+  admin_email_logs_viewed: { filters: Record<string, string>; format: "json" | "csv" };
+  admin_email_stats_viewed: Record<string, never>;
+  admin_engagement_segments_viewed: { segment: string | null };
+  admin_hot_games_viewed: { games_count: number };
+  admin_hot_games_triggered: { accepted: boolean };
+  admin_broadcast_sent: { title: string; body: string; url: string | null };
+  admin_online_users_viewed: { count: number };
+  admin_watchlist_viewed: { list: "stats" | "items" };
+  admin_top_events_populated: { status: number };
+  admin_system_health_viewed: Record<string, never>;
+}
+
+export interface EventMap extends AdminEventMap {
+  // 2. Sign-up and sign-in
+  user_signed_up: {
+    signup_method: string;
+    referral_code: string | null;
+    created_via: "webhook" | "me_fallback";
+    linked_existing: boolean;
   };
+  user_logged_in: { session_id: string; days_since_last_login: number | null };
+  account_linked_existing: { previous_clerk_id: string | null; new_clerk_id: string };
+  auth_rejected_banned: { route: string; method: string };
+
+  // 3. Onboarding
   onboarding_completed: {
     amount_to_bet: number;
     time_to_spend_minutes: number;
     alerts_enabled: boolean;
     existing_accounts: string[];
+    time_zone: string | null;
+    phone_set: boolean;
+    minutes_since_signup: number | null;
   };
-  alerts_toggled: { alerts_enabled: boolean };
-  affiliate_tracking_saved: { click_id: string | null; network: string | null; area: string | null };
+  onboarding_failed: { reason: "already_completed" | "validation" | "not_found"; details: string | null };
 
-  watchlist_item_added: {
-    event_id: string;
-    event_name: string;
-    sport_code: string;
+  // 4. Profile and settings
+  user_profile_updated: { changed_fields: string[]; changes: Record<string, Change<unknown>> };
+  user_profile_update_failed: { reason: string; fields: string[] };
+  alerts_toggled: { alerts_enabled_from: boolean; alerts_enabled_to: boolean; source: "settings" };
+  weekly_digest_toggled: { from: boolean | null; to: boolean };
+  promotions_toggled: { from: boolean | null; to: boolean };
+  subscription_viewed: { plan_name: string | null; plan_type: string | null };
+  user_deleted: { deleted_by: "user" | "admin"; days_since_signup: number | null };
+
+  // 5. Sports browsing (sent once per user and item every 10 minutes)
+  top_events_viewed: { event_ids: string[]; count: number; days: number | null };
+  sports_list_viewed: { count: number };
+  sport_tab_viewed: { sport_code: string };
+  league_viewed: { sport_code: string; league_id: string };
+  event_odds_viewed: EventRef & { market_type: string | null };
+  event_markets_viewed: EventRef;
+
+  // 6. Watchlist
+  watchlist_viewed: { items_count: number; finished_count: number; event_ids: string[]; selections: string[] };
+  watchlist_item_added: EventRef & {
     selection_name: string;
     current_odds: number;
     target_odds: number | null;
+    start_time: string;
+    was_already_watched: boolean;
+    watchlist_size_after: number;
+    channel: "web";
   };
-  watchlist_item_removed: { event_id: string; selection_name: string };
-  watchlist_target_odds_updated: { event_id: string; selection_name: string; target_odds: number | null };
+  watchlist_item_add_failed: EventRef & {
+    selection_name: string | null;
+    reason: "validation" | "limit_reached" | "already_started" | "not_found";
+    details: string | null;
+  };
+  watchlist_item_removed: EventRef & {
+    selection_name: string;
+    odds_when_added: number | null;
+    target_odds: number | null;
+    hours_watched: number | null;
+    watchlist_size_after: number;
+    channel: "web";
+  };
+  watchlist_item_remove_failed: { event_id: string; selection_name: string; reason: "not_found" };
+  watchlist_target_odds_set: EventRef & { selection_name: string; target_odds_to: number; current_odds: number | null };
+  watchlist_target_odds_updated: EventRef & {
+    selection_name: string;
+    target_odds_from: number;
+    target_odds_to: number;
+    current_odds: number | null;
+  };
+  watchlist_target_odds_cleared: EventRef & { selection_name: string; target_odds_from: number | null };
+  watchlist_target_odds_reached: EventRef & { selection_name: string; target_odds: number; odds_reached: number };
+  watchlist_item_expired: EventRef & { selection_name: string; start_time: string };
 
-  comment_posted: { event_id: string; event_name: string; is_reply: boolean; content_length: number };
-  comment_deleted: { comment_id: string; event_id: string; deleted_by_admin: boolean };
-  comment_liked: { comment_id: string; liked: boolean };
-  comment_reported: { comment_id: string; reason: string };
+  // 7. Alerts
+  alert_sent: EventRef & {
+    type: "hot_game" | "odds_movement" | "target_reached";
+    channel: "socket" | "email";
+    selection_name: string | null;
+    odds_from: number | null;
+    odds_to: number | null;
+  };
+  alert_skipped: EventRef & {
+    type: "hot_game" | "odds_movement" | "target_reached";
+    reason: string;
+    selection_name: string | null;
+  };
 
-  reward_points_earned: { task_type: string; points: number; total_points: number; stations_unlocked: number };
+  // 8. Affiliate
+  affiliate_tracking_saved: { click_id: string | null; network: string | null; area: string | null };
+  affiliate_tracking_ignored: {
+    click_id_existing: string | null;
+    click_id_new: string | null;
+    network_existing: string | null;
+    network_new: string | null;
+  };
+
+  // 9. Comments
+  comment_thread_viewed: { event_id: string; comments_count: number; page: number | null };
+  comment_page_viewed: CommentRef & { event_id: string; event_name: string | null };
+  comment_replies_viewed: { parent_comment_id: string; replies_count: number };
+  comment_posted: EventRef & {
+    comment_id: string;
+    content: string;
+    content_length: number;
+    is_reply: boolean;
+    parent_comment_id: string | null;
+    parent_author_id: string | null;
+    parent_author_email: string | null;
+  };
+  comment_post_failed: { event_id: string | null; reason: string; content_length: number };
+  comment_blocked: { event_id: string | null; reason: string; content: string };
+  comment_flagged_by_ai: CommentRef & { event_id: string; status: string; ai_reason: string | null };
+  comment_liked: CommentRef & { event_id: string; likes_after: number | null };
+  comment_unliked: CommentRef & { event_id: string; likes_after: number | null };
+  comment_like_received: { comment_id: string; comment_excerpt: string; liked_by_user_id: string; liked_by_email: string };
+  comment_reply_received: {
+    parent_comment_id: string;
+    reply_comment_id: string;
+    reply_excerpt: string;
+    replied_by_user_id: string;
+    replied_by_email: string;
+  };
+  comment_reported: CommentRef & { event_id: string; reason: string; details: string | null };
+  comment_report_failed: { comment_id: string; reason: string };
+  comment_deleted: CommentRef & {
+    event_id: string;
+    deleted_by: "author" | "admin" | "superadmin";
+    comment_age_hours: number | null;
+  };
+  comment_delete_failed: { comment_id: string; reason: string };
+  user_comment_banned: { banned_by_user_id: string | null; banned_by_email: string | null; reason: string | null };
+  user_comment_unbanned: { unbanned_by_user_id: string | null; unbanned_by_email: string | null };
+
+  // 10. Email
+  email_queued: { template: string; subject: string | null; to_email: string };
+  email_sent: { template: string; subject: string | null; resend_id: string | null };
+  email_send_failed: { template: string; reason: string; attempt: number; final: boolean };
+  email_skipped: { template: string; reason: string };
+  email_delivered: EmailWebhookProperties;
+  email_delivery_delayed: EmailWebhookProperties;
+  email_opened: EmailWebhookProperties;
+  email_clicked: EmailWebhookProperties & { link_url: string | null };
+  email_bounced: EmailWebhookProperties & { bounce_type: string | null; bounce_reason: string | null };
+  email_complained: EmailWebhookProperties;
+  unsubscribed: { source: "link"; list: "all" };
+  welcome_email_sent: { signup_method: string };
+
+  // 11. Hot games, digests and campaigns
+  hot_games_sent: { event_ids: string[]; games_count: number };
+  campaign_step_sent: { campaign_id: string; step_id: string; template: string | null };
+  campaign_step_skipped: { campaign_id: string; step_id: string; reason: string };
+
+  // 16. Life cycle
+  became_inactive: { reason: "dead" | "consecutive_unopened"; list: "all" };
+  user_suppressed: { reason: string; list: "all" };
+
+  // 17. Errors and friction
+  api_error: { route: string; method: string; status: number; message: string | null };
+  rate_limited: { limiter: string; route: string; limit: number; window_s: number };
+  validation_failed: { route: string; method: string; message: string };
+  slow_request: { route: string; method: string; duration_ms: number };
+}
+
+/** Resend webhook events: one per email, sent under the recipient. */
+export interface EmailWebhookProperties {
+  resend_id: string | null;
+  template: string | null;
+  subject: string | null;
+  to_email: string;
+  campaign_id: string | null;
 }
 
 export type EventName = keyof EventMap;
+export type AdminEventName = keyof AdminEventMap;
+export type UserEventName = Exclude<EventName, AdminEventName>;
