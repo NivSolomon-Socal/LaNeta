@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { prisma, type PrismaClient } from "@laneta/db";
 import { enqueueEmail, type EmailJobData, type EmailJobItem, type EnqueueResult } from "../email-queue";
+import { segmentWhere } from "../admin/segment-filter";
 import { getEmailConfig } from "./config";
 import { baseLayout, BODY_FONT, COLORS, confidenceBar, ctaButtonHero, ctaButtonOutline, esc, FONT_STACK, PRIMARY_RGB, TERTIARY_RGB } from "./html";
 import { resolveSubject } from "./overrides";
@@ -258,8 +259,11 @@ export interface HotGameAlertResult {
  * these same games (their `contentJson.gameIds` contains all of them) are skipped, so only
  * the users whose batches failed get it; nobody is emailed twice.
  *
- * Not ported: laneta-server skipped users in its "dead" engagement segment; segments
- * aren't migrated yet, so every subscribed user gets the email.
+ * Users in the "dead" engagement segment are left out, as in laneta-server (emailService.js
+ * sendHotGameAlertBurst): emails in the last 7 days, none delivered, opened or clicked in the
+ * last 3. laneta-server read a list of their ids, cached for 5 minutes; here the same rule is
+ * part of the recipient query, counting only emails that were sent: a queued or failed one
+ * (e.g. this burst's own failed batch, before a retry) says nothing about engagement.
  */
 export async function sendHotGameAlertBurst(games: HotGameForEmail[], deps: HotGameAlertDeps = {}): Promise<HotGameAlertResult> {
   const empty: HotGameAlertResult = { recipients: 0, batches: 0, emailLogIds: [] };
@@ -269,7 +273,11 @@ export async function sendHotGameAlertBurst(games: HotGameForEmail[], deps: HotG
   const batchSize = deps.batchSize ?? HOT_GAME_ALERT_BATCH_SIZE;
 
   const recipients = await db.user.findMany({
-    where: { status: "ACTIVE", preferences: { alerts: true, sportsAlerts: true } },
+    where: {
+      status: "ACTIVE",
+      preferences: { alerts: true, sportsAlerts: true },
+      NOT: segmentWhere("dead", deps.now ?? new Date(), { sentEmailsOnly: true }),
+    },
     select: { id: true, email: true },
     orderBy: { createdAt: "asc" },
   });

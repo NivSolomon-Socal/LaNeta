@@ -6,9 +6,9 @@
 | **Branch** | `admin` (was `admin-core`) |
 | **PR** | [#68](https://github.com/NivSolomon-Socal/LaNeta/pull/68) → `main` (draft; was #33, reverted in #67) |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-14 |
-| **Last logged commit** | `b3f4018` admin: banned-word changes also clear the player comment filter's cache |
-| **Tests** | db 2, redis 40, sports 269, worker 103, core 680, api 514, all passing; type-check and build of every workspace ✅ (2026-12-13, after merging `main` at `107e207`) |
+| **Last updated** | 2026-12-15 |
+| **Last logged commit** | `6c51de6` admin: architecture and tracker - worker job status, manual hot-game runs, dead users out of hot-game alerts (the suppression commits `4245f48`, `19d9bea`, `ef0e36a`, `247b781` still need their entry) |
+| **Tests** | db 2, redis 40, sports 269, worker 143, core 711, api 515, all passing with `TEST_REDIS_URL` set; type-check and build of every workspace ✅ (2026-12-15) |
 | **Depends on** | auth (`withRole`, `withApiKey`, `clerkClient`), user soft delete (`deleteUserByClerkId`), db (`AuditLog`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -96,6 +96,18 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 - Admin actions counted in their own `admin:<id>` bucket, not the `user:<id>` one `PATCH /api/user/me` uses (2026-12-08).
 
 ## Changelog
+### 2026-12-15: worker job status, manual hot-game runs, dead users out of hot-game alerts
+- **Why:** three admin pieces were still missing against laneta-server: `POST /hot-games/trigger` answered 501, the scheduler status in `system/health`, `watchlist/stats` and `hot-games` said "unknown", and hot-game bursts went to users in the `dead` engagement segment (laneta-server `emailService.js` `sendHotGameAlertBurst` left them out). **Asked by:** the user ("complete the missing parts that related to admin"; plan approved for all three).
+- **Changed:**
+  - The worker writes its job status to Redis `worker:status` every 15 s (60 s expiry, deleted on shutdown) and listens on `worker:cron:run` (`apps/worker/src/status-publisher.ts`, `trigger-listener.ts`; contract in `@laneta/core/admin-ops` `worker-status.ts`).
+  - `system/health` `scheduler.topEvents` / `.digest`, `watchlist/stats` `scheduler` and `hot-games` `scheduler` now carry the job status in laneta-server's `getStatus()` shape; without a worker status: inactive, "Worker status not available".
+  - `POST /hot-games/trigger`: 501 → 200 (run requested, audit row), 409 while running, 503 when no worker can take it.
+  - Hot-game recipients: `NOT segmentWhere("dead", now, { sentEmailsOnly: true })`. The segment rules moved to `admin/segment-filter.ts` (re-exported by `engagement.ts`) so the email code doesn't import the admin services.
+- **Commits:** `117274e`, `9ac9b3b`, `b1aeecc`, `6c51de6`.
+- **Files:** `packages/core/src/admin-ops/worker-status.ts` (new), `admin-ops/service.ts`, `admin/segment-filter.ts` (new), `email/hot-game-alert.ts`, `apps/worker/src/{status-publisher,trigger-listener,index}.ts`, `apps/api/lib/{hot-game-alert-trigger,admin-hot-games}.ts`, `apps/api/app/api/admin/hot-games/{route,trigger/route}.ts`.
+- **Tests:** worker 135 → 143 (`admin-bridge.test.ts`), core 698 → 711 (`worker-status.test.ts`, dead-segment case in `hot-game-alert.test.ts`), api 514 → 515 (503 cases; 501 test replaced).
+- **Checked:** lint, build and the full suite (with Redis) ✅. Live: API and worker locally on the test database and a separate Redis db, worker `API_URL` pointed at a closed port so no email could go out. `system/health` showed the three jobs (hot-game-alerts' failed startup run as `lastExecution.success: false`); the trigger answered 200, the worker logged a manual run, `runs` went to 2 at once, one `hot_games.trigger` audit row; after stopping the worker the key was gone, the trigger answered 503 and health said unavailable.
+
 ### 2026-12-14: date-only `to` filter covers the whole day
 - **Why:** found by the review of `campaign` (#71), which uses these filters; the user asked to fix every finding on its branch ("go ahead with all fixes on the relevant branch"). `to=2026-12-15` was midnight UTC, so the last day was left out of every admin list (laneta-server had the same bug).
 - **Changed:** `packages/core/src/admin/filters.ts` `parseDateRange`: a date-only `to` is the end of that day (UTC); a full date-time is used as given. Test in `audit-stats.test.ts`.
@@ -232,6 +244,9 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
 | `0474145` | Realtime gateway on `@laneta/core/realtime`, `audit:action` after each request |
 | `aa179da` | System health: email queue counts, scheduler shape |
 | `29714a4` | Hot games: laneta-server's field names too |
+| `packages/core/src/admin-ops/worker-status.ts` | Worker status contract: `publishWorkerStatus`, `readWorkerStatus`, `requestCronRun`, `legacySchedulerStatus` |
+| `apps/worker/src/status-publisher.ts`, `trigger-listener.ts` | Publish `worker:status`; run `hot-game-alerts` on a `worker:cron:run` request |
+| `packages/core/src/admin/segment-filter.ts` | Engagement segment rules and `segmentWhere` (with `sentEmailsOnly`), shared with the hot-game email |
 
 - No new dependencies.
 - Tests scope their data by a unique token or their own ids, because other workspaces' tests share the database.
@@ -253,12 +268,13 @@ Error bodies come from `jsonError`, so they also carry `success: false`.
   - `2bd4bcd` 2026-12-09 admin-core: architecture - trends route removed
 
 ## Verification
-- `pnpm lint`, `pnpm test` (db 2, redis 38, core 299, api 272) and `pnpm build` pass.
+- `pnpm lint`, `pnpm test` (db 2, redis 40, sports 269, worker 143, core 711, api 515, with `TEST_REDIS_URL` set) and `pnpm build` pass (2026-12-15).
+- Live (2026-12-15): worker job status in `system/health` and `watchlist/stats`, `POST /hot-games/trigger` 200 → manual run on the worker → audit row, 503 once the worker stopped (details in the Changelog).
 - Route tests cover access (401, 403, superadmin-only, API key), every error string above, the Clerk 404, 500 and retry cases, the rate limit, the audit IP, and a ban blocking the user's next `/api/user/me` (403).
 - Not checked against the real admin app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- Scheduler status in `system/health` and on the hot-games page, and `POST /hot-games/trigger` (501): need the worker to publish cron status and accept a manual run.
+- `lastExecution.success` comes from the job's `lastError`, which a later skip with a lock error also sets; and a scheduled run's end is published on the next 15 s tick, so a trigger in that window can get a stale 409.
 - Clerk SDK calls have no request timeout (all callers; fix in `lib/clerk.ts` on its own branch).
 - Found in review, not changed: the delete's staff check runs before the Clerk call, outside a transaction (a target promoted at that moment is still deleted in Clerk); the delete's audit row is written after the soft delete, not with it; audit-log `search` and `adminId` can't select API key ("Internal") rows; a ban only blocks the API, so the worker's sockets and the Telegram bot must check `isBanned` when they move.
 - The rest of `routes/admin.js` (see the tracker).

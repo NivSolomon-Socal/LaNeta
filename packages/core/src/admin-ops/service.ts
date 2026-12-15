@@ -2,6 +2,7 @@ import { prisma, type PrismaClient } from "@laneta/db";
 import { recordAdminAction, type AdminActor } from "../admin/audit";
 import { getEmailQueueCounts } from "../email-queue/producer";
 import { getRealtimeAdminGateway } from "./gateway";
+import { legacySchedulerStatus, readWorkerStatus, type WorkerStatusSnapshot } from "./worker-status";
 
 const ACTIVE = { status: "ACTIVE" } as const;
 const DAY = 86_400_000;
@@ -10,11 +11,13 @@ const DAY = 86_400_000;
 const upcoming = () => ({ startTime: { gt: new Date() }, user: ACTIVE });
 
 /**
- * GET /watchlist/stats. Same fields as laneta-server except `scheduler`: the
- * odds watchlist scheduler runs in apps/worker, which doesn't publish its
- * status yet, so it is `{ available: false, status: "unknown" }`.
+ * GET /watchlist/stats. Same fields as laneta-server. `scheduler` is the worker's
+ * odds-watchlist job in laneta-server's getStatus() shape (isActive, isRunning,
+ * lastExecution, schedule), from the status the worker publishes; inactive, with
+ * the reason in `schedule`, when there is none.
  */
-export async function getWatchlistStats(db: PrismaClient = prisma) {
+export async function getWatchlistStats(db: PrismaClient = prisma, worker?: WorkerStatusSnapshot | null) {
+  const snapshot = worker === undefined ? await readWorkerStatus() : worker;
   const where = upcoming();
   const [totalItems, users, events, mostWatched, snapshotsLast24h] = await Promise.all([
     db.watchlistItem.count({ where }),
@@ -40,7 +43,7 @@ export async function getWatchlistStats(db: PrismaClient = prisma) {
       watcherCount: e._count.id,
     })),
     snapshotsLast24h,
-    scheduler: UNAVAILABLE_WORKER_PART,
+    scheduler: legacySchedulerStatus(snapshot, "odds-watchlist"),
   };
 }
 
@@ -75,25 +78,31 @@ export async function listWatchlistItems(params: URLSearchParams, db: PrismaClie
   return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 
-/** What only the worker knows (its schedulers) and doesn't publish yet. */
+/** No worker status in Redis: the worker is down, or the API has no REDIS_URL. */
 export const UNAVAILABLE_WORKER_PART = {
   available: false,
   status: "unknown",
-  reason: "The worker doesn't publish its scheduler status yet",
+  reason: "No status from the worker (not running, or Redis unreachable)",
 } as const;
 
 /**
  * `scheduler` in laneta-server's shape, which the admin app's System page reads
- * without null checks (`scheduler.topEvents.isActive`, `scheduler.digest.schedule`).
- * The cron jobs run in apps/worker, which doesn't publish their status yet, so
- * nothing is claimed: not active, not running, plus the unknown marker.
- * topEvents is now the worker's hot-game-alerts job; the digest isn't ported.
+ * without null checks (`scheduler.topEvents.isActive`, `scheduler.digest.schedule`,
+ * `scheduler.digest.timezone`). topEvents is the worker's hot-game-alerts job and
+ * digest its weekly suppression job. With a worker status, `available` is true and
+ * `jobs` lists every cron job; without one, nothing is claimed: inactive, plus the
+ * unavailable marker.
  */
-export const SCHEDULER_STATUS_UNKNOWN = {
-  ...UNAVAILABLE_WORKER_PART,
-  topEvents: { isActive: false, isRunning: false, schedule: "Mon and Thu 09:00 (hot-game alerts, apps/worker): status not reported" },
-  digest: { isActive: false, schedule: "Not ported yet (still in laneta-server)", timezone: "America/Mexico_City" },
-} as const;
+export function schedulerHealth(snapshot: WorkerStatusSnapshot | null) {
+  const topEvents = legacySchedulerStatus(snapshot, "hot-game-alerts");
+  const digest = legacySchedulerStatus(snapshot, "digest");
+  const legacy = { topEvents, digest: { ...digest, timezone: digest.timezone ?? "America/Mexico_City" } };
+  if (!snapshot) return { ...UNAVAILABLE_WORKER_PART, ...legacy };
+  return { available: true, publishedAt: snapshot.publishedAt, ...legacy, jobs: snapshot.cron, queues: snapshot.queues };
+}
+
+/** schedulerHealth without a worker status. */
+export const SCHEDULER_STATUS_UNKNOWN = schedulerHealth(null);
 
 type EmailQueueHealth =
   | { available: true; waiting: number; active: number; completed: number; failed: number }
@@ -120,10 +129,10 @@ export interface RedisHealth {
 /**
  * GET /system/health. `redis` comes from the caller (the Redis client lives in
  * the API app). `server` and `postgres` as in laneta-server. `emailQueue`: the
- * BullMQ queue's counts. `scheduler`: SCHEDULER_STATUS_UNKNOWN until the worker
- * publishes it. `sockets`: presence in Redis (0 and 0 when Redis is down).
+ * BullMQ queue's counts. `scheduler`: the worker's job status (schedulerHealth).
+ * `sockets`: presence in Redis (0 and 0 when Redis is down).
  */
-export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = prisma) {
+export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = prisma, worker?: WorkerStatusSnapshot | null) {
   const mem = process.memoryUsage();
   let postgres: { connected: boolean; error?: string };
   try {
@@ -133,10 +142,11 @@ export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = pri
     postgres = { connected: false, error: error instanceof Error ? error.message : String(error) };
   }
   const gateway = getRealtimeAdminGateway();
-  const [online, totalConnections, emailQueue] = await Promise.all([
+  const [online, totalConnections, emailQueue, snapshot] = await Promise.all([
     gateway.getOnlineUsers(),
     gateway.getConnectionCount(),
     emailQueueHealth(),
+    worker === undefined ? readWorkerStatus() : worker,
   ]);
   return {
     server: {
@@ -147,7 +157,7 @@ export async function getSystemHealth(redis: RedisHealth, db: PrismaClient = pri
     },
     redis,
     postgres,
-    scheduler: SCHEDULER_STATUS_UNKNOWN,
+    scheduler: schedulerHealth(snapshot),
     emailQueue,
     sockets: { onlineUsers: online.length, totalConnections },
   };

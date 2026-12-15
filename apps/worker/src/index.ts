@@ -5,6 +5,8 @@ import { closeEmailQueue } from "@laneta/core/email-queue";
 import { clerkTokenVerifier } from "./auth";
 import { createCronRunner, createQueueConsumers, cronJobs, queueConsumers, redisLock } from "./jobs";
 import { createWorkerServer } from "./server";
+import { createStatusPublisher } from "./status-publisher";
+import { MANUAL_JOBS, startTriggerListener } from "./trigger-listener";
 
 const redisUrl = process.env.REDIS_URL?.trim();
 if (!redisUrl) throw new Error("REDIS_URL is not set");
@@ -40,11 +42,25 @@ const { httpServer, close } = createWorkerServer({
   health: () => ({ jobs: [...cron.status(), ...queues.status()].map((job) => ({ ...job, lastError: job.lastError === null ? null : "failed (see worker logs)" })) }),
 });
 
+// The admin API reads the job status from Redis and asks for manual runs on a Redis channel
+// (@laneta/core/admin-ops worker-status): laneta-server's admin routes did both in-process.
+const statusPublisher = createStatusPublisher({ redis: shared, collect: () => ({ cron: cron.status(), queues: queues.status() }) });
+// Subscribe mode needs a connection of its own; blocking, so it waits out a Redis outage.
+const triggerSubscriber = createRedisClient(redisUrl, { name: "worker:triggers", blocking: true });
+const registered = new Set(cronJobs.map((job) => job.name));
+const triggerListener = startTriggerListener({
+  subscriber: triggerSubscriber,
+  runNow: cron.runNow,
+  manualJobs: new Set([...MANUAL_JOBS].filter((name) => registered.has(name))),
+  onChange: statusPublisher.publishNow,
+});
+
 const port = Number(process.env.PORT ?? 4100);
 httpServer.listen(port, () => {
   console.log(`[worker] listening on :${port}`);
   cron.start();
   queues.start();
+  statusPublisher.start();
   console.log(`[worker] ${cronJobs.length} cron job(s), ${queueConsumers.length} queue consumer(s)`);
 });
 
@@ -60,11 +76,14 @@ async function shutdown(signal: string) {
   }, 28_000).unref();
   // Order: no new cron runs (wait for current ones), no new queue jobs (wait for
   // active ones), then sockets, then the Redis connections everything above used.
+  await (await triggerListener).close();
   await cron.stop(10_000);
   await queues.close(10_000);
   await close();
   await closeEmailQueue(); // the producer side (odds emails), on the shared connection closed below
   await closeCampaignQueues(); // the campaign producers (fan-out queues recipient emails)
+  await statusPublisher.stop(); // admins see the worker as unavailable at once
+  triggerSubscriber.disconnect();
   redis.disconnect();
   await closeSharedRedisClient();
   await prisma.$disconnect();

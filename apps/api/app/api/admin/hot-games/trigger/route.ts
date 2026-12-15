@@ -10,7 +10,9 @@ export const dynamic = "force-dynamic";
  * routes/admin.js): 10 requests a minute, 409 while a run is going, an audit-log
  * entry, and an answer that doesn't wait for the run to finish.
  *
- * 501 until apps/worker is wired in (see lib/hot-game-alert-trigger.ts).
+ * The run happens in apps/worker, asked for over Redis (lib/hot-game-alert-trigger.ts).
+ * 503 when no worker can take it: none running, it doesn't run the hot-game alerts
+ * (API_URL unset there), or Redis is unreachable (laneta-server ran it in-process).
  * The accumulation that laneta-server also ran here now happens in the sports
  * service (POST /api/top-events/populate there).
  */
@@ -18,10 +20,10 @@ export const POST = withRateLimit(
   withRole(
     ["admin", "superadmin"],
     async (req, auth) => {
-      const trigger = hotGameAlertTrigger();
-      if (!trigger) return jsonError(501, "Hot-game alerts are not connected to the worker yet");
       try {
-        if ((await trigger.run()) === "already_running") return jsonError(409, "Scheduler is already running");
+        const outcome = await hotGameAlertTrigger().run();
+        if (outcome === "already_running") return jsonError(409, "Scheduler is already running");
+        if (outcome === "unavailable") return jsonError(503, "The worker is not available to run the scheduler");
       } catch (error) {
         console.error("[admin/hot-games] trigger failed:", error);
         return jsonError(500, "Failed to trigger scheduler");

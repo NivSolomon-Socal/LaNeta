@@ -288,12 +288,13 @@ describe("watchlist", () => {
       ["mostWatchedEvents", "scheduler", "snapshotsLast24h", "totalItems", "uniqueEvents", "uniqueUsers"],
     );
     expect(stats.totalItems).toBeGreaterThanOrEqual(1);
-    expect(stats.scheduler).toMatchObject({ available: false, status: "unknown" });
+    // laneta-server's oddsWatchlistScheduler.getStatus() shape; no worker status in tests (no REDIS_URL).
+    expect(stats.scheduler).toMatchObject({ isActive: false, isRunning: false, lastExecution: null, schedule: "Worker status not available" });
   });
 });
 
 describe("system health", () => {
-  it("reports server and postgres; scheduler in the admin app's shape but unknown; no queue without REDIS_URL", async () => {
+  it("reports server and postgres; scheduler in the admin app's shape but unknown without a worker status; no queue without REDIS_URL", async () => {
     await signIn("superadmin");
     const res = await health.GET(req("/x"), routeCtx);
     expect(res.status).toBe(200);

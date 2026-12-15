@@ -1,3 +1,5 @@
+import { legacySchedulerStatus, type LegacySchedulerStatus } from "@laneta/core/admin-ops";
+
 /**
  * Admin view of the hot games, from laneta-server routes/admin.js `GET /hot-games`.
  * The accumulated list now comes from the sports service (its `hotGames` in
@@ -59,9 +61,12 @@ function metadataOf(games: HotGame[]) {
  * Filters (name or league contains `search`, case-insensitive; `sport` equals the
  * game's sport, case-insensitive), sorts by excitement score (highest first),
  * pages, and adds the sports for the filter dropdown (from the unfiltered list).
- * `scheduler` is the service's `_accumulation` info: the scheduler itself runs there.
+ * `scheduler`: the worker's hot-game-alerts job in laneta-server's getStatus() shape
+ * (isActive, isRunning, lastExecution, schedule: the admin app reads isRunning to
+ * disable its trigger button), plus `accumulation`, the sports service's `_accumulation`
+ * info (the accumulation runs there).
  */
-export function listHotGames(body: Record<string, unknown>, query: HotGameListQuery) {
+export function listHotGames(body: Record<string, unknown>, query: HotGameListQuery, alerts: LegacySchedulerStatus = legacySchedulerStatus(null, "hot-game-alerts")) {
   const all = (Array.isArray(body.hotGames) ? body.hotGames : []).filter(
     (game): game is HotGame => !!game && typeof game === "object",
   );
@@ -81,7 +86,7 @@ export function listHotGames(body: Record<string, unknown>, query: HotGameListQu
   return {
     hotGames: games.slice((query.page - 1) * query.limit, query.page * query.limit).map(withLegacyHotGameFields),
     metadata: metadataOf(games),
-    scheduler: { accumulation: body._accumulation ?? null },
+    scheduler: { ...alerts, accumulation: body._accumulation ?? null },
     total,
     page: query.page,
     limit: query.limit,

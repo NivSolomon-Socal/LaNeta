@@ -11,56 +11,8 @@ import { parseAdminPaging } from "./filters";
 // the last three run weekly from apps/worker's digest job). Not ported:
 // getExcludedUserIds' Redis cache (the burst sends move with apps/worker).
 
-export const ENGAGEMENT_SEGMENTS = ["active", "cooling", "dead"] as const;
-export type EngagementSegment = (typeof ENGAGEMENT_SEGMENTS)[number];
-export const isEngagementSegment = (value: string): value is EngagementSegment =>
-  (ENGAGEMENT_SEGMENTS as readonly string[]).includes(value);
-
-const DAY_MS = 86_400_000;
-
-/**
- * The segment from a user's emails of the last 7 days: no emails or an open/click in
- * the last 3 days is "active"; else a delivery in the last 3 days is "cooling"; else "dead".
- */
-export function classifyEngagement(
-  emails: { total: number; lastOpened: Date | null; lastClicked: Date | null; lastDelivered: Date | null },
-  now = Date.now(),
-): EngagementSegment {
-  if (emails.total === 0) return "active";
-  const threeDaysAgo = now - 3 * DAY_MS;
-  const engaged = Math.max(emails.lastOpened?.getTime() ?? 0, emails.lastClicked?.getTime() ?? 0);
-  if (engaged >= threeDaysAgo) return "active";
-  if ((emails.lastDelivered?.getTime() ?? 0) >= threeDaysAgo) return "cooling";
-  return "dead";
-}
-
-/**
- * The Prisma filter for the ACTIVE users in one segment (deleted users are never in a
- * segment), the rules of classifyEngagement on the emails of the last 7 days:
- * - active: no email, or one opened or clicked in the last 3 days;
- * - cooling: not active, and one delivered in the last 3 days;
- * - dead: the rest (emails, none engaged with or delivered in the last 3 days).
- * Postgres does the work (EXISTS subqueries on EmailLog(userId, createdAt)), so it
- * stacks with other user filters, paging and counts without loading ids into Node.
- */
-export function segmentWhere(segment: EngagementSegment, now = new Date()): Prisma.UserWhereInput {
-  const since7 = new Date(now.getTime() - 7 * DAY_MS);
-  const since3 = new Date(now.getTime() - 3 * DAY_MS);
-  const recent: Prisma.EmailLogWhereInput = { createdAt: { gte: since7 } };
-  const engaged: Prisma.EmailLogWhereInput = { ...recent, OR: [{ openedAt: { gte: since3 } }, { clickedAt: { gte: since3 } }] };
-  const delivered: Prisma.EmailLogWhereInput = { ...recent, deliveredAt: { gte: since3 } };
-  switch (segment) {
-    case "active":
-      return { status: "ACTIVE", OR: [{ emailLogs: { none: recent } }, { emailLogs: { some: engaged } }] };
-    case "cooling":
-      return { status: "ACTIVE", AND: [{ emailLogs: { some: delivered } }, { emailLogs: { none: engaged } }] };
-    case "dead":
-      return {
-        status: "ACTIVE",
-        AND: [{ emailLogs: { some: recent } }, { emailLogs: { none: engaged } }, { emailLogs: { none: delivered } }],
-      };
-  }
-}
+import { classifyEngagement, DAY_MS, ENGAGEMENT_SEGMENTS, segmentWhere, type EngagementSegment } from "./segment-filter";
+export { ENGAGEMENT_SEGMENTS, classifyEngagement, isEngagementSegment, segmentWhere, type EngagementSegment } from "./segment-filter";
 
 /** Ids of the active users in one segment. */
 export async function getUserIdsBySegment(segment: EngagementSegment, db: PrismaClient = prisma): Promise<string[]> {
