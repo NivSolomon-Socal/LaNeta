@@ -1,5 +1,5 @@
 import type { Analytics } from "./client";
-import { fullName, type AnalyticsUser } from "./context";
+import { daysSince, fullName, type AnalyticsUser } from "./context";
 
 /** A user with the fields the PostHog person profile shows (all optional but id and email). */
 export interface PersonUser extends AnalyticsUser {
@@ -80,4 +80,26 @@ export async function deletePostHogPerson(distinctId: string, config: DeletePers
     console.warn("[analytics] PostHog person delete failed:", (error as Error).message);
     return "failed";
   }
+}
+
+/**
+ * Records a deleted account. With PostHog person deletion configured, the person and
+ * every event (all of which carry their email) are erased, and only a `person_deleted`
+ * system event without personal data is kept, so deletions can still be counted.
+ * Without it, `user_deleted` is sent under the user like any other event.
+ */
+export async function forgetUser(
+  analytics: Analytics,
+  user: AnalyticsUser,
+  deletedBy: "user" | "admin",
+  config: DeletePersonConfig = {},
+): Promise<DeletePersonResult> {
+  const days = daysSince(user.createdAt);
+  const result = analytics.enabled ? await deletePostHogPerson(user.id, config) : "not_configured";
+  if (result === "deleted") {
+    analytics.trackSystem("person_deleted", { user_id: user.id, deleted_by: deletedBy, days_since_signup: days });
+  } else {
+    analytics.trackUser(user, "user_deleted", { deleted_by: deletedBy, days_since_signup: days });
+  }
+  return result;
 }

@@ -1,5 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
-import { trackSignup } from "@laneta/analytics";
+import { forgetUser, trackSignup } from "@laneta/analytics";
 import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import {
   deleteUserByClerkId,
@@ -29,7 +29,8 @@ export const dynamic = "force-dynamic";
  *
  * PostHog: whoever creates the row sends identify + "user_signed_up" (+ alias of the
  * landing page's anonymous id, from the `ph_did` in Clerk's unsafe metadata), and
- * user.deleted sends "user_deleted".
+ * user.deleted sends "user_deleted" (or, with POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID set,
+ * deletes the person and their events in PostHog and sends an anonymous "person_deleted").
  *
  * Not ported yet (each moves with its own feature): the testimonial email
  * (deferred; QStash replaced by Resend scheduledAt), referral processing, and the
@@ -73,7 +74,14 @@ export async function POST(req: Request): Promise<Response> {
         const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
-        if (created) trackSignup(getAnalytics(), user, input.signupMethod, clerkUser.unsafeMetadata?.ph_did);
+        if (created) {
+          trackSignup(
+            getAnalytics(),
+            { ...user, signupMethod: input.signupMethod },
+            { signupMethod: input.signupMethod, createdVia: "webhook", referralCode: input.referralCode ?? null },
+            clerkUser.unsafeMetadata?.ph_did,
+          );
+        }
         if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
         break;
       }
@@ -109,7 +117,12 @@ export async function POST(req: Request): Promise<Response> {
         // Whoever creates the row sends the signup emails (as user.created and /me do):
         // the late user.created will find the row and send nothing.
         if (created) {
-          trackSignup(getAnalytics(), synced ?? user, input.signupMethod, clerkUser.unsafeMetadata?.ph_did);
+          trackSignup(
+            getAnalytics(),
+            { ...(synced ?? user), signupMethod: input.signupMethod },
+            { signupMethod: input.signupMethod, createdVia: "webhook", referralCode: input.referralCode ?? null },
+            clerkUser.unsafeMetadata?.ph_did,
+          );
           await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
         }
         break;
@@ -117,7 +130,8 @@ export async function POST(req: Request): Promise<Response> {
       case "user.deleted": {
         const deleted = event.data.id ? await deleteUserByClerkId(event.data.id) : null;
         console.info(`[clerk-webhook] user.deleted ${event.data.id} (${deleted ? "soft-deleted" : "not found or already deleted"})`);
-        if (deleted) getAnalytics().track(deleted.id, "user_deleted", {});
+        // Erases the person and their events in PostHog when that is configured (see forgetUser).
+        if (deleted) await forgetUser(getAnalytics(), deleted, "user");
         break;
       }
       default:

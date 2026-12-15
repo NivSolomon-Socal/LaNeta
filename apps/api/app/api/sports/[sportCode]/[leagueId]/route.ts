@@ -1,3 +1,5 @@
+import { trackView } from "@/lib/analytics";
+import { afterView } from "@/lib/viewer";
 import { invalidParams, withSportsFeed } from "@/lib/sports";
 
 export const dynamic = "force-dynamic";
@@ -7,5 +9,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ sportCod
   const { sportCode, leagueId } = await params;
   const invalid = invalidParams({ sportCode, leagueId });
   if (invalid) return invalid;
-  return withSportsFeed(req, "events-for-league", (feed) => feed.eventsForLeague(sportCode, leagueId));
+  const response = await withSportsFeed(req, "events-for-league", (feed) => feed.eventsForLeague(sportCode, leagueId));
+  // PostHog "league_viewed": once per user and league every 10 minutes.
+  return afterView(req, response, (user) =>
+    trackView(user, "league_viewed", `${sportCode}:${leagueId}`, { sport_code: sportCode, league_id: leagueId }),
+  );
 }

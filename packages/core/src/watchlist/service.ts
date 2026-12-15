@@ -14,6 +14,8 @@ export interface WatchlistView {
   finished: WatchlistItem[];
   /** Ids of items whose event started more than 24 hours ago; see `deleteWatchlistItems`. */
   expiredIds: string[];
+  /** The same items (for analytics: which selection expired). */
+  expired: WatchlistItem[];
 }
 
 /** A user's watchlist, split by event start time. Reads only; the caller removes `expiredIds`. */
@@ -21,11 +23,14 @@ export async function getWatchlist(userId: string, now = new Date(), db: PrismaC
   const rows = await db.watchlistItem.findMany({ where: { userId }, orderBy: { startTime: "asc" } });
   const cutoff = new Date(now.getTime() - FINISHED_KEEP_MS);
 
-  const view: WatchlistView = { items: [], finished: [], expiredIds: [] };
+  const view: WatchlistView = { items: [], finished: [], expiredIds: [], expired: [] };
   for (const row of rows) {
     if (row.startTime > now) view.items.push(row);
     else if (row.startTime > cutoff) view.finished.push(row);
-    else view.expiredIds.push(row.id);
+    else {
+      view.expiredIds.push(row.id);
+      view.expired.push(row);
+    }
   }
   return view;
 }
@@ -136,4 +141,19 @@ export async function removeFromWatchlist(
 ): Promise<number> {
   const { count } = await db.watchlistItem.deleteMany({ where: { userId, eventId, selectionName } });
   return count;
+}
+
+/** One watched selection of a user, or null (read before a change, for analytics). */
+export function findWatchlistItem(
+  userId: string,
+  eventId: string,
+  selectionName: string,
+  db: PrismaClient = prisma,
+): Promise<WatchlistItem | null> {
+  return db.watchlistItem.findUnique({ where: { userId_eventId_selectionName: { userId, eventId, selectionName } } });
+}
+
+/** How many events a user watches that haven't started (what the limit counts). */
+export function countUpcomingWatchlistItems(userId: string, now = new Date(), db: PrismaClient = prisma): Promise<number> {
+  return db.watchlistItem.count({ where: { userId, startTime: { gt: now } } });
 }

@@ -1,4 +1,5 @@
 import { toggleAlerts } from "@laneta/core/profile";
+import { identifyUser } from "@laneta/analytics";
 import { getAnalytics } from "@/lib/analytics";
 import { withAuth } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
  * POST /api/user/alerts/toggle — flips the alerts preference and returns the
  * new value. The flip is one atomic statement, so quick double taps both count.
  *
- * Sends the PostHog event "alerts_toggled".
+ * Sends the PostHog event "alerts_toggled" (old and new value).
  */
 export const POST = withAuth(
   async (_req, auth) => {
@@ -18,7 +19,13 @@ export const POST = withAuth(
 
     try {
       const alerts = await toggleAlerts(auth.user.id);
-      getAnalytics().track(auth.user.id, "alerts_toggled", { alerts_enabled: alerts });
+      const analytics = getAnalytics();
+      analytics.trackUser(auth.user, "alerts_toggled", {
+        alerts_enabled_from: auth.user.preferences?.alerts ?? !alerts,
+        alerts_enabled_to: alerts,
+        source: "settings",
+      });
+      identifyUser(analytics, { ...auth.user, preferences: { alerts } });
       return Response.json({ success: true, alerts, message: alerts ? "Alerts enabled" : "Alerts disabled" });
     } catch (error) {
       console.error(`[user/alerts/toggle] failed for user ${auth.user.id}:`, error);

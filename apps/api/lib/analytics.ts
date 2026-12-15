@@ -1,5 +1,17 @@
-import { claimOnce, getAnalytics } from "@laneta/analytics";
+import {
+  claimOnce,
+  daysSince,
+  getAnalytics,
+  identifyUser,
+  onceEvery,
+  type AdminEventMap,
+  type AdminEventName,
+  type AnalyticsUser,
+  type EventMap,
+  type UserEventName,
+} from "@laneta/analytics";
 import { getSharedRedisClient } from "@laneta/redis";
+import type { AuthContext } from "./auth";
 
 export { getAnalytics };
 
@@ -22,14 +34,53 @@ export function sessionIdFromRequest(req: Request): string | null {
   }
 }
 
+type LoginUser = AnalyticsUser & { lastSignedInAt?: Date | string | null } & Parameters<typeof identifyUser>[1];
+
 /**
- * Sends user_logged_in the first time a session is seen. Fire and forget: it never
- * delays or fails the request. No session id or no Redis: skipped, as in laneta-server.
+ * Sends user_logged_in the first time a session is seen, and refreshes the person
+ * profile with it. Fire and forget: it never delays or fails the request. No session
+ * id or no Redis: skipped, as in laneta-server.
  */
-export function trackLoginOnce(req: Request, user: { id: string; subscription?: { name: string } | null }): void {
+export function trackLoginOnce(req: Request, user: LoginUser): void {
   const sessionId = sessionIdFromRequest(req);
   if (!sessionId) return;
   void claimOnce(getSharedRedisClient(), `posthog:logged_in:${sessionId}`, LOGIN_TTL_SECONDS).then((first) => {
-    if (first) getAnalytics().track(user.id, "user_logged_in", { subscription: user.subscription?.name ?? "free" });
+    if (!first) return;
+    const analytics = getAnalytics();
+    identifyUser(analytics, user);
+    analytics.trackUser(user, "user_logged_in", {
+      session_id: sessionId,
+      days_since_last_login: daysSince(user.lastSignedInAt),
+    });
   });
+}
+
+/**
+ * Sends a view event at most once per user and `itemKey` every 10 minutes (catalog
+ * rule 6: odds and top-events pages poll). Fire and forget.
+ */
+export function trackView<E extends UserEventName>(user: AnalyticsUser, event: E, itemKey: string, properties: EventMap[E]): void {
+  onceEvery(getSharedRedisClient(), `${event}:${user.id}:${itemKey}`, () => getAnalytics().trackUser(user, event, properties));
+}
+
+/** The signed-in person of a request, or null for the internal API key and pending users. */
+export function signedInUser(auth: AuthContext): Extract<AuthContext, { kind: "user" }>["user"] | null {
+  return auth.kind === "user" ? auth.user : null;
+}
+
+/** Sends an admin action: the admin (null for the internal API key) and the user it was done to. */
+export function trackAdmin<E extends AdminEventName>(
+  auth: AuthContext,
+  target: { id: string; email?: string | null } | null,
+  event: E,
+  properties: AdminEventMap[E],
+): void {
+  getAnalytics().trackAdmin(signedInUser(auth), target, event, properties);
+}
+
+/** The search params of a request as a plain object (admin list filters). */
+export function queryFilters(req: Request, omit: string[] = ["page", "limit", "format"]): Record<string, string> {
+  const filters: Record<string, string> = {};
+  for (const [key, value] of new URL(req.url).searchParams) if (!omit.includes(key)) filters[key] = value;
+  return filters;
 }

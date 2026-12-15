@@ -1,3 +1,5 @@
+import { trackView } from "@/lib/analytics";
+import { afterView, feedEventDetails } from "@/lib/viewer";
 import { invalidParams, requireMarketType, withSportsFeed } from "@/lib/sports";
 
 export const dynamic = "force-dynamic";
@@ -9,5 +11,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ eventId:
   const { eventId } = await params;
   const invalid = invalidParams({ eventId });
   if (invalid) return invalid;
-  return withSportsFeed(req, "event-odds", (feed) => feed.eventOdds(eventId, type.marketType));
+  const response = await withSportsFeed(req, "event-odds", (feed) => feed.eventOdds(eventId, type.marketType));
+  // PostHog "event_odds_viewed": once per user, event and market type every 10 minutes.
+  return afterView(req, response, (user, body) =>
+    trackView(user, "event_odds_viewed", `${eventId}:${type.marketType}`, {
+      event_id: eventId,
+      ...feedEventDetails(body),
+      market_type: type.marketType,
+    }),
+  );
 }

@@ -69,6 +69,19 @@ async function verifyBearer(req: Request): Promise<string | null | typeof MISCON
 }
 
 
+/**
+ * The signed-in user of a public route's request, or null: no bearer token, an
+ * invalid one, the internal API key, or no active, unbanned user. Only for analytics
+ * (who viewed a public page); never use it to authorize anything.
+ */
+export async function optionalUser(req: Request): Promise<AuthUser | null> {
+  if (hasValidApiKey(req) || !req.headers.get("authorization")) return null;
+  const clerkId = await verifyBearer(req);
+  if (!clerkId || clerkId === MISCONFIGURED) return null;
+  const user = await findAuthUserByClerkId(clerkId);
+  return user && user.status === "ACTIVE" && !user.isBanned ? user : null;
+}
+
 /** `auth.kind` is "pending" only when `allowMissingUser` is set. */
 export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
   return async (req, ctx) => {

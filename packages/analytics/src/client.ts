@@ -7,7 +7,10 @@ import {
   type AnalyticsTarget,
   type AnalyticsUser,
 } from "./context";
-import type { AdminEventMap, AdminEventName, EventMap, UserEventName } from "./events";
+import type { AdminEventMap, AdminEventName, EventMap, SystemEventMap, SystemEventName, UserEventName } from "./events";
+
+/** distinct_id of system events (no person behind them). */
+export const SYSTEM_DISTINCT_ID = "laneta-system";
 
 /** The part of the posthog-node client we use (lets tests pass a fake). */
 export interface PostHogLike {
@@ -39,6 +42,8 @@ export interface Analytics {
     event: E,
     properties: AdminEventMap[E],
   ): void;
+  /** Sends a system event (no person, no email) under SYSTEM_DISTINCT_ID. */
+  trackSystem<E extends SystemEventName>(event: E, properties: SystemEventMap[E]): void;
   /** Sets person properties. `set` can change later; `setOnce` is kept from the first call. */
   identify(distinctId: string, set: Record<string, unknown>, setOnce?: Record<string, unknown>): void;
   /** Merges an anonymous (landing page) distinct id into `distinctId`. */
@@ -67,6 +72,10 @@ export function createAnalytics(client: PostHogLike | null, source: AnalyticsSou
     trackUser: (user, event, properties) =>
       safe(event, (c) =>
         c.capture({ distinctId: user.id, event, properties: { ...userContext(user, source), ...properties } }),
+      ),
+    trackSystem: (event, properties) =>
+      safe(event, (c) =>
+        c.capture({ distinctId: SYSTEM_DISTINCT_ID, event, properties: { ...properties, source, $process_person_profile: false } }),
       ),
     trackAdmin: (admin, target, event, properties) =>
       safe(event, (c) =>

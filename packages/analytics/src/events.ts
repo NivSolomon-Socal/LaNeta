@@ -104,8 +104,8 @@ export interface EventMap extends AdminEventMap {
   sports_list_viewed: { count: number };
   sport_tab_viewed: { sport_code: string };
   league_viewed: { sport_code: string; league_id: string };
-  event_odds_viewed: EventRef & { market_type: string | null };
-  event_markets_viewed: EventRef;
+  event_odds_viewed: EventRef & { league_name: string | null; market_type: string | null };
+  event_markets_viewed: EventRef & { search: string | null };
 
   // 6. Watchlist
   watchlist_viewed: { items_count: number; finished_count: number; event_ids: string[]; selections: string[] };
@@ -242,6 +242,16 @@ export interface EmailWebhookProperties {
   campaign_id: string | null;
 }
 
+/**
+ * Events about the system, not a person: sent under SYSTEM_DISTINCT_ID with no email.
+ * person_deleted is how a deleted account is counted once its person and events are
+ * erased from PostHog (catalog, "Privacy").
+ */
+export interface SystemEventMap {
+  person_deleted: { user_id: string; deleted_by: "user" | "admin"; days_since_signup: number | null };
+}
+
+export type SystemEventName = keyof SystemEventMap;
 export type EventName = keyof EventMap;
 export type AdminEventName = keyof AdminEventMap;
 export type UserEventName = Exclude<EventName, AdminEventName>;

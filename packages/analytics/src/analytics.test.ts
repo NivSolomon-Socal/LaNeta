@@ -6,6 +6,7 @@ import {
   daysSince,
   deletePostHogPerson,
   excerpt,
+  forgetUser,
   identifyUser,
   onceEvery,
   trackSignup,
@@ -236,5 +237,27 @@ describe("deletePostHogPerson", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const f = vi.fn().mockRejectedValue(new Error("down"));
     expect(await deletePostHogPerson("u1", { personalApiKey: "k", projectId: "1", fetch: f })).toBe("failed");
+  });
+});
+
+describe("forgetUser", () => {
+  it("erases the person and keeps only an anonymous person_deleted", async () => {
+    const ph = fake();
+    const f = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
+    const result = await forgetUser(createAnalytics(ph), maria, "admin", { personalApiKey: "k", projectId: "1", fetch: f });
+    expect(result).toBe("deleted");
+    const [message] = ph.capture.mock.calls[0]!;
+    expect(message).toMatchObject({ distinctId: "laneta-system", event: "person_deleted", properties: { user_id: "u1", deleted_by: "admin" } });
+    expect(JSON.stringify(message)).not.toContain("maria@example.com");
+  });
+
+  it("sends user_deleted under the user when deletion isn't configured", async () => {
+    const ph = fake();
+    expect(await forgetUser(createAnalytics(ph), maria, "user", { personalApiKey: "", projectId: "" })).toBe("not_configured");
+    expect(ph.capture.mock.calls[0]![0]).toMatchObject({
+      distinctId: "u1",
+      event: "user_deleted",
+      properties: { user_email: "maria@example.com", deleted_by: "user", days_since_signup: 3 },
+    });
   });
 });

@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
  * PATCH /api/user/tracking — first-touch affiliate attribution. Saves clickId,
  * network and area (stored as referredBy), each only while it's still empty.
  *
- * Sends the PostHog event "affiliate_tracking_saved".
+ * Sends the PostHog event "affiliate_tracking_saved", or "affiliate_tracking_ignored" when the
+ * user already had a different click id or network (first touch wins).
  *
  * Not ported yet: the organic click fallback (laneta-server middleware/clerkAuth.js →
  *   services/affiliate/clickFallback.js): on any authenticated request from a user
@@ -34,11 +35,24 @@ export const PATCH = withAuth(
 
     try {
       if (!(await saveTracking(auth.user.id, validation.data))) return jsonError(401, "Not authenticated");
-      getAnalytics().track(auth.user.id, "affiliate_tracking_saved", {
-        click_id: validation.data.clickId ?? null,
-        network: validation.data.network ?? null,
-        area: validation.data.area ?? null,
-      });
+      // First touch wins (saveTracking keeps values already set): say which one happened.
+      const { clickId, network, area } = validation.data;
+      const before = auth.user;
+      const kept = (before.clickId && clickId && before.clickId !== clickId) || (before.network && network && before.network !== network);
+      if (kept) {
+        getAnalytics().trackUser(before, "affiliate_tracking_ignored", {
+          click_id_existing: before.clickId ?? null,
+          click_id_new: clickId ?? null,
+          network_existing: before.network ?? null,
+          network_new: network ?? null,
+        });
+      } else {
+        getAnalytics().trackUser(before, "affiliate_tracking_saved", {
+          click_id: clickId ?? null,
+          network: network ?? null,
+          area: area ?? null,
+        });
+      }
       return Response.json({ success: true });
     } catch (error) {
       console.error(`[user/tracking] failed for user ${auth.user.id}:`, error);
