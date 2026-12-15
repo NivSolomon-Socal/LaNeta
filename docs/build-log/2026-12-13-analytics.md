@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-15 |
 | **Last logged commit** | `c9870e1` analytics: build log, architecture and tracker for events that name the user |
-| **Tests** | analytics 25, core 712, api 540, worker 149 (with `TEST_REDIS_URL`), sports 269, redis 40, db 2 (2026-12-15) |
+| **Tests** | analytics 25, core 714, api 542, worker 155 (with `TEST_REDIS_URL`), sports 269, redis 40, db 2 (2026-12-15) |
 | **Depends on** | everything on `main` up to #68 (merged in 2026-12-15). Telegram bot, Genius, rewards and client events come with those branches |
 
 ## Why
@@ -75,6 +75,14 @@ laneta-server sent product events to PostHog from `configs/posthog.js`, and the 
 - No exception capture in PostHog (errors go to Sentry); `captureException` kept for later (2026-12-13).
 
 ## Changelog
+### 2026-12-15: the last events `main` can send
+- **Why:** the user asked whether every catalog event the code on `main` can produce was built; six were not. **Asked by:** the user.
+- **Changed:** new `odds_feed_failed` and `top_events_empty` (system events, worker), `email_queued` (worker, `onEmailsQueued` listener in the core producer), `email_skipped` (hot-game `already_emailed` via `onSkipped` on `runHotGameAlerts` / `sendHotGameAlertBurst`; odds emails held back), `email_delivery_delayed` (Resend webhook, looked up by Resend id), `user_unsuppressed` (admin turns alerts back on). Removed from the event types, since nothing sends them: `campaign_step_sent`, `campaign_step_skipped`, `admin_banned_word_updated`.
+- **Commits:** see Implementation (2026-12-15, "the last events").
+- **Files:** `packages/analytics/src/events.ts`, `packages/core/src/email-queue/producer.ts`, `packages/core/src/{email/hot-game-alert,hot-games/run}.ts`, `apps/worker/src/{analytics,index}.ts`, `apps/worker/src/jobs/{hot-game-alerts,odds-watchlist}.ts`, `apps/api/lib/analytics-email.ts`, `apps/api/app/api/webhooks/resend/route.ts`, `apps/api/app/api/admin/users/[id]/preferences/route.ts`, `docs/posthog/event-catalog.md`
+- **Tests:** core 712 → 714 (queued listener, skip callback), api 540 → 542 (delayed/opened webhook, unsuppressed), worker 149 → 155 (feed failed, top events empty, status parse, queued, skipped, odds email skipped).
+- **Checked:** `pnpm lint` 9/9, `pnpm test` all green, `pnpm build` ✅.
+
 ### 2026-12-15: every event names its user and item; API and worker events from the catalog
 - **Why:** the user asked that each event be specific: who (email) and what (which item, which comment), "as many events as you can", from `docs/posthog/event-catalog.md`. **Asked by:** the user.
 - **Changed:** `track(distinctId, …)` → `trackUser` / `trackAdmin` / `trackSystem` with common properties; "no email on events" rule reversed (user's decision). 15 events → about 120 (catalog "Built so far"): account, onboarding, profile with old/new values, sports and watchlist views, watchlist, comments (incl. received likes/replies), email (webhook and queue), alerts, admin actions, friction from `withAuth`, worker jobs. Core: `deleteUserByClerkId` returns name and createdAt; `getWatchlist` also returns the expired rows; `findWatchlistItem`, `countUpcomingWatchlistItems`; comment analytics facts carry ids, text and author.

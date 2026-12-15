@@ -67,11 +67,13 @@ On the `analytics` branch, the API (`apps/api`) and the worker (`apps/worker`) s
 | 7 Alerts | `alert_sent`, `alert_skipped` |
 | 8 Affiliate | `affiliate_tracking_saved`, `affiliate_tracking_ignored` |
 | 9 Comments | `comment_thread_viewed`, `comment_page_viewed`, `comment_replies_viewed`, `comment_posted`, `comment_post_failed`, `comment_blocked`, `comment_flagged_by_ai`, `comment_liked`, `comment_unliked`, `comment_like_received`, `comment_reply_received`, `comment_reported`, `comment_report_failed`, `comment_deleted`, `comment_delete_failed`, `user_comment_banned`, `user_comment_unbanned` |
-| 10 Email | `email_sent`, `email_send_failed`, `email_delivered`, `email_opened`, `email_clicked`, `email_bounced`, `email_complained`, `unsubscribed`, `welcome_email_sent`, `user_suppressed` |
+| 10 Email | `email_queued`, `email_sent`, `email_send_failed`, `email_skipped`, `email_delivered`, `email_delivery_delayed`, `email_opened`, `email_clicked`, `email_bounced`, `email_complained`, `unsubscribed`, `welcome_email_sent`, `user_suppressed` |
 | 11 Hot games | `hot_games_sent` |
-| 16 Life cycle | `became_inactive` |
-| 17 Errors | `api_error`, `rate_limited`, `validation_failed`, `slow_request` (any signed-in request, from `withAuth`) |
+| 16 Life cycle | `became_inactive`, `user_unsuppressed` (an admin turned alerts back on) |
+| 17 Errors | `api_error`, `rate_limited`, `validation_failed`, `slow_request` (any signed-in request, from `withAuth`); `odds_feed_failed`, `top_events_empty` (system events from the worker: no person, no email) |
 | 18 Admin | `admin_dashboard_viewed`, `admin_search_performed`, `admin_users_listed`, `admin_user_viewed`, `admin_user_banned` / `_unbanned`, `admin_user_role_changed`, `admin_user_preferences_changed`, `admin_user_deleted`, `admin_audit_log_viewed`, `admin_comments_viewed`, `admin_comment_status_changed`, `admin_comment_user_banned` / `_unbanned`, `admin_banned_words_viewed`, `admin_banned_word_added` / `_removed`, `admin_email_templates_listed`, `admin_email_template_viewed` / `_updated` / `_reset` / `_deleted`, `admin_test_email_sent`, `admin_email_suppressed`, `admin_email_logs_viewed`, `admin_email_stats_viewed`, `admin_engagement_segments_viewed`, `admin_hot_games_viewed`, `admin_hot_games_triggered`, `admin_broadcast_sent`, `admin_online_users_viewed`, `admin_watchlist_viewed`, `admin_top_events_populated`, `admin_system_health_viewed` |
+
+Everything the code on `main` can send is built. The rest of the catalog needs code that isn't on `main` yet: the client app, the Telegram bot, Genius, rewards, campaigns, feedback and support.
 
 Differences from the tables below, found while building:
 
@@ -80,6 +82,9 @@ Differences from the tables below, found while building:
 - `admin_broadcast_sent` carries `title`, `body`, `type` and `recipients_count`.
 - Server events can't see the odds of an event at removal time, so `watchlist_item_removed` has `odds_when_added` and `target_odds`, not `current_odds`.
 - Sports view events read the event name from the answer; when the feed doesn't name it, `event_name` is `null` and `event_id` identifies it.
+- `odds_feed_failed` and `top_events_empty` are system events (`distinct_id` `laneta-system`): they are about the feed, not a person. `odds_feed_failed` has `job`, `event_id` (odds-watchlist), `cause` and `status`.
+- `email_skipped` is sent for hot-game emails skipped because the user already got one for the same games (`already_emailed`), and for odds emails held back (`throttled`, `netted_out`, `emails_off`, with the selections in `details`).
+- `user_unsuppressed` is sent when an admin turns a user's alerts back on (`by_user_id`, `by_email`); the user's own switch is `alerts_toggled`.
 
 ---
 
