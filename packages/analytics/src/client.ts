@@ -24,7 +24,7 @@ export interface PostHogLike {
 export interface Analytics {
   /** False when no API key is configured: every call below does nothing. */
   readonly enabled: boolean;
-  /** Which app sends the events ("api", "worker", "bot"); on every event as `source`. */
+  /** Which app sends the events ("api", "worker", "bot"); on every event as `server_app`. */
   readonly source: AnalyticsSource;
   /**
    * Sends `event` about `user`, under their id, with the common properties
@@ -75,7 +75,7 @@ export function createAnalytics(client: PostHogLike | null, source: AnalyticsSou
       ),
     trackSystem: (event, properties) =>
       safe(event, (c) =>
-        c.capture({ distinctId: SYSTEM_DISTINCT_ID, event, properties: { ...properties, source, $process_person_profile: false } }),
+        c.capture({ distinctId: SYSTEM_DISTINCT_ID, event, properties: { ...properties, server_app: source, $process_person_profile: false } }),
       ),
     trackAdmin: (admin, target, event, properties) =>
       safe(event, (c) =>

@@ -52,14 +52,15 @@ export interface AdminEventMap {
   admin_email_templates_listed: { count: number };
   admin_email_template_updated: { template: string; changed_fields: string[] };
   admin_email_template_reset: { template: string };
+  admin_email_template_deleted: { template: string };
   admin_test_email_sent: { template: string; to_email: string };
-  admin_email_suppressed: { suppressed_email: string; reason: string | null };
+  admin_email_suppressed: { suppressed_count: number; job: "dead_users" };
   admin_email_logs_viewed: { filters: Record<string, string>; format: "json" | "csv" };
   admin_email_stats_viewed: Record<string, never>;
   admin_engagement_segments_viewed: { segment: string | null };
   admin_hot_games_viewed: { games_count: number };
   admin_hot_games_triggered: { accepted: boolean };
-  admin_broadcast_sent: { title: string; body: string; url: string | null };
+  admin_broadcast_sent: { title: string; body: string; type: string | null; recipients_count: number | null };
   admin_online_users_viewed: { count: number };
   admin_watchlist_viewed: { list: "stats" | "items" };
   admin_top_events_populated: { status: number };

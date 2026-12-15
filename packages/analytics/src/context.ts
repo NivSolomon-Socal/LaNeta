@@ -37,7 +37,8 @@ export interface UserContextProperties {
   onboarding_completed: boolean | null;
   market: string;
   platform: "server";
-  source: AnalyticsSource;
+  /** Which app sent the event ("api", "worker", "bot"). Not `source`: events use that name for their own meaning. */
+  server_app: AnalyticsSource;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -70,7 +71,7 @@ export function userContext(user: AnalyticsUser, source: AnalyticsSource, now: D
     onboarding_completed: user.onboardingCompleted ?? null,
     market: DEFAULT_MARKET,
     platform: "server",
-    source,
+    server_app: source,
   };
 }
 
@@ -90,7 +91,7 @@ export function internalContext(source: AnalyticsSource): Omit<UserContextProper
     onboarding_completed: null,
     market: DEFAULT_MARKET,
     platform: "server",
-    source,
+    server_app: source,
   };
 }
 

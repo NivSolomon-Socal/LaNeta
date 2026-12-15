@@ -3,6 +3,7 @@ import { resendSender } from "@laneta/core/email";
 import { ADMIN_ROLES, adminActor, readJson, withAdminRateLimit } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export const POST = withRole(
         return jsonError(400, `Invalid type. Must be one of: ${TEST_EMAIL_TYPES.join(", ")}`);
       }
       if (result.status === "failed") return jsonError(500, result.error);
+      trackAdmin(auth, null, "admin_test_email_sent", { template: String(body?.type), to_email: String(body?.to) });
       return Response.json({ success: true, resendId: result.resendId });
     } catch (error) {
       console.error("[admin/email/test] failed:", error);

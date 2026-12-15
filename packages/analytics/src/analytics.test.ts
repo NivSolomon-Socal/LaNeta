@@ -49,13 +49,13 @@ describe("userContext", () => {
       onboarding_completed: true,
       market: "mx",
       platform: "server",
-      source: "api",
+      server_app: "api",
     });
   });
 
   it("leaves unknown fields null and an empty name null", () => {
     const ctx = userContext({ id: "u2", email: "x@y.z", firstName: " ", lastName: "" }, "worker");
-    expect(ctx).toMatchObject({ user_full_name: null, user_role: null, user_subscription: null, days_since_signup: null, source: "worker" });
+    expect(ctx).toMatchObject({ user_full_name: null, user_role: null, user_subscription: null, days_since_signup: null, server_app: "worker" });
   });
 
   it("counts a user with no plan as free", () => {

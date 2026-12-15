@@ -2,6 +2,7 @@ import { suppressDeadUsers } from "@laneta/core/admin";
 import { ADMIN_ROLES, adminActor } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,10 @@ export const POST = withRole(
   async (req, auth) => {
     try {
       const suppressed = await suppressDeadUsers(adminActor(req, auth));
+      trackAdmin(auth, null, "admin_email_suppressed", {
+        suppressed_count: suppressed,
+        job: "dead_users",
+      });
       return Response.json({ success: true, suppressed });
     } catch (error) {
       console.error("[admin/email/suppress] failed:", error);

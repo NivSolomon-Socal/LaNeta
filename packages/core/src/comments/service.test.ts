@@ -464,10 +464,13 @@ describe("side effects", () => {
     });
     expect(effects.emit).toHaveBeenCalledWith(`comments:${eventId}`, "comment:new", { comment, parentId: parent.id });
     expect(effects.track).toHaveBeenCalledWith(user.id, "comment_posted", {
+      comment_id: comment.id,
       event_id: eventId,
       event_name: "",
+      content: "Qué golazo",
       is_reply: true,
-      content_length: "Qué golazo".length,
+      parent_comment_id: parent.id,
+      parent_author_id: user.id,
     });
   });
 
@@ -494,7 +497,7 @@ describe("side effects", () => {
     error.mockRestore();
   });
 
-  it("after a delete: comment:deleted and comment_deleted, once; deleted_by_admin for staff", async () => {
+  it("after a delete: comment:deleted and comment_deleted, once; deleted_by names who removed it", async () => {
     const author = await newUser();
     const admin = await newUser("admin");
     const parent = await post(author.id);
@@ -509,15 +512,18 @@ describe("side effects", () => {
     expect(effects.track).toHaveBeenCalledWith(author.id, "comment_deleted", {
       comment_id: reply.id,
       event_id: eventId,
-      deleted_by_admin: false,
+      comment_author_id: author.id,
+      content: reply.content,
+      created_at: reply.createdAt.toISOString(),
+      deleted_by: "author",
     });
 
     await deleteComment(parent.id, admin, db, effects);
-    expect(effects.track).toHaveBeenLastCalledWith(admin.id, "comment_deleted", {
-      comment_id: parent.id,
-      event_id: eventId,
-      deleted_by_admin: true,
-    });
+    expect(effects.track).toHaveBeenLastCalledWith(
+      admin.id,
+      "comment_deleted",
+      expect.objectContaining({ comment_id: parent.id, comment_author_id: author.id, deleted_by: "admin" }),
+    );
     expect(await deleteComment(parent.id, await newUser(), db, effects)).toEqual({ ok: false, reason: "forbidden" });
     expect(effects.track).toHaveBeenCalledTimes(2);
   });
@@ -530,11 +536,12 @@ describe("side effects", () => {
 
     await toggleLike(comment.id, fan.id, db, effects);
     expect(effects.emit).toHaveBeenCalledWith(`comments:${eventId}`, "comment:liked", { commentId: comment.id });
-    expect(effects.track).toHaveBeenCalledWith(fan.id, "comment_liked", { comment_id: comment.id, liked: true });
+    const liked = { comment_id: comment.id, event_id: eventId, comment_author_id: author.id, content: comment.content };
+    expect(effects.track).toHaveBeenCalledWith(fan.id, "comment_liked", { ...liked, liked: true, likes_after: 1 });
 
     await toggleLike(comment.id, fan.id, db, effects);
     expect(effects.emit).toHaveBeenCalledOnce();
-    expect(effects.track).toHaveBeenLastCalledWith(fan.id, "comment_liked", { comment_id: comment.id, liked: false });
+    expect(effects.track).toHaveBeenLastCalledWith(fan.id, "comment_liked", { ...liked, liked: false, likes_after: 0 });
 
     expect(await toggleLike(randomUUID(), fan.id, db, effects)).toBeNull();
     expect(effects.track).toHaveBeenCalledTimes(2);
@@ -548,6 +555,13 @@ describe("side effects", () => {
     await reportComment(comment.id, reporter.id, { reason: "spam", details: null }, db, effects);
     await reportComment(comment.id, reporter.id, { reason: "spam", details: null }, db, effects);
     expect(effects.track).toHaveBeenCalledOnce();
-    expect(effects.track).toHaveBeenCalledWith(reporter.id, "comment_reported", { comment_id: comment.id, reason: "spam" });
+    expect(effects.track).toHaveBeenCalledWith(reporter.id, "comment_reported", {
+      comment_id: comment.id,
+      event_id: eventId,
+      reason: "spam",
+      details: null,
+      comment_author_id: author.id,
+      content: comment.content,
+    });
   });
 });

@@ -71,6 +71,13 @@ describe("POST /api/comments/:id/like side effects", () => {
     const c = await testDb.comment.create({ data: { eventId: "ev_like", userId: fan.id, content: "hola" } });
     await like(c.id);
     expect(effects.emit).toHaveBeenCalledWith("comments:ev_like", "comment:liked", { commentId: c.id });
-    expect(effects.track).toHaveBeenCalledWith(fan.id, "comment_liked", { comment_id: c.id, liked: true });
+    expect(effects.track).toHaveBeenCalledWith(fan.id, "comment_liked", {
+      comment_id: c.id,
+      event_id: "ev_like",
+      liked: true,
+      comment_author_id: fan.id,
+      content: "hola",
+      likes_after: 1,
+    });
   });
 });

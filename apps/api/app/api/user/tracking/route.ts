@@ -30,6 +30,12 @@ export const PATCH = withAuth(
     if (!validation.ok) return validationError(validation.details);
 
     if (auth.user.clickId && auth.user.network) {
+      getAnalytics().trackUser(auth.user, "affiliate_tracking_ignored", {
+        click_id_existing: auth.user.clickId,
+        click_id_new: validation.data.clickId ?? null,
+        network_existing: auth.user.network,
+        network_new: validation.data.network ?? null,
+      });
       return Response.json({ success: true, message: "Tracking already set" });
     }
 

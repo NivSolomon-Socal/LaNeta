@@ -2,6 +2,7 @@ import { getEngagementCounts } from "@laneta/core/admin";
 import { ADMIN_ROLES } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,9 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withRole(
   ADMIN_ROLES,
-  async () => {
+  async (_req, auth) => {
     try {
+      trackAdmin(auth, null, "admin_engagement_segments_viewed", { segment: null });
       return Response.json(await getEngagementCounts());
     } catch (error) {
       console.error("[admin/segments] counts failed:", error);

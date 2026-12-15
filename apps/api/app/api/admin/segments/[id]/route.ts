@@ -3,6 +3,7 @@ import { ADMIN_ROLES } from "@/lib/admin";
 import { routeParam } from "@/lib/admin-outcome";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +15,11 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withRole(
   ADMIN_ROLES,
-  async (req, _auth, ctx) => {
+  async (req, auth, ctx) => {
     const segment = await routeParam(ctx, "id");
     if (!isEngagementSegment(segment)) return jsonError(400, "Invalid segment. Must be: active, cooling, dead");
     try {
+      trackAdmin(auth, null, "admin_engagement_segments_viewed", { segment });
       return Response.json(await listEngagementUsers(segment, new URL(req.url).searchParams));
     } catch (error) {
       console.error("[admin/segments/:segment] users failed:", error);

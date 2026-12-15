@@ -2,6 +2,7 @@ import { verifyToken } from "@clerk/backend";
 import { withAuditEvents } from "@laneta/core/admin";
 import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
+import { trackBannedRequest, trackRequestOutcome } from "./analytics-requests";
 import { authorizedParties } from "./clerk";
 import { hasValidApiKey } from "./api-key";
 import { jsonError } from "./http";
@@ -97,8 +98,16 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     const user = await findAuthUserByClerkId(clerkId);
     // A soft-deleted row keeps its Clerk id; a still-valid token must not get back in.
     if (user && user.status !== "ACTIVE") return jsonError(401, "Unauthorized - account deleted");
-    if (user?.isBanned) return jsonError(403, "Your account has been suspended");
-    if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
+    if (user?.isBanned) {
+      trackBannedRequest(req, user);
+      return jsonError(403, "Your account has been suspended");
+    }
+    if (user) {
+      const started = Date.now();
+      const response = await handler(req, { kind: "user", clerkId, user }, ctx);
+      trackRequestOutcome(req, user, response, Date.now() - started);
+      return response;
+    }
 
     if (options.allowMissingUser) return handler(req, { kind: "pending", clerkId, user: null }, ctx);
     return jsonError(401, "Unauthorized - user not found");

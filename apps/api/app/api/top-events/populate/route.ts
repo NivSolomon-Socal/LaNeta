@@ -1,6 +1,7 @@
 import { withRole } from "@/lib/auth";
 import { RATE_LIMITS, withRateLimit } from "@/lib/rate-limit";
 import { withSports } from "@/lib/sports";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 // The run asks a model to rank the games and fetches odds for every pick.
@@ -19,14 +20,17 @@ export const maxDuration = 300;
 export const POST = withRateLimit(
   withRole(
     ["admin", "superadmin"],
-    (req) =>
-      withSports(req, "top-events-populate", async (sports) => {
+    async (req, auth) => {
+      const response = await withSports(req, "top-events-populate", async (sports) => {
         if (!sports.populate) {
           const { SportsError } = await import("@laneta/sports");
           throw new SportsError(501, "This endpoint is not available for this vendor");
         }
         return sports.populate();
-      }),
+      });
+      trackAdmin(auth, null, "admin_top_events_populated", { status: response.status });
+      return response;
+    },
     { allowApiKey: true },
   ),
   RATE_LIMITS.sensitive,

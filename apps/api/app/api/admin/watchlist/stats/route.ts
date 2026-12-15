@@ -2,6 +2,7 @@ import { getWatchlistStats } from "@laneta/core/admin-ops";
 import { ADMIN_ROLES } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,9 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withRole(
   ADMIN_ROLES,
-  async () => {
+  async (_req, auth) => {
     try {
+      trackAdmin(auth, null, "admin_watchlist_viewed", { list: "stats" });
       return Response.json({ success: true, stats: await getWatchlistStats() });
     } catch (error) {
       console.error("[admin/watchlist/stats] failed:", error);
