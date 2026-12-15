@@ -27,6 +27,8 @@ DATABASE_URL="postgresql://$USER@localhost:5432/laneta_dev" pnpm --filter @lanet
 
 `db:deploy` applies every migration. `db:seed` adds the reference data: subscription plans and the banned-words list for comments.
 
+Without the `DATABASE_URL=…` prefix, the `@laneta/db` commands use `packages/db/.env` (Prisma loads it with `dotenv`). Check which database it points to before running them that way; a value set in the shell always wins.
+
 ## 3. Env files
 
 Copy each example and fill in the values. All three use the same Clerk development instance and the same local Postgres and Redis.
