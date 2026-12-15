@@ -63,6 +63,9 @@ importers:
       '@clerk/backend':
         specifier: 3.34.0
         version: 3.34.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@laneta/analytics':
+        specifier: workspace:*
+        version: link:../../packages/analytics
       '@laneta/core':
         specifier: workspace:*
         version: link:../../packages/core

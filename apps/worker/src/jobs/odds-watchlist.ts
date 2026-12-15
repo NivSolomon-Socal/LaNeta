@@ -11,6 +11,7 @@ import {
 import { emitToAdmins, emitToUser, isUserOnlineOrThrow } from "@laneta/core/realtime";
 import type { CronJob } from "./cron";
 import { DEFAULT_EMAIL_MIN_INTERVAL_MS, defaultOddsEmailGate, type OddsEmailGate } from "./odds-email-gate";
+import { trackOddsEmail, trackOddsNotification } from "../analytics";
 
 // The odds watchlist, laneta-server services/scheduler/oddsWatchlistScheduler.js: every 30 minutes
 // it reads the watched selections, fetches their current odds, and tells users when a price moved
@@ -93,6 +94,11 @@ export interface OddsWatchlistJobDeps {
   sendOddsEmail?: (user: OddsMovementRecipient, movements: OddsMovement[]) => Promise<unknown>;
   /** The per-user email limit for an interval. Default: Redis when REDIS_URL is set, else this process. */
   emailGate?: (minIntervalMs: number) => OddsEmailGate;
+  /** PostHog events for notifications and email decisions (default: ../analytics). */
+  analytics?: {
+    notification: (clerkId: string, notification: OddsNotification) => void;
+    email: (userId: string, movements: OddsMovement[], outcome: "sent" | "throttled" | "netted_out" | "emails_off" | "send_failed") => void;
+  };
 }
 
 const ON = new Set(["on", "true", "1", "yes"]);
@@ -153,6 +159,7 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
   const notifyUser = deps.notifyUser ?? ((clerkId, notification) => emitToUser(clerkId, "notification", { ...notification }));
   const sendOddsEmail = deps.sendOddsEmail ?? ((user, movements) => sendOddsMovementEmail(user, movements, { enqueue: (job) => enqueueEmail(job) }));
   const emailGate = deps.emailGate ?? defaultOddsEmailGate;
+  const track = deps.analytics ?? { notification: trackOddsNotification, email: trackOddsEmail };
   return {
     name: "odds-watchlist",
     schedule: ODDS_WATCHLIST_SCHEDULE,
@@ -181,6 +188,7 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
         notify: async (clerkId, notification) => {
           const online = await isOnline(clerkId);
           notifyUser(clerkId, notification);
+          track.notification(clerkId, notification);
           return { websocket: online };
         },
         // One email per offline user per run (checkOddsWatchlist combines their moves), held to the
@@ -188,6 +196,7 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
         sendEmail: async (user, movements) => {
           if (!gate) {
             emails.skipped++;
+            track.email(user.id, movements, "emails_off");
             return;
           }
           let toSend: OddsMovement[] | null;
@@ -199,17 +208,21 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
           }
           if (toSend === null) {
             emails.throttled++; // emailed too recently: the moves are kept for the next email
+            track.email(user.id, movements, "throttled");
             return;
           }
           if (toSend.length === 0) {
             emails.skipped++; // the moves netted out small
+            track.email(user.id, movements, "netted_out");
             return;
           }
           try {
             await sendOddsEmail(user, toSend);
             emails.sent++;
+            track.email(user.id, toSend, "sent");
           } catch (error) {
             emails.failed++;
+            track.email(user.id, toSend, "send_failed");
             // Not emailed: don't count this as their email for the interval, and keep the moves.
             await gate.release(user.id, toSend).catch(() => {});
             throw error;

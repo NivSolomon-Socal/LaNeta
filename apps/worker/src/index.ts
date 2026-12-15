@@ -6,6 +6,10 @@ import { createCronRunner, createQueueConsumers, cronJobs, queueConsumers, redis
 import { createWorkerServer } from "./server";
 import { createStatusPublisher } from "./status-publisher";
 import { MANUAL_JOBS, startTriggerListener } from "./trigger-listener";
+import { getAnalytics, setAnalyticsSource } from "@laneta/analytics";
+
+// Every PostHog event from this process says server_app: "worker".
+setAnalyticsSource("worker");
 
 const redisUrl = process.env.REDIS_URL?.trim();
 if (!redisUrl) throw new Error("REDIS_URL is not set");
@@ -84,6 +88,7 @@ async function shutdown(signal: string) {
   triggerSubscriber.disconnect();
   redis.disconnect();
   await closeSharedRedisClient();
+  await getAnalytics().shutdown(); // sends the PostHog events still queued
   await prisma.$disconnect();
   process.exit(0);
 }

@@ -6,6 +6,7 @@ import { hotGameAlertsJob } from "./hot-game-alerts";
 import { moderationConsumer } from "./moderation";
 import { oddsWatchlistJob } from "./odds-watchlist";
 import type { QueueConsumer } from "./queues";
+import { withSuppressionEvents } from "../analytics";
 
 /**
  * Every background job the worker runs. Each one is added by the branch that
@@ -24,8 +25,10 @@ export function buildCronJobs(env: Record<string, string | undefined> = process.
     // Weekly suppression (Monday 09:00): dead users, 5 unopened emails in a row, then the
     // deliverability rates. Needs only the database. The audit rows have no admin (SYSTEM_ACTOR).
     digestJob({
-      suppressDeadUsers: () => suppressDeadUsers(SYSTEM_ACTOR),
-      suppressConsecutiveUnopenedUsers: (limit) => suppressConsecutiveUnopenedUsers(SYSTEM_ACTOR, limit),
+      // withSuppressionEvents: PostHog became_inactive for each user a step turned alerts off for.
+      suppressDeadUsers: () => withSuppressionEvents("dead", () => suppressDeadUsers(SYSTEM_ACTOR)),
+      suppressConsecutiveUnopenedUsers: (limit) =>
+        withSuppressionEvents("consecutive_unopened", () => suppressConsecutiveUnopenedUsers(SYSTEM_ACTOR, limit)),
       checkDeliverabilityRates: () => checkDeliverabilityRates(),
     }),
   ];
