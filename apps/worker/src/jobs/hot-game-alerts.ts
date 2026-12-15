@@ -8,6 +8,7 @@ import {
 } from "@laneta/core/hot-games";
 import { emitToAdmins } from "@laneta/core/realtime";
 import { getSharedRedisClient } from "@laneta/redis";
+import { trackEmailsSkipped, trackFeedFailed, trackTopEventsEmpty } from "../analytics";
 import type { CronJob } from "./cron";
 
 // Hot-game alerts, the alert half of laneta-server services/scheduler/topEventsScheduler.js.
@@ -139,16 +140,25 @@ export function hotGameAlertsJob(deps: HotGameAlertsJobDeps = {}): CronJob {
     schedule: HOT_GAME_ALERTS_SCHEDULE,
     runOnStart: true,
     run: async ({ trigger }) => {
-      const { vendor, games } = await fetchHotGames({
-        apiUrl: required(env, "API_URL"),
-        apiKey: required(env, "INTERNAL_API_KEY"),
-        fetch: deps.fetch,
-      });
+      const apiUrl = required(env, "API_URL");
+      const apiKey = required(env, "INTERNAL_API_KEY");
+      let answer: HotGamesAnswer;
+      try {
+        answer = await fetchHotGames({ apiUrl, apiKey, fetch: deps.fetch });
+      } catch (error) {
+        trackFeedFailed("hot-game-alerts", error); // PostHog system event: the feed is down for everyone
+        throw error;
+      }
+      const { vendor, games } = answer;
+      if (games.length === 0) trackTopEventsEmpty(vendor);
+      const now = deps.now?.();
       const stats: HotGameAlertStats = await runHotGameAlerts({
         games,
         store: (deps.store ?? defaultStore)(vendor),
-        now: deps.now?.(),
+        now,
         send: deps.send,
+        // PostHog email_skipped for users already emailed about these games.
+        onSkipped: (userIds, reason) => trackEmailsSkipped(userIds, "hot_game_alert", reason),
         startup: trigger === "start",
       });
       // laneta-server told the admin dashboard after each successful run.

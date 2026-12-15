@@ -73,3 +73,20 @@ export function trackUnsubscribe(userId: string): void {
     .then((user) => user && getAnalytics().trackUser(user, "unsubscribed", { source: "link", list: "all" }))
     .catch((error: unknown) => console.warn("[analytics] unsubscribe event failed:", (error as Error).message));
 }
+
+/**
+ * email_delivery_delayed: @laneta/core/email-events doesn't apply this Resend event to
+ * EmailLog (nothing to store), so it is looked up here by Resend id, and sent under the
+ * recipient. Fire and forget.
+ */
+export function trackDelayedEmail(payload: unknown): void {
+  const event = payload as ResendPayload;
+  const resendId = event.data?.email_id;
+  if (event.type !== "email.delivery_delayed" || !resendId) return;
+  void (async () => {
+    const analytics = getAnalytics();
+    if (!analytics.enabled) return;
+    const log = await prisma.emailLog.findFirst({ where: { resendMessageId: resendId }, select: { id: true } });
+    if (log) trackEmailWebhook(payload, log.id, null);
+  })().catch((error: unknown) => console.warn("[analytics] delayed email event failed:", (error as Error).message));
+}

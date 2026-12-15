@@ -59,6 +59,8 @@ const watchlist = await import("./watchlist/route");
 const watchlistItem = await import("./watchlist/[eventId]/[selectionName]/route");
 const adminBan = await import("./admin/users/[id]/ban/route");
 const adminRole = await import("./admin/users/[id]/role/route");
+const adminPreferences = await import("./admin/users/[id]/preferences/route");
+const resendWebhook = await import("./webhooks/resend/route");
 const { trackCommentEvent } = await import("@/lib/comment-effects");
 
 const SECRET = `whsec_${randomBytes(24).toString("base64")}`;
@@ -384,6 +386,62 @@ describe("admin actions", () => {
       role_from: "user",
       role_to: "admin",
     });
+  });
+});
+
+describe("email webhook (Resend)", () => {
+  const resendSigned = (payload: object) => {
+    const body = JSON.stringify(payload);
+    const id = `msg_${randomUUID()}`;
+    const timestamp = new Date();
+    return new Request("http://localhost/api/webhooks/resend", {
+      method: "POST",
+      headers: {
+        "svix-id": id,
+        "svix-timestamp": String(Math.floor(timestamp.getTime() / 1000)),
+        "svix-signature": new Webhook(SECRET).sign(id, timestamp, body),
+      },
+      body,
+    });
+  };
+
+  it("email_opened and email_delivery_delayed are sent under the recipient, naming the email", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = SECRET;
+    redis.down = true; // webhook dedup without Redis handles every delivery
+    const user = await createTestUser();
+    const resendId = `re_${randomUUID()}`;
+    await testDb.emailLog.create({ data: { userId: user.id, subject: "Partidos calientes", status: "sent", resendMessageId: resendId } });
+
+    expect((await resendWebhook.POST(resendSigned({ type: "email.delivery_delayed", data: { email_id: resendId } }))).status).toBe(200);
+    expect((await resendWebhook.POST(resendSigned({ type: "email.opened", created_at: new Date().toISOString(), data: { email_id: resendId } }))).status).toBe(200);
+    await settle();
+    for (const name of ["email_delivery_delayed", "email_opened"]) {
+      expect(named(name)[0]).toMatchObject({
+        distinctId: user.id,
+        properties: { user_email: user.email, to_email: user.email, subject: "Partidos calientes", resend_id: resendId },
+      });
+    }
+  });
+});
+
+describe("user_unsuppressed", () => {
+  it("is sent under the user when an admin turns their alerts back on, naming the admin", async () => {
+    const admin = await createTestUser({ role: "admin" });
+    const target = await createTestUser();
+    await testDb.userPreferences.upsert({ where: { userId: target.id }, update: { alerts: false }, create: { userId: target.id, alerts: false } });
+    signIn(admin.clerkId);
+    const ctx = ctxWith({ id: target.id });
+    const res = await adminPreferences.PATCH(req(`/api/admin/users/${target.id}/preferences`, "PATCH", { alerts: true }), ctx);
+    expect(res.status).toBe(200);
+    expect(named("admin_user_preferences_changed")[0]!.properties).toMatchObject({ changes: { alerts: { from: false, to: true } } });
+    expect(named("user_unsuppressed")[0]).toMatchObject({
+      distinctId: target.id,
+      properties: { user_email: target.email, reason: "admin", by_user_id: admin.id, by_email: admin.email },
+    });
+
+    // Turning them off again is not an unsuppress.
+    await adminPreferences.PATCH(req(`/api/admin/users/${target.id}/preferences`, "PATCH", { alerts: false }), ctx);
+    expect(named("user_unsuppressed")).toHaveLength(1);
   });
 });
 

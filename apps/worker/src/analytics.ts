@@ -87,6 +87,13 @@ export function trackOddsEmail(
     const [user] = await peopleBy({ id: { in: [userId] } }, db);
     if (!user) return;
     const analytics = getAnalytics();
+    if (outcome === "throttled" || outcome === "netted_out" || outcome === "emails_off") {
+      analytics.trackUser(user, "email_skipped", {
+        template: "odds_movement_alert",
+        reason: outcome,
+        details: movements.map((m) => `${m.eventName} — ${m.selectionName}`).join("; ") || null,
+      });
+    }
     for (const move of movements) {
       if (outcome === "sent") analytics.trackUser(user, "alert_sent", { type: alertType(move), channel: "email", ...moveProps(move) });
       else {
@@ -206,4 +213,57 @@ export async function withSuppressionEvents<T>(
     });
   }
   return result;
+}
+
+/** The HTTP status in a sports API error message ("… answered 503: …"), or null. */
+export function statusFromError(error: unknown): number | null {
+  const match = (error instanceof Error ? error.message : String(error)).match(/answered (\d{3})/);
+  return match ? Number(match[1]) : null;
+}
+
+/** System event odds_feed_failed: a job could not read the sports API (no person, no email). */
+export function trackFeedFailed(job: "hot-game-alerts" | "odds-watchlist", error: unknown, eventId: string | null = null): void {
+  getAnalytics().trackSystem("odds_feed_failed", {
+    job,
+    event_id: eventId,
+    cause: error instanceof Error ? error.message : String(error),
+    status: statusFromError(error),
+  });
+}
+
+/** System event top_events_empty: the sports API listed no hot games. */
+export function trackTopEventsEmpty(vendor: string | null): void {
+  getAnalytics().trackSystem("top_events_empty", { job: "hot-game-alerts", vendor });
+}
+
+/**
+ * email_queued for each email put on the queue (registered with onEmailsQueued at worker
+ * start), under the recipient: template, subject and address, read from its EmailLog row.
+ */
+export function trackEmailsQueued(emailLogIds: string[], db: PrismaClient = prisma): void {
+  if (emailLogIds.length === 0) return;
+  background("email queued", async () => {
+    const logs = await db.emailLog.findMany({
+      where: { id: { in: emailLogIds } },
+      select: { id: true, subject: true, contentJson: true, template: { select: { type: true } }, user: { select: PERSON_SELECT } },
+    });
+    for (const log of logs) {
+      const content = (log.contentJson ?? {}) as { type?: unknown };
+      getAnalytics().trackUser(log.user, "email_queued", {
+        template: log.template?.type ?? (typeof content.type === "string" ? content.type : "unknown"),
+        subject: log.subject,
+        to_email: log.user.email,
+        email_log_id: log.id,
+      });
+    }
+  });
+}
+
+/** email_skipped for users who get no email from a send, with the reason, under each user. */
+export function trackEmailsSkipped(userIds: string[], template: string, reason: string, details: string | null = null, db: PrismaClient = prisma): void {
+  if (userIds.length === 0) return;
+  background("email skipped", async () => {
+    const users = await peopleBy({ id: { in: userIds } }, db);
+    for (const user of users) getAnalytics().trackUser(user, "email_skipped", { template, reason, details });
+  });
 }

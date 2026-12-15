@@ -11,7 +11,7 @@ import {
 import { emitToAdmins, emitToUser, isUserOnlineOrThrow } from "@laneta/core/realtime";
 import type { CronJob } from "./cron";
 import { DEFAULT_EMAIL_MIN_INTERVAL_MS, defaultOddsEmailGate, type OddsEmailGate } from "./odds-email-gate";
-import { trackOddsEmail, trackOddsNotification } from "../analytics";
+import { trackFeedFailed, trackOddsEmail, trackOddsNotification } from "../analytics";
 
 // The odds watchlist, laneta-server services/scheduler/oddsWatchlistScheduler.js: every 30 minutes
 // it reads the watched selections, fetches their current odds, and tells users when a price moved
@@ -98,6 +98,7 @@ export interface OddsWatchlistJobDeps {
   analytics?: {
     notification: (clerkId: string, notification: OddsNotification) => void;
     email: (userId: string, movements: OddsMovement[], outcome: "sent" | "throttled" | "netted_out" | "emails_off" | "send_failed") => void;
+    feedFailed: (eventId: string, error: unknown) => void;
   };
 }
 
@@ -159,7 +160,11 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
   const notifyUser = deps.notifyUser ?? ((clerkId, notification) => emitToUser(clerkId, "notification", { ...notification }));
   const sendOddsEmail = deps.sendOddsEmail ?? ((user, movements) => sendOddsMovementEmail(user, movements, { enqueue: (job) => enqueueEmail(job) }));
   const emailGate = deps.emailGate ?? defaultOddsEmailGate;
-  const track = deps.analytics ?? { notification: trackOddsNotification, email: trackOddsEmail };
+  const track = deps.analytics ?? {
+    notification: trackOddsNotification,
+    email: trackOddsEmail,
+    feedFailed: (eventId: string, error: unknown) => trackFeedFailed("odds-watchlist", error, eventId),
+  };
   return {
     name: "odds-watchlist",
     schedule: ODDS_WATCHLIST_SCHEDULE,
@@ -181,6 +186,7 @@ export function oddsWatchlistJob(deps: OddsWatchlistJobDeps = {}): CronJob {
             else {
               events.failed++;
               events.firstError ??= errorText(error);
+              track.feedFailed(eventId, error); // PostHog system event odds_feed_failed
             }
             throw error;
           }

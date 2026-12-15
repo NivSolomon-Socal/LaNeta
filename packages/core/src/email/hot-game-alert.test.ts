@@ -223,8 +223,10 @@ describe("sendHotGameAlertBurst", () => {
     expect(other.items().some((item) => item.to === user.email)).toBe(true); // a new game, so a new email
 
     const same = fakeEnqueue();
-    await sendHotGameAlertBurst(games, { db, enqueue: same.enqueue, now });
+    const skipped: string[] = [];
+    await sendHotGameAlertBurst(games, { db, enqueue: same.enqueue, now, onSkipped: (ids, reason) => reason === "already_emailed" && skipped.push(...ids) });
     expect(same.items().some((item) => item.to === user.email)).toBe(false); // already has one for these games
+    expect(skipped).toContain(user.id); // and onSkipped names them (analytics: email_skipped)
   });
 
   it("does nothing for an empty list", async () => {

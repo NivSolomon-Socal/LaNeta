@@ -2,7 +2,7 @@ import { overrideUserPreferences, pickPreferenceOverrides } from "@laneta/core/a
 import { ADMIN_ROLES, adminActor, readJson, routeId } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
-import { findPerson, trackAdmin } from "@/lib/analytics";
+import { findPerson, getAnalytics, signedInUser, trackAdmin } from "@/lib/analytics";
 import type { Change } from "@laneta/analytics";
 import { prisma } from "@laneta/db";
 
@@ -26,7 +26,18 @@ export const PATCH = withRole(
         const from = before ? (before as Record<string, unknown>)[field] : null;
         if (from !== to) changes[field] = { from: from ?? null, to };
       }
-      trackAdmin(auth, await findPerson(targetId), "admin_user_preferences_changed", { changed_fields: Object.keys(changes), changes });
+      const target = await findPerson(targetId);
+      trackAdmin(auth, target, "admin_user_preferences_changed", { changed_fields: Object.keys(changes), changes });
+      // Alerts back on after they were off (suppressed or opted out): user_unsuppressed under the user.
+      if (target && changes.alerts?.from === false && changes.alerts.to === true) {
+        const admin = signedInUser(auth);
+        getAnalytics().trackUser(target, "user_unsuppressed", {
+          reason: "admin",
+          list: "all",
+          by_user_id: admin?.id ?? null,
+          by_email: admin?.email ?? null,
+        });
+      }
       return Response.json(prefs);
     } catch (error) {
       console.error("[admin/users/:id/preferences] failed:", error);

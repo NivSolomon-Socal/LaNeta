@@ -16,6 +16,7 @@ export {
   enqueueEmail,
   enqueueEmailBulk,
   getEmailQueueCounts,
+  onEmailsQueued,
   setDirectSendDeps,
   setEmailQueue,
   type EmailQueueCounts,

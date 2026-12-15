@@ -13,6 +13,7 @@ import {
   enqueueEmail,
   enqueueEmailBulk,
   getEmailQueueCounts,
+  onEmailsQueued,
   setDirectSendDeps,
   setEmailQueue,
   type EmailQueueLike,
@@ -119,6 +120,32 @@ describe("with a queue", () => {
     setEmailQueue(queue);
 
     await expect(enqueueEmail(item())).rejects.toThrow("Connection is closed.");
+  });
+
+  it("tells onEmailsQueued listeners the EmailLog ids of every queued email (single, batch, bulk)", async () => {
+    const { queue } = fakeQueue();
+    setEmailQueue(queue);
+    const seen: string[][] = [];
+    const stop = onEmailsQueued((ids) => seen.push(ids));
+    await enqueueEmail(item(1));
+    await enqueueEmail({ batch: [item(2), item(3)] });
+    await enqueueEmailBulk([{ data: item(4) }, { data: item(5) }]);
+    stop();
+    await enqueueEmail(item(6));
+    expect(seen).toEqual([[item(1).emailLogId], [item(2).emailLogId, item(3).emailLogId], [item(4).emailLogId, item(5).emailLogId]]);
+  });
+
+  it("a throwing listener doesn't fail the enqueue", async () => {
+    const { queue } = fakeQueue();
+    setEmailQueue(queue);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const stop = onEmailsQueued(() => {
+      throw new Error("analytics down");
+    });
+    await expect(enqueueEmail(item())).resolves.toEqual({ queued: true, jobId: "1" });
+    stop();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("closeEmailQueue closes it", async () => {

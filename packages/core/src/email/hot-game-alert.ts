@@ -238,6 +238,8 @@ export interface HotGameAlertDeps {
   now?: Date;
   /** Emails per queued job. Default HOT_GAME_ALERT_BATCH_SIZE (100). */
   batchSize?: number;
+  /** Told which subscribed users get no email and why (analytics: PostHog email_skipped). */
+  onSkipped?: (userIds: string[], reason: "already_emailed") => void;
 }
 
 export interface HotGameAlertResult {
@@ -303,6 +305,7 @@ export async function sendHotGameAlertBurst(games: HotGameForEmail[], deps: HotG
     ).map((row) => row.userId),
   );
   const toEmail = recipients.filter((user) => !alreadyEmailed.has(user.id));
+  if (alreadyEmailed.size > 0) deps.onSkipped?.([...alreadyEmailed], "already_emailed");
   if (alreadyEmailed.size > 0) console.info(`[email] hot-game alert: ${alreadyEmailed.size} users already have an email for these games, skipped`);
   if (toEmail.length === 0) return empty;
 

@@ -45,7 +45,6 @@ export interface AdminEventMap {
   admin_comment_user_banned: { reason: string | null; until: string | null };
   admin_comment_user_unbanned: Record<string, never>;
   admin_banned_word_added: { word: string };
-  admin_banned_word_updated: { word: string; changed_fields: string[] };
   admin_banned_word_removed: { word: string };
   admin_banned_words_viewed: { count: number };
   admin_email_template_viewed: { template: string };
@@ -205,10 +204,10 @@ export interface EventMap extends AdminEventMap {
   user_comment_unbanned: { unbanned_by_user_id: string | null; unbanned_by_email: string | null };
 
   // 10. Email
-  email_queued: { template: string; subject: string | null; to_email: string };
+  email_queued: { template: string; subject: string | null; to_email: string; email_log_id: string };
   email_sent: { template: string; subject: string | null; resend_id: string | null };
   email_send_failed: { template: string; reason: string; attempt: number; final: boolean };
-  email_skipped: { template: string; reason: string };
+  email_skipped: { template: string; reason: string; details: string | null };
   email_delivered: EmailWebhookProperties;
   email_delivery_delayed: EmailWebhookProperties;
   email_opened: EmailWebhookProperties;
@@ -218,14 +217,14 @@ export interface EventMap extends AdminEventMap {
   unsubscribed: { source: "link"; list: "all" };
   welcome_email_sent: { signup_method: string };
 
-  // 11. Hot games, digests and campaigns
+  // 11. Hot games
   hot_games_sent: { event_ids: string[]; games_count: number };
-  campaign_step_sent: { campaign_id: string; step_id: string; template: string | null };
-  campaign_step_skipped: { campaign_id: string; step_id: string; reason: string };
 
   // 16. Life cycle
   became_inactive: { reason: "dead" | "consecutive_unopened"; list: "all" };
   user_suppressed: { reason: string; list: "all" };
+  /** Alerts turned back on for a user, by an admin (the user's own toggle is alerts_toggled). */
+  user_unsuppressed: { reason: "admin"; list: "all"; by_user_id: string | null; by_email: string | null };
 
   // 17. Errors and friction
   api_error: { route: string; method: string; status: number; message: string | null };
@@ -246,10 +245,14 @@ export interface EmailWebhookProperties {
 /**
  * Events about the system, not a person: sent under SYSTEM_DISTINCT_ID with no email.
  * person_deleted is how a deleted account is counted once its person and events are
- * erased from PostHog (catalog, "Privacy").
+ * erased from PostHog (catalog, "Privacy"); the feed events explain sudden drops for everyone.
  */
 export interface SystemEventMap {
   person_deleted: { user_id: string; deleted_by: "user" | "admin"; days_since_signup: number | null };
+  /** The odds feed (our sports API) failed for a job: the product shows nothing new for everyone. */
+  odds_feed_failed: { job: "hot-game-alerts" | "odds-watchlist"; event_id: string | null; cause: string; status: number | null };
+  /** The sports API answered, but listed no hot games. */
+  top_events_empty: { job: "hot-game-alerts"; vendor: string | null };
 }
 
 export type SystemEventName = keyof SystemEventMap;
