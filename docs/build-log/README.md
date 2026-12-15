@@ -45,6 +45,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 34 | 2026-12-10 | [Top events](2026-12-10-top-events.md) | 🟡 merged into `sports` | #66 → `sports` (reaches `main` with #10) | 2026-12-10 | `POST /api/top-events/populate`, odds-feed provider and the top-events pipeline (extraction, AI ranking, odds, accumulation, runner) in `@laneta/sports` |
 | 35 | 2026-12-09 | [Hot-game alerts](2026-12-09-hot-game-alerts.md) | ✅ merged into `worker` | none of its own (part of #34) | 2026-12-09 | Worker cron (Mon/Thu 09:00) reads `/api/top-events`, emails the new hot games through the email queue; Redis set of alerted ids, first run records only |
 | 36 | 2026-12-09 | [Odds jobs](2026-12-09-odds-jobs.md) | ✅ merged into `worker` | none of its own (part of #34) | 2026-12-09 | Worker cron job `odds-watchlist` (every 30 min) alerting users when a watched price moves by 0.15 or more or reaches their target (live event for online users, one email for offline users), `@laneta/core/odds-watchlist`, `sendOddsMovementEmail`; laneta-server's odds email never worked |
+| 37 | 2026-12-15 | [Player app (`apps/client`)](2026-12-15-client.md) | 🔵 branch only | none | 2026-12-15 | `laneta-client-main` as `apps/client`, upgraded to Next 16 / React 19 / Clerk 7 (the Core 2 SDK can no longer sign in); optional `NEXT_PUBLIC_SOCKET_URL`; the worker loads its `.env.local`; full stack runs locally with `pnpm dev` (`docs/local-dev.md`) |
 
 ## Timeline
 
