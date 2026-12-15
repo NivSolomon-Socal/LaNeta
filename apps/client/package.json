@@ -1,0 +1,40 @@
+{
+  "name": "@laneta/client",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "lint": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@clerk/localizations": "^4.29.5",
+    "@clerk/nextjs": "7.15.0",
+    "@tailwindcss/forms": "^0.5.11",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "autoprefixer": "^10.4.23",
+    "clsx": "^2.1.1",
+    "embla-carousel-autoplay": "^8.6.0",
+    "embla-carousel-react": "^8.6.0",
+    "framer-motion": "^12.26.2",
+    "lucide-react": "^0.562.0",
+    "next": "16.4.6",
+    "postcss": "^8.5.6",
+    "posthog-js": "^1.372.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-icons": "^5.5.0",
+    "socket.io-client": "^4.8.3",
+    "sonner": "^2.0.7",
+    "tailwind-merge": "^3.4.0",
+    "tailwindcss": "^3.4.19",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2",
+    "@types/react-dom": "^19.3.0"
+  }
+}
