@@ -227,7 +227,8 @@ describe("checkOddsWatchlist", () => {
     await sleep(5);
     odds.set(event, { Chivas: 2.5 });
     await checkOddsWatchlist(h.deps);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining(first.email), "queue down");
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(first.id), "queue down");
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining(first.email), expect.anything());
     expect(h.emails.map((e) => e.email)).toContain(second.email);
   });
 
@@ -245,6 +246,31 @@ describe("checkOddsWatchlist", () => {
     expect(h.fetchOdds).toHaveBeenCalledWith(unknown, "MRES");
     expect(MARKET_TYPE_BY_SPORT).toEqual({ FOOT: "MRES", BASK: "H2HT", BASE: "HHTT", TENN: "HTOH", AMFO: "H2HT", POLI: "MRES", ESPS: "MRES", BOXI: "MREP" });
     expect((await db.oddsSnapshot.findFirstOrThrow({ where: { eventId: basket } })).marketType).toBe("H2HT");
+  });
+
+  it("compares the prices of the sport's market when the answer lists several (the sports service returns them all)", async () => {
+    const user = await newUser();
+    const event = newEvent();
+    await watch(user.id, event, "Lakers", { sportCode: "BASK", eventName: "Lakers vs Celtics" });
+    const markets = (h2ht: number) => ({
+      success: true,
+      data: { Sport: { SBClass: { SBType: { Ev: { Mkt: [
+        { mkt_sort: "HCAP", Seln: [{ name: "Lakers", Price: { dec_prc: "1.90" } }] },
+        { mkt_sort: "H2HT", Seln: [{ name: "Lakers", Price: { dec_prc: h2ht.toFixed(2) } }] },
+      ] } } } } },
+    });
+    let h2ht = 1.5;
+    const h = harness(new Map(), new Set([user.clerkId]));
+    h.deps.fetchOdds = async () => markets(h2ht);
+    await checkOddsWatchlist(h.deps);
+    await sleep(5);
+
+    h2ht = 1.8; // the money line moved; the first market (handicap) didn't
+    await checkOddsWatchlist(h.deps);
+
+    const sent = h.mine(h.notifications);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.notification.data).toMatchObject({ previousOdds: 1.5, currentOdds: 1.8 });
   });
 
   it("checks each event once however many users watch it, three at a time at most", async () => {
