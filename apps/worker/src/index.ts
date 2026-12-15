@@ -1,3 +1,4 @@
+import "./load-env";
 import { prisma } from "@laneta/db";
 import { closeSharedRedisClient, createRedisClient, getSharedRedisClient } from "@laneta/redis";
 import { closeEmailQueue } from "@laneta/core/email-queue";
