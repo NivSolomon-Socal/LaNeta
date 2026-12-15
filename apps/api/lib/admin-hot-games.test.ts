@@ -1,3 +1,4 @@
+import { legacySchedulerStatus } from "@laneta/core/admin-ops";
 import { describe, expect, it } from "vitest";
 import { listHotGames, parseHotGameQuery, withLegacyHotGameFields } from "./admin-hot-games";
 
@@ -68,8 +69,11 @@ describe("listHotGames", () => {
   it("lists the sports from the unfiltered games, and passes the service's accumulation info", () => {
     const filtered = listHotGames(body, q("?sport=basketball"));
     expect(filtered.sports).toEqual(["football", "basketball"]);
-    expect(filtered.scheduler).toEqual({ accumulation: body._accumulation });
-    expect(listHotGames({}, q()).scheduler).toEqual({ accumulation: null });
+    expect(filtered.scheduler).toMatchObject({ accumulation: body._accumulation, isActive: false, schedule: "Worker status not available" });
+    expect(listHotGames({}, q()).scheduler).toMatchObject({ accumulation: null });
+    // With the worker's status: laneta-server's getStatus() fields at the top level, where the admin app reads them.
+    const running = { ...legacySchedulerStatus(null, "hot-game-alerts"), isActive: true, isRunning: true, schedule: "0 9 * * 1,4 (America/Mexico_City)" };
+    expect(listHotGames(body, q(), running).scheduler).toEqual({ ...running, accumulation: body._accumulation });
   });
 
   it("copes with a body without hotGames or with junk entries", () => {
