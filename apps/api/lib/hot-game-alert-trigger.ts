@@ -1,30 +1,38 @@
+import { requestCronRun, type CronRunRequestOutcome } from "@laneta/core/admin-ops";
 import { prisma } from "@laneta/db";
 import { clientIp } from "@/lib/rate-limit";
 
 /**
  * Starts a run of the hot-game alerts now (laneta-server: `topEventsScheduler.triggerNow()`).
- * The job lives in apps/worker, so the API can't run it itself: whoever wires the
- * worker in calls `setHotGameAlertTrigger` at startup with something that reaches it,
- * e.g. `cron.runNow("hot-game-alerts")` through a Redis message. Until then the
- * admin route answers 501.
+ * The job runs in apps/worker, so the default trigger asks the worker over Redis
+ * (`requestCronRun` in @laneta/core/admin-ops): "unavailable" when no worker is running,
+ * it doesn't run the job (no API_URL there), or the API has no Redis.
+ * Tests replace it with `setHotGameAlertTrigger`.
  *
- * `run()` returns as soon as the run has started or been refused, never when it
+ * `run()` returns as soon as the run has been requested or refused, never when it
  * finishes: laneta-server answered at once and ran it in the background.
  */
-export type TriggerOutcome = "started" | "already_running";
+export type TriggerOutcome = CronRunRequestOutcome;
 
 export interface HotGameAlertTrigger {
   run(): Promise<TriggerOutcome>;
 }
 
+export const HOT_GAME_ALERTS_JOB = "hot-game-alerts";
+
+export const workerHotGameAlertTrigger: HotGameAlertTrigger = {
+  run: () => requestCronRun(HOT_GAME_ALERTS_JOB),
+};
+
 let trigger: HotGameAlertTrigger | undefined;
 
+/** Replaces the trigger (tests); undefined goes back to the worker one. */
 export function setHotGameAlertTrigger(next: HotGameAlertTrigger | undefined): void {
   trigger = next;
 }
 
-export function hotGameAlertTrigger(): HotGameAlertTrigger | undefined {
-  return trigger;
+export function hotGameAlertTrigger(): HotGameAlertTrigger {
+  return trigger ?? workerHotGameAlertTrigger;
 }
 
 /**

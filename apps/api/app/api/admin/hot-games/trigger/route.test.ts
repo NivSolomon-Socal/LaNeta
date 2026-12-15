@@ -47,12 +47,23 @@ describe("POST /api/admin/hot-games/trigger", () => {
     expect(await auditRows()).toEqual([]);
   });
 
-  it("501 while the worker isn't connected, and no audit entry", async () => {
+  it("503 when no worker can take the run, and no audit entry", async () => {
+    setHotGameAlertTrigger({ run: async () => "unavailable" });
     const { headers } = await signInAs("admin");
     const res = await POST(request(headers), routeCtx);
-    expect(res.status).toBe(501);
-    expect(await res.json()).toEqual({ success: false, error: "Hot-game alerts are not connected to the worker yet" });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ success: false, error: "The worker is not available to run the scheduler" });
     expect(await auditRows()).toEqual([]);
+  });
+
+  it("the default trigger asks the worker over Redis: without REDIS_URL there is none, so 503", async () => {
+    vi.stubEnv("REDIS_URL", "");
+    try {
+      const { headers } = await signInAs("admin");
+      expect((await POST(request(headers), routeCtx)).status).toBe(503);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("starts a run, answers at once, and writes the audit entry with the admin and their IP", async () => {
