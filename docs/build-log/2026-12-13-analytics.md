@@ -7,7 +7,7 @@
 | **PR** | [#72](https://github.com/NivSolomon-Socal/LaNeta/pull/72) → `main` (draft) |
 | **Dates** | started 2026-12-13 |
 | **Last updated** | 2026-12-15 |
-| **Last logged commit** | `c9870e1` analytics: build log, architecture and tracker for events that name the user |
+| **Last logged commit** | `0eefb32` analytics: docs for the last events main can send |
 | **Tests** | analytics 25, core 714, api 542, worker 155 (with `TEST_REDIS_URL`), sports 269, redis 40, db 2 (2026-12-15) |
 | **Depends on** | everything on `main` up to #68 (merged in 2026-12-15). Telegram bot, Genius, rewards and client events come with those branches |
 
@@ -78,7 +78,7 @@ laneta-server sent product events to PostHog from `configs/posthog.js`, and the 
 ### 2026-12-15: the last events `main` can send
 - **Why:** the user asked whether every catalog event the code on `main` can produce was built; six were not. **Asked by:** the user.
 - **Changed:** new `odds_feed_failed` and `top_events_empty` (system events, worker), `email_queued` (worker, `onEmailsQueued` listener in the core producer), `email_skipped` (hot-game `already_emailed` via `onSkipped` on `runHotGameAlerts` / `sendHotGameAlertBurst`; odds emails held back), `email_delivery_delayed` (Resend webhook, looked up by Resend id), `user_unsuppressed` (admin turns alerts back on). Removed from the event types, since nothing sends them: `campaign_step_sent`, `campaign_step_skipped`, `admin_banned_word_updated`.
-- **Commits:** see Implementation (2026-12-15, "the last events").
+- **Commits:** `158bdff`, `0eefb32`
 - **Files:** `packages/analytics/src/events.ts`, `packages/core/src/email-queue/producer.ts`, `packages/core/src/{email/hot-game-alert,hot-games/run}.ts`, `apps/worker/src/{analytics,index}.ts`, `apps/worker/src/jobs/{hot-game-alerts,odds-watchlist}.ts`, `apps/api/lib/analytics-email.ts`, `apps/api/app/api/webhooks/resend/route.ts`, `apps/api/app/api/admin/users/[id]/preferences/route.ts`, `docs/posthog/event-catalog.md`
 - **Tests:** core 712 → 714 (queued listener, skip callback), api 540 → 542 (delayed/opened webhook, unsuppressed), worker 149 → 155 (feed failed, top events empty, status parse, queued, skipped, odds email skipped).
 - **Checked:** `pnpm lint` 9/9, `pnpm test` all green, `pnpm build` ✅.
@@ -141,9 +141,12 @@ laneta-server sent product events to PostHog from `configs/posthog.js`, and the 
   - `68f48ee` 2026-12-15 analytics: worker events (alerts, target reached, email sent/failed, hot games, AI flag, became_inactive) under the user they are about
   - `8030180` 2026-12-15 analytics: docs match the built events (server_app, person_deleted, built-so-far list), env examples for person deletion
   - `c9870e1` 2026-12-15 analytics: build log, architecture and tracker for events that name the user
+  - `7aaca80` 2026-12-15 analytics: build log
+  - `158bdff` 2026-12-15 analytics: odds_feed_failed, top_events_empty, email_queued, email_skipped, email_delivery_delayed, user_unsuppressed
+  - `0eefb32` 2026-12-15 analytics: docs for the last events main can send
 
 ## Verification
-2026-12-15: `pnpm lint` 9/9 ✅; `pnpm test` (with `TEST_REDIS_URL`) analytics 25, core 712, api 540, worker 149, sports 269, redis 40, db 2 ✅; `pnpm build` ✅ (the `instrumentation.ts` Edge-runtime warning about `process.once` predates this change). Not checked against a live PostHog project.
+2026-12-15: `pnpm lint` 9/9 ✅; `pnpm test` (with `TEST_REDIS_URL`) analytics 25, core 714, api 542, worker 155, sports 269, redis 40, db 2 ✅; `pnpm build` ✅ (the `instrumentation.ts` Edge-runtime warning about `process.once` predates this change). Not checked against a live PostHog project.
 
 ## Open issues & follow-ups
 - Not run against a real PostHog project yet: check a few events in PostHog's live view after deploy.
