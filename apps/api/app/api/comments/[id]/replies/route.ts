@@ -1,5 +1,7 @@
 import { isCommentId, listReplies, parsePageQuery } from "@laneta/core/comments";
 import { jsonError } from "@/lib/http";
+import { trackView } from "@/lib/analytics";
+import { afterView } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +24,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   try {
     const data = await listReplies(id, page.data);
     if (!data) return jsonError(404, "Comment not found");
-    return Response.json({ success: true, data });
+    // PostHog "comment_replies_viewed" (signed-in viewers only).
+    return afterView(req, Response.json({ success: true, data }), (viewer) =>
+      trackView(viewer, "comment_replies_viewed", `${id}:${page.data.cursor ?? "first"}`, {
+        parent_comment_id: id,
+        replies_count: data.replies.length,
+      }),
+    );
   } catch (error) {
     console.error(`[comments] replies for ${id} failed:`, error);
     return jsonError(500, "Failed to load replies");

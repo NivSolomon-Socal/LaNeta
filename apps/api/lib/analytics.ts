@@ -84,3 +84,28 @@ export function queryFilters(req: Request, omit: string[] = ["page", "limit", "f
   for (const [key, value] of new URL(req.url).searchParams) if (!omit.includes(key)) filters[key] = value;
   return filters;
 }
+
+/** The user fields every event's common properties come from. */
+export const PERSON_SELECT = {
+  id: true,
+  email: true,
+  firstName: true,
+  lastName: true,
+  role: true,
+  createdAt: true,
+  onboardingCompleted: true,
+  signupMethod: true,
+  subscription: { select: { name: true } },
+} as const;
+
+/** A user by id, with the fields events name them by (deleted users included), or null. */
+export async function findPerson(id: string | null | undefined): Promise<AnalyticsUser | null> {
+  if (!id) return null;
+  const { prisma } = await import("@laneta/db");
+  return prisma.user.findUnique({ where: { id }, select: PERSON_SELECT });
+}
+
+/** PostHog "welcome_email_sent" once the signup emails report the welcome email as sent. */
+export function trackWelcomeEmail(user: AnalyticsUser, signupMethod: string, result: { welcome: boolean | "pending" }): void {
+  if (result.welcome === true) getAnalytics().trackUser({ ...user, signupMethod }, "welcome_email_sent", { signup_method: signupMethod });
+}

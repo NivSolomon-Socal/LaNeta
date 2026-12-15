@@ -3,7 +3,7 @@ import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import { clerkNameUpdate, updateProfile, validateProfileUpdate, type ProfileUpdate } from "@laneta/core/profile";
 import { identifyUser, trackSignup, type Change } from "@laneta/analytics";
 import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk, type AuthUser } from "@laneta/core/users";
-import { getAnalytics, trackLoginOnce } from "@/lib/analytics";
+import { getAnalytics, trackLoginOnce, trackWelcomeEmail } from "@/lib/analytics";
 import { withAuth } from "@/lib/auth";
 import { ClerkDeadlineError, clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
@@ -95,7 +95,7 @@ export const GET = withAuth(
       } else {
         analytics.trackUser(user, "account_linked_existing", { previous_clerk_id: null, new_clerk_id: auth.clerkId });
       }
-      if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+      if (created) trackWelcomeEmail(user, input.signupMethod, await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS }));
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
       if (error instanceof EmailInUseError) {

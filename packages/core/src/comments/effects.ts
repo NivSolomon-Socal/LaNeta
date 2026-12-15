@@ -20,12 +20,45 @@ export const commentRoom = (eventId: string): string => `comments:${eventId}`;
 export type CommentSocketEvents = Pick<ServerEventPayloads, "comment:new" | "comment:deleted" | "comment:liked">;
 export type CommentSocketEvent = keyof CommentSocketEvents;
 
-/** PostHog events and their properties, as laneta-server sent them. */
+/**
+ * PostHog events and the facts the service knows about them: the comment, its text and
+ * its author's id. The app's `track` adds who the actor and the author are (name, email)
+ * before sending (apps/api lib/comment-effects.ts).
+ */
 export interface CommentAnalyticsEvents {
-  comment_posted: { event_id: string; event_name: string; is_reply: boolean; content_length: number };
-  comment_deleted: { comment_id: string; event_id: string; deleted_by_admin: boolean };
-  comment_liked: { comment_id: string; liked: boolean };
-  comment_reported: { comment_id: string; reason: string };
+  comment_posted: {
+    comment_id: string;
+    event_id: string;
+    event_name: string;
+    content: string;
+    is_reply: boolean;
+    parent_comment_id: string | null;
+    parent_author_id: string | null;
+  };
+  comment_deleted: {
+    comment_id: string;
+    event_id: string;
+    comment_author_id: string;
+    content: string;
+    created_at: string;
+    deleted_by: "author" | "admin" | "superadmin";
+  };
+  comment_liked: {
+    comment_id: string;
+    event_id: string;
+    liked: boolean;
+    comment_author_id: string;
+    content: string;
+    likes_after: number | null;
+  };
+  comment_reported: {
+    comment_id: string;
+    event_id: string;
+    reason: string;
+    details: string | null;
+    comment_author_id: string;
+    content: string;
+  };
 }
 export type CommentAnalyticsEvent = keyof CommentAnalyticsEvents;
 

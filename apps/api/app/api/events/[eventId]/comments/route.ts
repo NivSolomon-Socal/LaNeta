@@ -1,5 +1,7 @@
 import { listEventComments, parsePageQuery, parseSort } from "@laneta/core/comments";
 import { jsonError } from "@/lib/http";
+import { trackView } from "@/lib/analytics";
+import { afterView } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +25,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ eventId: string
 
   try {
     const data = await listEventComments(eventId, { ...page.data, sort: parseSort(params) });
-    return Response.json({ success: true, data });
+    // PostHog "comment_thread_viewed" (signed-in viewers only), once per page every 10 minutes.
+    return afterView(req, Response.json({ success: true, data }), (viewer) =>
+      trackView(viewer, "comment_thread_viewed", `${eventId}:${page.data.cursor ?? "first"}`, {
+        event_id: eventId,
+        comments_count: data.comments.length,
+        page: page.data.cursor ? null : 1,
+      }),
+    );
   } catch (error) {
     console.error(`[comments] list failed for event ${eventId}:`, error);
     return jsonError(500, "Failed to load comments");

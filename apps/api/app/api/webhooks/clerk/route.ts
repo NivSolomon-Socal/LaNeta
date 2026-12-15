@@ -8,7 +8,7 @@ import {
   updateUserFromClerk,
 } from "@laneta/core/users";
 import { clerkUserExists, clerkUserInputFromUser, clerkUserUpdateFromUser, currentClerkUser } from "@/lib/clerk";
-import { getAnalytics } from "@/lib/analytics";
+import { getAnalytics, trackWelcomeEmail } from "@/lib/analytics";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -82,7 +82,7 @@ export async function POST(req: Request): Promise<Response> {
             clerkUser.unsafeMetadata?.ph_did,
           );
         }
-        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+        if (created) trackWelcomeEmail(user, input.signupMethod, await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS }));
         break;
       }
       case "user.updated": {
@@ -123,7 +123,7 @@ export async function POST(req: Request): Promise<Response> {
             { signupMethod: input.signupMethod, createdVia: "webhook", referralCode: input.referralCode ?? null },
             clerkUser.unsafeMetadata?.ph_did,
           );
-          await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+          trackWelcomeEmail(synced ?? user, input.signupMethod, await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS }));
         }
         break;
       }

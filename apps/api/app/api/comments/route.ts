@@ -3,6 +3,8 @@ import { withAuth } from "@/lib/auth";
 import { commentEffects } from "@/lib/comment-effects";
 import { jsonError, readJson } from "@/lib/http";
 import { checkRateLimit, RATE_LIMITS, withHeaders } from "@/lib/rate-limit";
+import { capText } from "@laneta/analytics";
+import { getAnalytics } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -32,18 +34,29 @@ const CREATE_ERRORS = {
  * 500); a reply takes its parent's event fields; moderationNote is no longer
  * in the response.
  *
- * After posting: AI moderation job, +points, comment:new, PostHog
- * "comment_posted", through commentEffects (wired later; no-op until then).
+ * After posting: AI moderation job, +points, comment:new, PostHog "comment_posted" (and
+ * "comment_reply_received" to the parent's author), through commentEffects. A refused post
+ * sends "comment_blocked" (banned words) or "comment_post_failed" with the reason.
  */
 export const POST = withAuth(async (req, auth) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");
 
   const parsed = await readJson(req);
+  const sent = (parsed.ok && parsed.body && typeof parsed.body === "object" ? parsed.body : {}) as Record<string, unknown>;
+  const sentEventId = typeof sent.eventId === "string" ? sent.eventId : null;
+  const sentContent = typeof sent.content === "string" ? sent.content : "";
+  const user = auth.user;
+  const failed = (reason: string) =>
+    getAnalytics().trackUser(user, "comment_post_failed", { event_id: sentEventId, reason, content_length: sentContent.length });
   const validation = validateCreateComment(parsed.ok ? parsed.body : undefined);
-  if (!validation.ok) return jsonError(400, validation.error);
+  if (!validation.ok) {
+    failed(`validation: ${validation.error}`);
+    return jsonError(400, validation.error);
+  }
 
   const { blocked, headers } = await checkRateLimit(req, RATE_LIMITS.comment, `user:${auth.user.id}`);
   if (blocked) {
+    failed("rate_limited");
     const { retryAfter } = (await blocked.json()) as { retryAfter?: number };
     return Response.json({ success: false, error: COMMENT_LIMIT_ERROR, retryAfter }, { status: 429, headers: blocked.headers });
   }
@@ -51,6 +64,15 @@ export const POST = withAuth(async (req, auth) => {
   try {
     const result = await createComment(auth.user.id, validation.data, undefined, commentEffects);
     if (!result.ok) {
+      if (result.reason === "filtered") {
+        getAnalytics().trackUser(user, "comment_blocked", {
+          event_id: validation.data.eventId,
+          reason: "banned_word",
+          content: capText(validation.data.content),
+        });
+      } else {
+        failed(result.reason);
+      }
       const [status, error] = CREATE_ERRORS[result.reason];
       return withHeaders(jsonError(status, error), headers);
     }
