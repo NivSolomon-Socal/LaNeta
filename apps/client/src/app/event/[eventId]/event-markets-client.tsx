@@ -313,6 +313,8 @@ export default function EventMarketsClient({
               }`}
               disabled={odds === 0}
             >
+              {/* Odds alerts match by selection name in the main market only */}
+              {market.mkt_id === mainMarket?.mkt_id && (
               <div className="absolute top-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150">
                 <WatchButton
                   eventId={event.ev_id}
@@ -324,6 +326,7 @@ export default function EventMarketsClient({
                   size={compact ? 'sm' : 'md'}
                 />
               </div>
+              )}
               <div className="absolute inset-0 bg-gradient-to-b from-white/[0.03] dark:from-white/[0.03] from-black/[0.03] to-transparent pointer-events-none" />
               <div className="relative">
                 <div
