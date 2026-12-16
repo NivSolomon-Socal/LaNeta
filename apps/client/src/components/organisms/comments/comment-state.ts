@@ -28,3 +28,19 @@ export function flipLike(comment: Comment): Comment {
 export function setLiked(comments: Comment[], id: string, liked: boolean): Comment[] {
   return updateComment(comments, id, (c) => (!!c.isLiked === liked ? c : flipLike(c)))
 }
+
+/** `incoming` replies added after `existing` ones, skipping ids already held. */
+export function mergeReplies(existing: Comment[], incoming: Comment[]): Comment[] {
+  const seen = new Set(existing.map((r) => r.id))
+  const added = incoming.filter((r) => {
+    if (seen.has(r.id)) return false
+    seen.add(r.id)
+    return true
+  })
+  return added.length === 0 ? existing : [...existing, ...added]
+}
+
+/** Puts replies fetched with "Ver más" into the parent's own list, so likes and deletes reach them. */
+export function addLoadedReplies(comments: Comment[], parentId: string, incoming: Comment[]): Comment[] {
+  return comments.map((c) => (c.id === parentId ? { ...c, replies: mergeReplies(c.replies || [], incoming) } : c))
+}

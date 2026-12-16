@@ -6,6 +6,7 @@ import { useUser } from '@/contexts/UserContext'
 import { MessageCircle } from 'lucide-react'
 import {
   getEventComments,
+  getCommentReplies,
   createComment,
   toggleLike,
   deleteComment as apiDeleteComment,
@@ -14,7 +15,7 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
-import { flipLike, setLiked, updateComment } from './comment-state'
+import { addLoadedReplies, flipLike, setLiked, updateComment } from './comment-state'
 import { shouldLoadMore } from './load-more'
 
 interface CommentSectionProps {
@@ -231,6 +232,17 @@ export function CommentSection({
     [eventId, eventName, eventLeague, eventDate, getToken]
   )
 
+  // "Ver más": the replies go into the parent's list, where likes and deletes find them.
+  const handleLoadReplies = useCallback(
+    async (parentId: string, cursor?: string): Promise<string | null> => {
+      const token = isSignedIn ? await getToken() : null
+      const data = await getCommentReplies(parentId, cursor, token)
+      setComments((prev) => addLoadedReplies(prev, parentId, data.replies))
+      return data.replies.at(-1)?.id ?? null
+    },
+    [isSignedIn, getToken]
+  )
+
   const handleToggleLike = useCallback(
     async (commentId: string) => {
       const token = await getToken()
@@ -357,6 +369,7 @@ export function CommentSection({
               comment={comment}
               currentUserId={user?.id}
               onReply={handleSubmitReply}
+              onLoadReplies={handleLoadReplies}
               onLike={handleToggleLike}
               onDelete={handleDeleteComment}
             />

@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { Heart, MessageCircle, Share2, Flag, Trash2 } from 'lucide-react'
 import type { Comment } from '@/services/comments/api'
-import { getCommentReplies } from '@/services/comments/api'
 import { CommentInput } from './CommentInput'
 import { ReportModal } from './ReportModal'
 
@@ -12,6 +11,7 @@ interface CommentItemProps {
   currentUserId?: string
   isReply?: boolean
   onReply: (parentId: string, content: string) => Promise<void>
+  onLoadReplies?: (parentId: string, cursor?: string) => Promise<string | null>
   onLike: (commentId: string) => Promise<void>
   onDelete: (commentId: string, parentId?: string | null) => Promise<void>
 }
@@ -34,13 +34,13 @@ export function CommentItem({
   currentUserId,
   isReply = false,
   onReply,
+  onLoadReplies,
   onLike,
   onDelete,
 }: CommentItemProps) {
   const [showReplyInput, setShowReplyInput] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
   const [showAllReplies, setShowAllReplies] = useState(false)
-  const [loadedReplies, setLoadedReplies] = useState<Comment[]>([])
   const [loadingReplies, setLoadingReplies] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [reported, setReported] = useState(false)
@@ -48,11 +48,10 @@ export function CommentItem({
 
   const isOwner = currentUserId === comment.userId
 
-  // Replies to show: inline (from initial fetch) + loaded (from "load more")
-  const inlineReplies = comment.replies || []
-  const visibleReplies = showAllReplies
-    ? [...inlineReplies, ...loadedReplies]
-    : inlineReplies.slice(0, 3)
+  // All replies live in the parent's list (initial fetch, "load more", new ones),
+  // so likes and deletes on them reach the screen.
+  const allReplies = comment.replies || []
+  const visibleReplies = showAllReplies ? allReplies : allReplies.slice(0, 3)
 
   const hiddenRepliesCount = comment.repliesCount - visibleReplies.length
 
@@ -60,8 +59,7 @@ export function CommentItem({
     setLoadingReplies(true)
     try {
       const lastReply = visibleReplies[visibleReplies.length - 1]
-      const data = await getCommentReplies(comment.id, lastReply?.id)
-      setLoadedReplies((prev) => [...prev, ...data.replies])
+      await onLoadReplies?.(comment.id, lastReply?.id)
       setShowAllReplies(true)
     } catch {
       // silently fail

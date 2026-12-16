@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Comment } from '@/services/comments/api'
-import { flipLike, setLiked, updateComment } from './comment-state'
+import { addLoadedReplies, flipLike, mergeReplies, setLiked, updateComment } from './comment-state'
 
 const make = (id: string, extra: Partial<Comment> = {}): Comment =>
   ({ id, likesCount: 0, repliesCount: 0, replies: [], ...extra }) as Comment
@@ -38,5 +38,22 @@ describe('setLiked', () => {
     // Screen guessed "liked" (tap on a stale empty heart) but the server removed the like.
     const list = [make('a', { replies: [make('r', { likesCount: 3, isLiked: true })] })]
     expect(setLiked(list, 'r', false)[0]!.replies![0]).toMatchObject({ isLiked: false, likesCount: 2 })
+  })
+})
+
+describe('mergeReplies / addLoadedReplies', () => {
+  it('appends new replies and skips ids already held', () => {
+    const held = [make('r1'), make('r2')]
+    expect(mergeReplies(held, [make('r2'), make('r3'), make('r3')]).map((r) => r.id)).toEqual(['r1', 'r2', 'r3'])
+    expect(mergeReplies(held, [make('r1')])).toBe(held)
+  })
+
+  it("puts loaded replies in the parent's list, so a later like or delete reaches them", () => {
+    const list = [make('a', { repliesCount: 5, replies: [make('r1'), make('r2'), make('r3')] }), make('b')]
+    const loaded = addLoadedReplies(list, 'a', [make('r4'), make('r5')])
+    expect(loaded[0]!.replies!.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5'])
+    expect(loaded[1]).toBe(list[1])
+    const liked = setLiked(loaded, 'r4', true)
+    expect(liked[0]!.replies![3]).toMatchObject({ isLiked: true, likesCount: 1 })
   })
 })
