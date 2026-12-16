@@ -10,9 +10,14 @@
     "./odds-watchlist": "./src/odds-watchlist/index.ts",
     "./email": "./src/email/index.ts",
     "./email-events": "./src/email-events/index.ts",
+    "./admin": "./src/admin/index.ts",
+    "./email-templates": "./src/email-templates/index.ts",
+    "./comments-admin": "./src/comments-admin/index.ts",
+    "./admin-ops": "./src/admin-ops/index.ts",
     "./realtime": "./src/realtime/index.ts",
     "./email-queue": "./src/email-queue/index.ts",
     "./hot-games": "./src/hot-games/index.ts",
+    "./comments": "./src/comments/index.ts",
     "./watchlist": "./src/watchlist/index.ts"
   },
   "scripts": {

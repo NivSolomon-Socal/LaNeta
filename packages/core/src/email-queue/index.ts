@@ -15,8 +15,10 @@ export {
   EmailQueueUnavailableError,
   enqueueEmail,
   enqueueEmailBulk,
+  getEmailQueueCounts,
   setDirectSendDeps,
   setEmailQueue,
+  type EmailQueueCounts,
   type EmailQueueLike,
   type EnqueueResult,
 } from "./producer";

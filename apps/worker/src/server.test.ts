@@ -111,13 +111,13 @@ d("worker + realtime over Redis", () => {
     await settle();
     const gotA = next(a, "comment:new");
     const quietB = silent(b, "comment:new");
-    emitToRoom(rooms.comments("evt1"), "comment:new", { eventId: "evt1", comment: { id: "c" } });
-    expect((await gotA).eventId).toBe("evt1");
+    emitToRoom(rooms.comments("evt1"), "comment:new", { comment: { id: "c" }, parentId: null });
+    expect((await gotA).comment).toEqual({ id: "c" });
     expect(await quietB).toBe(true);
     a.emit("leave:comments", "evt1");
     await settle();
     const quietA = silent(a, "comment:new");
-    emitToRoom(rooms.comments("evt1"), "comment:new", { eventId: "evt1", comment: {} });
+    emitToRoom(rooms.comments("evt1"), "comment:new", { comment: {}, parentId: null });
     expect(await quietA).toBe(true);
   });
 

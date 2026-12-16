@@ -1,6 +1,9 @@
+import { checkDeliverabilityRates, suppressConsecutiveUnopenedUsers, suppressDeadUsers, SYSTEM_ACTOR } from "@laneta/core/admin";
 import type { CronJob } from "./cron";
+import { digestJob } from "./digest";
 import { emailConsumer } from "./email";
 import { hotGameAlertsJob } from "./hot-game-alerts";
+import { moderationConsumer } from "./moderation";
 import { oddsWatchlistJob } from "./odds-watchlist";
 import type { QueueConsumer } from "./queues";
 
@@ -10,14 +13,22 @@ import type { QueueConsumer } from "./queues";
  *
  *   { name: "tremendous-stuck-orders", schedule: "*\/30 * * * *", run: () => recoverStuckOrders() }
  *
- * Still in laneta-server: campaignScheduler, digestScheduler (suppression),
- * tremendousStuckOrderScheduler; the comment-moderation consumer. (topEventsScheduler:
+ * Still in laneta-server: campaignScheduler, tremendousStuckOrderScheduler.
+ * (digestScheduler's suppression is digest.) (topEventsScheduler:
  * its AI selection moved to the sports service; its alerts are hot-game-alerts.
  * oddsWatchlistScheduler is odds-watchlist.)
  * (dailyStatsSnapshot is not ported: daily stats were removed from the new system.)
  */
 export function buildCronJobs(env: Record<string, string | undefined> = process.env): CronJob[] {
-  const jobs: CronJob[] = [];
+  const jobs: CronJob[] = [
+    // Weekly suppression (Monday 09:00): dead users, 5 unopened emails in a row, then the
+    // deliverability rates. Needs only the database. The audit rows have no admin (SYSTEM_ACTOR).
+    digestJob({
+      suppressDeadUsers: () => suppressDeadUsers(SYSTEM_ACTOR),
+      suppressConsecutiveUnopenedUsers: (limit) => suppressConsecutiveUnopenedUsers(SYSTEM_ACTOR, limit),
+      checkDeliverabilityRates: () => checkDeliverabilityRates(),
+    }),
+  ];
   // Both read the sports data from our own API (GET /api/top-events, GET /api/sports/event/:id/odds):
   // hot-game-alerts emails new hot games, odds-watchlist tells users when a watched price moves.
   // Only when API_URL is set, so the worker can be deployed before the sports routes are live on
@@ -32,4 +43,6 @@ export const cronJobs: CronJob[] = buildCronJobs();
 export const queueConsumers: QueueConsumer<any, any>[] = [
   // Resend emails queued by @laneta/core/email-queue (needs RESEND_API_KEY).
   emailConsumer(),
+  // AI check of new comments, queued by @laneta/core/comments (needs OPENAI_API_KEY; without it jobs are skipped).
+  moderationConsumer(),
 ];

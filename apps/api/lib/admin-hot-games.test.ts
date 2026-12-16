@@ -1,5 +1,6 @@
+import { legacySchedulerStatus } from "@laneta/core/admin-ops";
 import { describe, expect, it } from "vitest";
-import { listHotGames, parseHotGameQuery } from "./admin-hot-games";
+import { listHotGames, parseHotGameQuery, withLegacyHotGameFields } from "./admin-hot-games";
 
 const game = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -68,12 +69,37 @@ describe("listHotGames", () => {
   it("lists the sports from the unfiltered games, and passes the service's accumulation info", () => {
     const filtered = listHotGames(body, q("?sport=basketball"));
     expect(filtered.sports).toEqual(["football", "basketball"]);
-    expect(filtered.scheduler).toEqual({ accumulation: body._accumulation });
-    expect(listHotGames({}, q()).scheduler).toEqual({ accumulation: null });
+    expect(filtered.scheduler).toMatchObject({ accumulation: body._accumulation, isActive: false, schedule: "Worker status not available" });
+    expect(listHotGames({}, q()).scheduler).toMatchObject({ accumulation: null });
+    // With the worker's status: laneta-server's getStatus() fields at the top level, where the admin app reads them.
+    const running = { ...legacySchedulerStatus(null, "hot-game-alerts"), isActive: true, isRunning: true, schedule: "0 9 * * 1,4 (America/Mexico_City)" };
+    expect(listHotGames(body, q(), running).scheduler).toEqual({ ...running, accumulation: body._accumulation });
   });
 
   it("copes with a body without hotGames or with junk entries", () => {
     expect(listHotGames({}, q())).toMatchObject({ hotGames: [], total: 0, totalPages: 0, sports: [] });
     expect(listHotGames({ hotGames: [null, "x", 3, game("1")] }, q()).total).toBe(1);
+  });
+});
+
+describe("withLegacyHotGameFields", () => {
+  it("adds laneta-server's names (the admin app's Hot Games page reads them) and keeps the service's", () => {
+    expect(withLegacyHotGameFields(game("7"))).toEqual({
+      ...game("7"),
+      event_id: "7",
+      league_name: "Liga MX",
+      sport_code: "football",
+      event_start_time: "2026-12-14T20:00:00Z",
+    });
+  });
+
+  it("keeps a legacy field the service already sends, and is null when neither name is there", () => {
+    expect(withLegacyHotGameFields({ id: "8", event_id: "ev-8" })).toMatchObject({ event_id: "ev-8", league_name: null, sport_code: null, event_start_time: null });
+  });
+
+  it("is applied to every listed game", () => {
+    const page = listHotGames({ hotGames: [game("1"), game("2")] }, q());
+    expect(page.hotGames.map((g) => g.event_id)).toEqual(["1", "2"]);
+    expect(page.hotGames.every((g) => g.league_name === "Liga MX" && g.event_start_time === "2026-12-14T20:00:00Z")).toBe(true);
   });
 });
