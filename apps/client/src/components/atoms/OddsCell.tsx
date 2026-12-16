@@ -48,11 +48,11 @@ export function OddsCell({
     stable: 'text-text-primary',
   }
 
-  return (
+  const cell = (
     <button
       onClick={onClick}
       className={cn(
-        'group/odds relative rounded-lg font-mono font-bold text-center',
+        'relative rounded-lg font-mono font-bold text-center',
         'bg-bg-tertiary hover:bg-bg-elevated',
         'transition-all duration-150 ease-out',
         'hover:scale-105 hover:shadow-glow-accent',
@@ -84,15 +84,22 @@ export function OddsCell({
           Mejor
         </span>
       )}
-
-      {watchProps && (
-        <div className="absolute -top-1.5 -left-1.5 opacity-0 group-hover/odds:opacity-100 transition-opacity duration-150">
-          <WatchButton
-            {...watchProps}
-            currentOdds={odds.value}
-          />
-        </div>
-      )}
     </button>
+  )
+
+  if (!watchProps) return cell
+
+  // WatchButton is a sibling of the cell's <button>, not a child:
+  // a <button> inside a <button> is invalid HTML and breaks hydration.
+  return (
+    <div className="group/odds relative inline-block">
+      {cell}
+      <div className="absolute -top-1.5 -left-1.5 z-10 opacity-0 group-hover/odds:opacity-100 transition-opacity duration-150">
+        <WatchButton
+          {...watchProps}
+          currentOdds={odds.value}
+        />
+      </div>
+    </div>
   )
 }
