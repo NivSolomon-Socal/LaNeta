@@ -7,7 +7,7 @@
 | **PR** | none |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `7a0bf67` rewards-fixes: capture ref on every page, with a 30-day expiry (gap 4) |
+| **Last logged commit** | `952ff1e` rewards-fixes: architecture - client merged in, nothing architectural |
 | **Tests** | client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -51,6 +51,13 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. The architecture doc keeps this branch's **Last updated** line and notes the merge.
+- **Commits:** `0d82846` Merge branch 'client' into rewards-fixes; `952ff1e` rewards-fixes: architecture - client merged in, nothing architectural
+- **Tests:** client 56 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: referral code captured on every page, 30-day expiry (gap 4)
 - **Why:** `ref` was only captured on `/sign-up`. **Evidence for the investigation** (old repos, read-only): in laneta-client-main nothing ever wrote `localStorage['ref']` (`CaptureRefCode.tsx` saved only `area`; `UserContext.tsx` only read `ref`); the invite link there was `{NEXT_PUBLIC_LA_NETA_ORGANIC_URL}&ref=CODE` (`app/rewards/page.tsx:858`), a link to the external organic site, and laneta-lp-dev's `useQueryParams.ts` tracks only `var1`/`var2` and its CTAs go to `${APP_URL}/sign-up` with only those appended. So whether the external site forwards `ref` to `/sign-up` can't be proven from the repos. **Asked by:** the user.
 - **Changed:** Capture moved to the root `QueryParamCapture`; storage `"CODE"` → `{code, savedAt}`; reader `readStoredRef` ignores codes older than 30 days and accepts the old plain string.
@@ -89,6 +96,8 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `b7bf12a` 2026-12-16 rewards-fixes: only a missing API is unavailable; retry temporary errors (gap 15)
 - `e20f20f` 2026-12-16 rewards-fixes: hide unlabelled Caliente missions from the missions grid (gap 24)
 - `7a0bf67` 2026-12-16 rewards-fixes: capture ref on every page, with a 30-day expiry (gap 4)
+- `0d82846` 2026-12-16 Merge branch 'client' into rewards-fixes
+- `952ff1e` 2026-12-16 rewards-fixes: architecture - client merged in, nothing architectural
 
 ## Verification
 
