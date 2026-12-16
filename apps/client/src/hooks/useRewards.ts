@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
 import { useSocket } from '@/contexts/SocketContext'
@@ -70,6 +70,7 @@ export function useRewards() {
   const [referral, setReferral] = useState<ReferralStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const hasLoadedRef = useRef(false)
 
   const fetchWithAuth = useCallback(async (url: string, options?: RequestInit) => {
     const token = await getToken()
@@ -101,7 +102,8 @@ export function useRewards() {
       }
       return
     }
-    setLoading(true)
+    // Loading state only on the first load; focus/refresh refetches keep the page in place
+    if (!hasLoadedRef.current) setLoading(true)
     setError(null)
     try {
       const [progressRes, tasksRes, referralRes] = await Promise.all([
@@ -112,6 +114,7 @@ export function useRewards() {
       setProgress(progressRes.data)
       setTasks(tasksRes.data)
       setReferral(referralRes.data)
+      hasLoadedRef.current = true
     } catch (err: any) {
       setError(err.message || 'Failed to load rewards')
     } finally {

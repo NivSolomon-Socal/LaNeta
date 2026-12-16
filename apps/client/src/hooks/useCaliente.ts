@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import type { Event, SportType } from '@/types'
 import {
   fetchEventsForSport,
@@ -175,9 +175,11 @@ export function useAllSportsEventsWithOdds(): UseCalienteEventsResult {
   const [events, setEvents] = useState<Event[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const hasLoadedRef = useRef(false)
 
   const fetchData = useCallback(async () => {
-    setLoading(true)
+    // Loading state only on the first load; background refreshes keep the cards in place
+    if (!hasLoadedRef.current) setLoading(true)
     setError(null)
 
     try {
@@ -189,6 +191,7 @@ export function useAllSportsEventsWithOdds(): UseCalienteEventsResult {
         .filter((r): r is PromiseFulfilledResult<Event[]> => r.status === 'fulfilled')
         .flatMap((r) => r.value)
       setEvents(allEvents)
+      hasLoadedRef.current = true
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch events')
       setEvents([])
