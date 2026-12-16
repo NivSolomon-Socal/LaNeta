@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupTestUsers, createTestUser, testDb } from "@/test/helpers";
-import { GET } from "./route";
+const verifyToken = vi.fn();
+vi.mock("@clerk/backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@clerk/backend")>()),
+  verifyToken: (...args: unknown[]) => verifyToken(...args),
+}));
+
+const { GET } = await import("./route");
+
+beforeEach(() => {
+  process.env.CLERK_SECRET_KEY = "sk_test_dummy";
+  verifyToken.mockReset();
+});
 
 const list = (eventId: string, query = "") =>
   GET(new Request(`http://localhost/api/events/${eventId}/comments${query}`), { params: Promise.resolve({ eventId }) });
@@ -45,6 +56,33 @@ describe("GET /api/events/:eventId/comments", () => {
     const fallback = await list(eventId, "?limit=abc");
     expect(fallback.status).toBe(200);
     expect((await fallback.json()).data.comments).toHaveLength(3);
+  });
+
+  it("says which comments and replies the signed-in user liked; false without a valid session", async () => {
+    const eventId = `ev_${randomUUID()}`;
+    const author = await createTestUser();
+    const fan = await createTestUser();
+    const top = await testDb.comment.create({ data: { eventId, userId: author.id, content: "top" } });
+    const reply = await testDb.comment.create({ data: { eventId, userId: author.id, content: "reply", parentId: top.id } });
+    await testDb.commentLike.create({ data: { commentId: top.id, userId: fan.id } });
+    await testDb.commentLike.create({ data: { commentId: reply.id, userId: fan.id } });
+
+    verifyToken.mockResolvedValue({ sub: fan.clerkId });
+    const signedIn = await GET(
+      new Request(`http://localhost/api/events/${eventId}/comments`, { headers: { authorization: "Bearer valid" } }),
+      { params: Promise.resolve({ eventId }) },
+    );
+    const body = await signedIn.json();
+    expect(body.data.comments[0]).toMatchObject({ isLiked: true, replies: [{ isLiked: true }] });
+
+    verifyToken.mockRejectedValue(new Error("bad token"));
+    const badToken = await GET(
+      new Request(`http://localhost/api/events/${eventId}/comments`, { headers: { authorization: "Bearer nope" } }),
+      { params: Promise.resolve({ eventId }) },
+    );
+    expect(badToken.status).toBe(200);
+    expect((await badToken.json()).data.comments[0]).toMatchObject({ isLiked: false, replies: [{ isLiked: false }] });
+    expect((await (await list(eventId)).json()).data.comments[0].isLiked).toBe(false);
   });
 
   it("400 for a malformed cursor", async () => {

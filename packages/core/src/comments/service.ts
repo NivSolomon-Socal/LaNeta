@@ -38,6 +38,16 @@ function paginate<T extends { id: string }>(rows: T[], limit: number) {
   return { items, hasMore, nextCursor: hasMore ? (items.at(-1)?.id ?? null) : null };
 }
 
+/** Which of these comments `viewerId` liked (nobody, without a viewer). One query. */
+async function likedBy(viewerId: string | null | undefined, commentIds: string[], db: PrismaClient): Promise<Set<string>> {
+  if (!viewerId || commentIds.length === 0) return new Set();
+  const likes = await db.commentLike.findMany({
+    where: { userId: viewerId, commentId: { in: commentIds } },
+    select: { commentId: true },
+  });
+  return new Set(likes.map((like) => like.commentId));
+}
+
 type PageOrder = "newest" | "top" | "oldest";
 
 /**
@@ -64,10 +74,13 @@ async function afterCursor(
   return { OR: [{ createdAt: { gt: row.createdAt } }, { createdAt: row.createdAt, id: { gt: row.id } }] };
 }
 
-/** Active top-level comments for an event, each with its first 3 active replies. */
+/**
+ * Active top-level comments for an event, each with its first 3 active replies.
+ * Every comment and reply carries `isLiked` for `query.viewerId` (false if none).
+ */
 export async function listEventComments(
   eventId: string,
-  query: PageQuery & { sort: CommentSort },
+  query: PageQuery & { sort: CommentSort; viewerId?: string | null },
   db: PrismaClient = prisma,
 ) {
   const after = await afterCursor(query.cursor, query.sort, db);
@@ -81,7 +94,13 @@ export async function listEventComments(
     omit: PUBLIC_OMIT,
   });
   const { items, hasMore, nextCursor } = paginate(rows, query.limit);
-  return { comments: items, hasMore, nextCursor };
+  const liked = await likedBy(query.viewerId, items.flatMap((c) => [c.id, ...c.replies.map((r) => r.id)]), db);
+  const comments = items.map((c) => ({
+    ...c,
+    isLiked: liked.has(c.id),
+    replies: c.replies.map((r) => ({ ...r, isLiked: liked.has(r.id) })),
+  }));
+  return { comments, hasMore, nextCursor };
 }
 
 /**
@@ -100,9 +119,10 @@ export async function getComment(id: string, db: PrismaClient = prisma) {
 
 /**
  * Active replies to a comment, oldest first, or null if the parent doesn't
- * exist or was removed (laneta-server returned an empty list).
+ * exist or was removed (laneta-server returned an empty list). Each reply
+ * carries `isLiked` for `query.viewerId` (false if none).
  */
-export async function listReplies(parentId: string, query: PageQuery, db: PrismaClient = prisma) {
+export async function listReplies(parentId: string, query: PageQuery & { viewerId?: string | null }, db: PrismaClient = prisma) {
   const parent = await db.comment.findUnique({ where: { id: parentId }, select: { status: true } });
   if (!parent || parent.status === "removed") return null;
   const after = await afterCursor(query.cursor, "oldest", db);
@@ -115,7 +135,8 @@ export async function listReplies(parentId: string, query: PageQuery, db: Prisma
     omit: PUBLIC_OMIT,
   });
   const { items, hasMore, nextCursor } = paginate(rows, query.limit);
-  return { replies: items, hasMore, nextCursor };
+  const liked = await likedBy(query.viewerId, items.map((r) => r.id), db);
+  return { replies: items.map((r) => ({ ...r, isLiked: liked.has(r.id) })), hasMore, nextCursor };
 }
 
 /** True while the user has a comment ban with no end date or one in the future. */

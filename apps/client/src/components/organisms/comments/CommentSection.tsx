@@ -14,6 +14,7 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
+import { flipLike, setLiked, updateComment } from './comment-state'
 import { shouldLoadMore } from './load-more'
 
 interface CommentSectionProps {
@@ -236,31 +237,12 @@ export function CommentSection({
       if (!token) return
 
       // Optimistic
-      setComments((prev) =>
-        prev.map((c) => {
-          if (c.id === commentId) {
-            return {
-              ...c,
-              isLiked: !c.isLiked,
-              likesCount: c.likesCount + (c.isLiked ? -1 : 1),
-            }
-          }
-          if (c.replies?.some((r) => r.id === commentId)) {
-            return {
-              ...c,
-              replies: c.replies.map((r) =>
-                r.id === commentId
-                  ? { ...r, isLiked: !r.isLiked, likesCount: r.likesCount + (r.isLiked ? -1 : 1) }
-                  : r
-              ),
-            }
-          }
-          return c
-        })
-      )
+      setComments((prev) => updateComment(prev, commentId, flipLike))
 
       try {
-        await toggleLike(commentId, token)
+        // The server's answer wins over the guess above.
+        const { liked } = await toggleLike(commentId, token)
+        setComments((prev) => setLiked(prev, commentId, liked))
       } catch {
         fetchComments()
       }
