@@ -3,7 +3,7 @@ import { createPrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createUserFromClerk } from "../users";
-import { checkOddsWatchlist, MARKET_TYPE_BY_SPORT, type OddsNotification, type OddsWatchlistDeps } from "./check";
+import { checkOddsWatchlist, oddsAlertsEnabled, MARKET_TYPE_BY_SPORT, type OddsNotification, type OddsWatchlistDeps } from "./check";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
@@ -18,11 +18,12 @@ const oddsBody = (prices: Prices) => ({
   data: { Sport: { SBClass: { SBType: { Ev: { Mkt: { Seln: Object.entries(prices).map(([name, p]) => ({ name, Price: { dec_prc: p.toFixed(2) } })) } } } } } },
 });
 
-async function newUser(over: { oddsAlerts?: boolean; deleted?: boolean } = {}) {
+async function newUser(over: { alerts?: boolean; oddsAlerts?: boolean; deleted?: boolean } = {}) {
   const clerkId = `user_test_${randomUUID()}`;
   clerkIds.push(clerkId);
   const { user } = await createUserFromClerk({ clerkId, email: `${clerkId}@example.com`, firstName: "Ana", lastName: "López", imageUrl: "", signupMethod: "email" }, db);
   if (over.oddsAlerts === false) await db.userPreferences.update({ where: { userId: user.id }, data: { oddsAlerts: false } });
+  if (over.alerts === false) await db.userPreferences.update({ where: { userId: user.id }, data: { alerts: false } });
   if (over.deleted) await db.user.update({ where: { id: user.id }, data: { status: "DELETED", deletedAt: new Date() } });
   return user;
 }
@@ -188,6 +189,20 @@ describe("checkOddsWatchlist", () => {
     expect(h.mine(h.notifications).map((n) => n.clerkId)).toEqual([on.clerkId]);
   });
 
+  it("alerts is the master switch: no odds alert when alerts is off, even with oddsAlerts on; both must be on", async () => {
+    const [masterOff, bothOff, subOff, on] = [await newUser({ alerts: false }), await newUser({ alerts: false, oddsAlerts: false }), await newUser({ oddsAlerts: false }), await newUser()];
+    const event = newEvent();
+    for (const user of [masterOff, bothOff, subOff, on]) await watch(user.id, event, "Chivas");
+    const odds = new Map<string, Prices>([[event, { Chivas: 2.0 }]]);
+    const h = harness(odds);
+    await checkOddsWatchlist(h.deps);
+    await sleep(5);
+    odds.set(event, { Chivas: 2.5 });
+    await checkOddsWatchlist(h.deps);
+    expect(h.mine(h.notifications).map((n) => n.clerkId)).toEqual([on.clerkId]);
+    expect(h.emails.filter((e) => [masterOff, bothOff, subOff].some((u) => u.email === e.email))).toEqual([]);
+  });
+
   it("emails offline users once, with all their movements; online users get no email", async () => {
     const [offline, online] = [await newUser(), await newUser()];
     const [a, b] = [newEvent(), newEvent()];
@@ -340,5 +355,20 @@ describe("checkOddsWatchlist", () => {
     const broken = createPrismaClient("postgresql://nobody:x@127.0.0.1:1/none");
     await expect(checkOddsWatchlist({ ...h.deps, db: broken })).rejects.toThrow();
     await broken.$disconnect();
+  });
+});
+
+describe("oddsAlertsEnabled", () => {
+  it("needs both alerts (master) and oddsAlerts (sub) not to be false", () => {
+    expect(oddsAlertsEnabled({ alerts: true, oddsAlerts: true })).toBe(true);
+    expect(oddsAlertsEnabled({ alerts: false, oddsAlerts: true })).toBe(false);
+    expect(oddsAlertsEnabled({ alerts: true, oddsAlerts: false })).toBe(false);
+    expect(oddsAlertsEnabled({ alerts: false, oddsAlerts: false })).toBe(false);
+  });
+  it("a missing row or value counts as on", () => {
+    expect(oddsAlertsEnabled(null)).toBe(true);
+    expect(oddsAlertsEnabled(undefined)).toBe(true);
+    expect(oddsAlertsEnabled({})).toBe(true);
+    expect(oddsAlertsEnabled({ alerts: null, oddsAlerts: null })).toBe(true);
   });
 });

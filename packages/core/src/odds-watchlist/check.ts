@@ -66,6 +66,13 @@ export interface OddsWatchlistStats {
   durationMs: number;
 }
 
+/**
+ * `alerts` is the master switch and `oddsAlerts` a sub-switch: an odds alert goes out only
+ * when both are on. A missing preferences row or value counts as on (the column defaults).
+ */
+export const oddsAlertsEnabled = (preferences: { alerts?: boolean | null; oddsAlerts?: boolean | null } | null | undefined): boolean =>
+  preferences?.alerts !== false && preferences?.oddsAlerts !== false;
+
 const price = (selection: OddsSelection | undefined) => Number.parseFloat(selection?.dec_prc ?? "");
 
 /** Spanish wording of laneta-server's notification, e.g. "subieron de 1.80 a 2.10 (+16.7%)". */
@@ -90,7 +97,7 @@ async function inParallel<T>(tasks: (() => Promise<T>)[], limit: number): Promis
  * One check of every watched selection:
  * 1. reads watched items whose game hasn't started (5000 at most, soonest first);
  * 2. per event (3 at a time): asks for its odds, stores a snapshot, compares with the previous one;
- * 3. per watched selection (skipping users with `oddsAlerts` off): notifies when the price moved by
+ * 3. per watched selection (skipping users with `alerts` or `oddsAlerts` off): notifies when the price moved by
  *    0.15 or more, or crossed the user's target price (the target message wins);
  * 4. emails, once per user, the movements of users who were offline;
  * 5. deletes snapshots older than 24 h and watched items whose game started over 24 h ago.
@@ -142,7 +149,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
           const previous = previousSnapshot.selections as unknown as OddsSelection[];
 
           for (const item of watched) {
-            if (item.user.preferences?.oddsAlerts === false) continue;
+            if (!oddsAlertsEnabled(item.user.preferences)) continue;
             const currentPrice = price(current.find((s) => s.name === item.selectionName));
             const previousPrice = price(previous.find((s) => s.name === item.selectionName));
             if (!currentPrice || !previousPrice || currentPrice === previousPrice) continue;

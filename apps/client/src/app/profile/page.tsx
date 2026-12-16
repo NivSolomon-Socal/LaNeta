@@ -2,6 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
+import { ODDS_ALERTS_NEEDS_MASTER_HINT, isOddsAlertsDisabled } from '@/lib/alert-preferences'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
@@ -67,6 +68,7 @@ export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState<'profile' | 'watchlist'>('profile')
 
   // Form states
+  const [alerts, setAlerts] = useState(false)
   const [oddsAlerts, setOddsAlerts] = useState(false)
   const [sportsAlerts, setSportsAlerts] = useState(false)
   const [weeklyDigest, setWeeklyDigest] = useState(false)
@@ -125,6 +127,7 @@ export default function ProfilePage() {
   // Initialize form values from user data
   useEffect(() => {
     if (user) {
+      setAlerts(user.alerts ?? false)
       setOddsAlerts(user.oddsAlerts ?? false)
       setSportsAlerts(user.emailPreferences?.sportsAlerts ?? false)
       setWeeklyDigest(user.emailPreferences?.weeklyDigest ?? false)
@@ -140,6 +143,7 @@ export default function ProfilePage() {
   }, [user, pageReady])
 
   const savePreferences = async (updates: {
+    alerts?: boolean
     oddsAlerts?: boolean
     emailPreferences?: { sportsAlerts?: boolean; weeklyDigest?: boolean; promotions?: boolean }
     firstName?: string
@@ -251,6 +255,11 @@ export default function ProfilePage() {
     setEditingProviders(false)
   }
 
+  const handleToggleMasterAlerts = async (value: boolean) => {
+    setAlerts(value)
+    if (!await savePreferences({ alerts: value })) setAlerts(!value)
+  }
+
   const handleToggleAlerts = async (value: boolean) => {
     setOddsAlerts(value)
     if (!await savePreferences({ oddsAlerts: value })) setOddsAlerts(!value)
@@ -322,14 +331,16 @@ export default function ProfilePage() {
     checked,
     onChange,
     label,
-    description
+    description,
+    disabled = false
   }: {
     checked: boolean
     onChange: (value: boolean) => void
     label: string
     description?: string
+    disabled?: boolean
   }) => (
-    <div className="flex items-center justify-between gap-3 py-3 xs:py-4">
+    <div className={cn("flex items-center justify-between gap-3 py-3 xs:py-4", disabled && "opacity-50")}>
       <div className="flex-1 min-w-0">
         <div className="text-xs xs:text-sm font-semibold text-text-primary">
           {label}
@@ -345,10 +356,13 @@ export default function ProfilePage() {
         role="switch"
         aria-checked={checked}
         aria-label={label}
+        aria-disabled={disabled}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         style={{ width: 44, height: 24, minWidth: 44, minHeight: 24, borderRadius: 9999 }}
         className={cn(
           "relative shrink-0 transition-all duration-200",
+          disabled && "cursor-not-allowed",
           "focus:outline-none focus:ring-2 focus:ring-accent-primary focus:ring-offset-2 focus:ring-offset-bg-primary",
           checked
             ? "bg-accent-primary"
@@ -916,10 +930,17 @@ export default function ProfilePage() {
           <div className="bg-bg-secondary rounded-2xl border border-border overflow-hidden">
             <div className="px-4 divide-y divide-border">
               <ToggleSwitch
+                checked={alerts}
+                onChange={handleToggleMasterAlerts}
+                label="Alertas"
+                description="Activa o desactiva todas tus alertas"
+              />
+              <ToggleSwitch
                 checked={oddsAlerts}
                 onChange={handleToggleAlerts}
                 label="Alertas de cuotas"
-                description="Notificaciones de mejores cuotas en tiempo real"
+                description={isOddsAlertsDisabled(alerts) ? ODDS_ALERTS_NEEDS_MASTER_HINT : 'Notificaciones de mejores cuotas en tiempo real'}
+                disabled={isOddsAlertsDisabled(alerts)}
               />
               <ToggleSwitch
                 checked={sportsAlerts}
