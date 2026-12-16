@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open (into `client`) |
 | **Branch** | `onboarding-fixes` |
-| **PR** | none (no PR until `client` merges) |
+| **PR** | [#76](https://github.com/NivSolomon-Socal/LaNeta/pull/76) → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
 | **Last logged commit** | `6facdc3` onboarding-fixes: architecture - checked after the display fixes |
@@ -104,6 +104,10 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 
 ## Changelog
 
+### 2026-12-16: PR opened into `client`
+- **Why:** review the onboarding work on its own while #75 is open. **Asked by:** the user, who chose `client` as the base (an exception to "every PR targets `main`").
+- **Changed:** PR #76 `onboarding-fixes` → `client`. Merging it adds this work to #75, which then carries both functionalities into `main`.
+
 ### 2026-12-16: browser check of every flow; two display fixes
 - **Why:** the user asked for the flows to be tested in the browser with the sample user. **Asked by:** the user.
 - **Changed:**
@@ -184,5 +188,5 @@ All workspaces type-check, test and build (2026-12-16): api 526, core 712, clien
 
 ## Open issues & follow-ups
 
-- No PR until `client` merges into `main`. Then merge `main` in (with approval), `/verify`, `/pr-check`, and ask before opening the PR.
+- PR #76 targets `client`. Merging it is a branch merge and needs the user's approval. If it isn't merged before #75, then after #75 merges: merge `main` in (with approval), `/verify`, `/pr-check`, and retarget #76 to `main`.
 - Deploy order: API and client together. A client deployed alone uses its fallback (phone only); an API deployed alone returns 403 that the old client doesn't handle.
