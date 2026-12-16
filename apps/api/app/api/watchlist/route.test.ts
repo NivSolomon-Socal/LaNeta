@@ -63,6 +63,16 @@ describe("auth (both methods)", () => {
     expect((await POST(request("POST", validBody), routeCtx)).status).toBe(401);
   });
 
+  it("403 Onboarding incomplete for a user without a phone number", async () => {
+    const user = await createTestUser({ phoneNumber: null });
+    signInAs(user.clerkId);
+
+    for (const res of [await GET(request("GET"), routeCtx), await POST(request("POST", {}), routeCtx)]) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ success: false, error: "Onboarding incomplete", missingFields: ["phone"] });
+    }
+  });
+
   it("the internal API key is not accepted (a watchlist needs a user)", async () => {
     process.env.INTERNAL_API_KEY = "internal-key";
     const res = await GET(

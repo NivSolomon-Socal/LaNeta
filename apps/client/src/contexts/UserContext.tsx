@@ -1,9 +1,10 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, ReactNode, useCallback } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useRouter, usePathname } from 'next/navigation'
 import posthog from 'posthog-js'
+import { isNeverRedirectPath, isOnboardingIncompleteBody, onboardingRedirect } from '@/lib/onboarding'
 
 export interface User {
   id: string
@@ -28,6 +29,10 @@ export interface User {
     type: string
   } | null
   onboardingCompleted: boolean
+  /** E.164, or null for users from before it was required. */
+  phoneNumber: string | null
+  /** Required onboarding fields without a value, as /onboarding?step= names (from the API). */
+  missingFields?: string[]
   clickId: string | null
   network: string | null
   createdAt: string
@@ -48,8 +53,10 @@ interface UserProviderProps {
   children: ReactNode
 }
 
-// Pages accessible to users who haven't completed onboarding
-const ONBOARDING_ALLOWED_PATHS = ['/sign-in', '/sign-up', '/onboarding']
+/** The page's path and query, kept as `next` when a user is sent to a single onboarding step. */
+function currentUrl(pathname: string): string {
+  return typeof window === 'undefined' ? pathname : `${window.location.pathname}${window.location.search}`
+}
 
 export function UserProvider({ children }: UserProviderProps) {
   const [user, setUser] = useState<User | null>(null)
@@ -129,14 +136,12 @@ export function UserProvider({ children }: UserProviderProps) {
         // A referral code saved at signup (localStorage 'ref') is applied by
         // RewardsAvailabilityProvider, once the rewards API is available.
 
-        // Redirect to home if onboarding not completed and trying to access protected routes
-        const isOnboardingAllowedPath = ONBOARDING_ALLOWED_PATHS.some(path =>
-          pathname === path || pathname?.startsWith('/sign-in') || pathname?.startsWith('/sign-up')
-        )
-
-        if (!data.user.onboardingCompleted && !isOnboardingAllowedPath) {
+        // Onboarding not done, or a required field missing (e.g. the phone number):
+        // to the start of onboarding, or straight to the one missing step.
+        const target = onboardingRedirect(data.user, pathname ?? '/', currentUrl(pathname ?? '/'))
+        if (target) {
           setIsRedirecting(true)
-          router.push('/onboarding')
+          router.replace(target)
           return
         }
       } else {
@@ -166,10 +171,46 @@ export function UserProvider({ children }: UserProviderProps) {
     await fetchUser()
   }, [fetchUser])
 
-  // Block rendering while checking onboarding status for protected routes
-  const isOnboardingAllowedPath = ONBOARDING_ALLOWED_PATHS.some(path =>
-    pathname === path || pathname?.startsWith('/sign-in') || pathname?.startsWith('/sign-up')
-  )
+  // The API answers 403 "Onboarding incomplete" to a player who must finish onboarding
+  // (apps/api withAuth). Whatever page made the call, send them to the right step.
+  // fetch is wrapped while signed in, so every caller (services, hooks, pages) is covered.
+  const onIncompleteRef = useRef<(missingFields?: string[]) => void>(() => {})
+  onIncompleteRef.current = (missingFields) => {
+    if (isNeverRedirectPath(pathname)) return
+    if (!user) {
+      void fetchUser()
+      return
+    }
+    const target = onboardingRedirect({ ...user, missingFields: missingFields ?? user.missingFields }, pathname ?? '/', currentUrl(pathname ?? '/'))
+    if (target) {
+      setIsRedirecting(true)
+      router.replace(target)
+    }
+  }
+
+  useEffect(() => {
+    if (!isSignedIn || typeof window === 'undefined') return
+    const original = window.fetch
+    const wrapped: typeof fetch = async (...args) => {
+      const response = await original(...args)
+      if (response.status === 403) {
+        response
+          .clone()
+          .json()
+          .then((body: unknown) => {
+            if (isOnboardingIncompleteBody(403, body)) onIncompleteRef.current(body.missingFields)
+          })
+          .catch(() => {})
+      }
+      return response
+    }
+    window.fetch = wrapped
+    return () => {
+      if (window.fetch === wrapped) window.fetch = original
+    }
+  }, [isSignedIn])
+
+  const neverRedirect = isNeverRedirectPath(pathname)
 
   // Show nothing while redirecting to prevent flash of protected content
   if (isRedirecting) {
@@ -192,9 +233,29 @@ export function UserProvider({ children }: UserProviderProps) {
     )
   }
 
-  // For protected routes, block rendering until we confirm onboarding is complete
-  if (isSignedIn && !isOnboardingAllowedPath && (loading || (user && !user.onboardingCompleted))) {
-    return null
+  // Protected pages fail closed for a signed-in user: nothing while the user loads or
+  // a redirect is due, and a retry screen (not the page) when the user can't be loaded.
+  // Before Clerk has loaded (isSignedIn undefined) pages render, so the landing page is
+  // still server-rendered; any API call they make meanwhile gets the API's 403 above.
+  if (isSignedIn && !neverRedirect) {
+    if (loading || (user && onboardingRedirect(user, pathname ?? '/'))) return null
+    if (!user) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-background px-4">
+          <div className="text-center max-w-md space-y-4">
+            <h1 className="text-2xl font-bold text-foreground">No pudimos cargar tu cuenta</h1>
+            <p className="text-muted-foreground">Revisa tu conexión e inténtalo de nuevo.</p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="px-6 py-3 rounded-xl text-sm font-bold text-white bg-[#FF6B35] hover:opacity-90 transition-opacity"
+            >
+              Reintentar
+            </button>
+          </div>
+        </div>
+      )
+    }
   }
 
   return (

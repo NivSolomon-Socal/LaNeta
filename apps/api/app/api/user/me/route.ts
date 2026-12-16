@@ -95,7 +95,7 @@ export const GET = withAuth(
       return jsonError(500, "Failed to create user");
     }
   },
-  { allowMissingUser: true },
+  { allowMissingUser: true, allowIncomplete: true },
 );
 
 /**
@@ -133,7 +133,7 @@ export const PATCH = withAuth(
     if (blocked) return blocked;
     return withHeaders(await updateMe(req, auth.user.id, auth.clerkId), headers);
   },
-  { allowMissingUser: true },
+  { allowMissingUser: true, allowIncomplete: true },
 );
 
 /** The PATCH /me update itself, once auth and the rate limit have passed. */
