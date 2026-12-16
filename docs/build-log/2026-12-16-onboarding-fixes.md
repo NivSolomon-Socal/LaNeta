@@ -7,7 +7,7 @@
 | **PR** | [#76](https://github.com/NivSolomon-Socal/LaNeta/pull/76) → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `6facdc3` onboarding-fixes: architecture - checked after the display fixes |
+| **Last logged commit** | `698926f` onboarding-fixes: architecture - client merged in, nothing architectural |
 | **Tests** | api 526, core 712 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -104,6 +104,13 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. The architecture doc keeps this branch's **Last updated** line and notes the merge.
+- **Commits:** `fb92ed6` Merge branch 'client' into onboarding-fixes; `698926f` onboarding-fixes: architecture - client merged in, nothing architectural
+- **Tests:** client 66 passed, api 526 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: PR opened into `client`
 - **Why:** review the onboarding work on its own while #75 is open. **Asked by:** the user, who chose `client` as the base (an exception to "every PR targets `main`").
 - **Changed:** PR #76 `onboarding-fixes` → `client`. Merging it adds this work to #75, which then carries both functionalities into `main`.
@@ -181,6 +188,8 @@ Commits (oldest first):
 - `829773d` 2026-12-16 onboarding-fixes: retry screen visible, 5-step bar fits the card
 - `e7bd89e` 2026-12-16 onboarding-fixes: build log - browser check and display fixes
 - `6facdc3` 2026-12-16 onboarding-fixes: architecture - checked after the display fixes
+- `fb92ed6` 2026-12-16 Merge branch 'client' into onboarding-fixes
+- `698926f` 2026-12-16 onboarding-fixes: architecture - client merged in, nothing architectural
 
 ## Verification
 
