@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback, Re
 import { io, Socket } from 'socket.io-client'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
+import { loadUserNotifications, removeLegacyNotifications, saveUserNotifications } from '@/lib/notification-storage'
 
 export interface Notification {
   id: string
@@ -39,45 +40,38 @@ const SocketContext = createContext<SocketContextType>({
 // the API domain to it, so the API URL is enough; locally the worker has its own port (4100).
 const SOCKET_URL =
   process.env.NEXT_PUBLIC_SOCKET_URL || process.env.NEXT_PUBLIC_CALIENTE_API_URL || 'http://localhost:3002'
-const STORAGE_KEY = 'laneta_notifications'
 const MAX_NOTIFICATIONS = 50
-
-function loadNotifications(): Notification[] {
-  if (typeof window === 'undefined') return []
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? JSON.parse(raw) : []
-  } catch {
-    return []
-  }
-}
-
-function saveNotifications(notifications: Notification[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(notifications.slice(0, MAX_NOTIFICATIONS)))
-  } catch {}
-}
+const EMPTY: Notification[] = []
 
 export function SocketProvider({ children }: { children: ReactNode }) {
   const [socket, setSocket] = useState<Socket | null>(null)
   const [isConnected, setIsConnected] = useState(false)
-  const [notifications, setNotifications] = useState<Notification[]>([])
+  // Notifications are kept per user. `owner` records whose list `items` is, so a stale list
+  // is never shown to (or saved under) a different user.
+  const [store, setStore] = useState<{ owner: string | null; items: Notification[] }>({ owner: null, items: [] })
   const { isSignedIn, getToken } = useAuth()
   const { user } = useUser()
+  const userId = isSignedIn ? user?.clerkId ?? null : null
+  const notifications = store.owner === userId && userId ? store.items : EMPTY
   const getTokenRef = useRef(getToken)
   getTokenRef.current = getToken
 
-  // Load from localStorage on mount
-  useEffect(() => {
-    setNotifications(loadNotifications())
+  const setNotifications = useCallback((update: (prev: Notification[]) => Notification[]) => {
+    setStore(prev => ({ ...prev, items: update(prev.items) }))
   }, [])
 
-  // Persist whenever notifications change
+  // Load the signed-in user's notifications; clear them on sign-out or user change
   useEffect(() => {
-    if (notifications.length > 0 || localStorage.getItem(STORAGE_KEY)) {
-      saveNotifications(notifications)
+    removeLegacyNotifications(localStorage)
+    setStore({ owner: userId, items: userId ? loadUserNotifications<Notification>(localStorage, userId) : [] })
+  }, [userId])
+
+  // Persist under the owner's key only
+  useEffect(() => {
+    if (store.owner && store.owner === userId) {
+      saveUserNotifications(localStorage, store.owner, store.items, MAX_NOTIFICATIONS)
     }
-  }, [notifications])
+  }, [store, userId])
 
   useEffect(() => {
     if (!isSignedIn || !user?.clerkId) return
@@ -133,7 +127,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const clearNotifications = useCallback(() => {
-    setNotifications([])
+    setNotifications(() => [])
   }, [])
 
   const unreadCount = notifications.filter(n => !n.read).length
