@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-15, branch `client` (based on `main` at `bf78b08`, after `admin` #68): `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading.
+**Last updated:** 2026-12-16, branch `rewards-fixes` (stacked on `client`, based on `main` at `bf78b08`): referral code captured on every page with a 30-day expiry. Earlier on `client`: `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7).
 
 ## Summary
 
@@ -195,6 +195,7 @@ The player web app, copied from `laneta-client-main` and upgraded. Next.js **16.
 - **Onboarding phone:** required in step 4. `src/lib/phone.ts` checks it with `libphonenumber-js` 1.13.17 (`max`, the API's version) and sends E.164 plus `phoneCountry`. Country picker `src/components/molecules/CountryPhonePicker.tsx`: 68 countries by region (all of South America), SVG flags from `country-flag-icons` (only those 68 imported, `CountryFlag.tsx`), ISO alpha-3 codes, search by code, Spanish name or dial code; a number typed with `+` selects its country.
 - **Sports data:** top events and event markets come in the sports service's format (`GET /api/top-events`, `GET /api/sports/event/:id/markets`); `src/lib/sports-format.ts` turns them into the dashboard's `Event` and the event page's market shapes (selection `id` = `bet_ref` for the bet slip link). The other sports routes still answer in the raw feed shape, which the sport pages read as before.
 - **Rewards without the rewards API:** `RewardsAvailabilityProvider` (`src/contexts/RewardsAvailabilityContext.tsx`) makes one `GET /api/rewards/progress` per session (an "unavailable" answer is remembered 5 minutes in `sessionStorage`). While it fails, `/rewards`, the header pill and the dashboard banner use laneta-server's seed copy (`src/lib/rewards-fallback.ts`: 5 stations, 8 missions, 0 points); links stay clickable; only the write actions are disabled (station claim, social follow, Telegram join, feedback submit) and the saved referral code waits. Once the API answers, the real data is used.
+- **Referral code:** `QueryParamCapture` (root layout) stores `?ref=` from any landing page in `localStorage["ref"]` as `{code, savedAt}` (`src/lib/capture-params.ts`); `readStoredRef` ignores and removes a code older than 30 days and still accepts a plain string; `RewardsAvailabilityProvider` applies it once rewards works. `ref` is never added to outbound links (`appendQueryParams` tracks only `var1`, `var2`, `area`).
 - **Known gaps with `apps/api`:** `/api/rewards/*` doesn't exist until rewards is on `main` (#63, #64). Details in [old-client-compatibility.md](../old-client-compatibility.md).
 - **Local run:** `pnpm dev` with `apps/api` and `apps/worker`, see [local-dev.md](../local-dev.md).
 
