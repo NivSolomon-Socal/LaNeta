@@ -29,6 +29,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
   const [rating, setRating] = useState<number | null>(null)
   const [text, setText] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<{ submitted: boolean; pointsAwarded: boolean; points: number } | null>(null)
 
   // Reset state when modal opens
@@ -37,6 +38,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
       setRating(null)
       setText('')
       setResult(null)
+      setError(null)
     }
   }, [open])
 
@@ -56,14 +58,15 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
     const fullText = `[Rating: ${rating}/5] ${text.trim()}`
     try {
       setSubmitting(true)
+      setError(null)
       const token = await getToken()
       const res = await fetch('/api/rewards/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ text: fullText, rating }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.data) throw new Error(data.error)
 
       setResult({
         submitted: true,
@@ -74,7 +77,8 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
         window.dispatchEvent(new CustomEvent('rewards:refresh'))
       }
     } catch {
-      setResult({ submitted: true, pointsAwarded: false, points: 0 })
+      // Keep the form and the text so the user can retry.
+      setError('No pudimos enviar tu feedback. Intenta de nuevo.')
     } finally {
       setSubmitting(false)
     }
@@ -199,6 +203,9 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
                 <span>{rewardsUnavailableText}: el feedback se podrá enviar pronto.</span>
               </p>
             )}
+            {error && (
+              <p role="alert" className="text-xs text-accent-danger text-center mb-2">{error}</p>
+            )}
             <button
               onClick={handleSubmit}
               disabled={!rewardsAvailable || submitting || !rating || text.trim().length < 10}
@@ -206,7 +213,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
               title={rewardsAvailable ? undefined : rewardsUnavailableText}
               className="w-full py-3 rounded-xl bg-gradient-to-r from-accent-primary to-accent-premium text-white font-bold text-sm shadow-lg shadow-accent-primary/20 hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
             >
-              {submitting ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Enviar feedback'}
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : (error ? 'Reintentar' : 'Enviar feedback')}
             </button>
           </div>
         )}
