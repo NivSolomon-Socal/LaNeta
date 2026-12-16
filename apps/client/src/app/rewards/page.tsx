@@ -33,6 +33,7 @@ import { toast } from 'sonner'
 import { useRewards, type RewardTask, type Station } from '@/hooks/useRewards'
 import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
 import { REWARDS_WRITE_TASK_TYPES } from '@/lib/rewards-fallback'
+import { visibleMissions } from '@/lib/rewards-missions'
 
 const LA_NETA_ORGANIC_URL = process.env.NEXT_PUBLIC_LA_NETA_ORGANIC_URL
 // ── Task meta (mission cards inherit icon / color / routing from here) ──
@@ -183,7 +184,7 @@ function MissionCard({
 }
 
 function MissionsSection({
-  tasks,
+  tasks: allTasks,
   onTaskAction,
   submitting,
   isBlocked,
@@ -196,6 +197,7 @@ function MissionsSection({
   isBlocked: (task: RewardTask) => boolean
   blockedText: string
 }) {
+  const tasks = visibleMissions(allTasks)
   if (!tasks.length) return null
   return (
     <section className="mb-10">
