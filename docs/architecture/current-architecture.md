@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-15, branch `client` (based on `main` at `bf78b08`, after `admin` #68): `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading.
+**Last updated:** 2026-12-16, branch `client` (based on `main` at `bf78b08`, after `admin` #68): `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading. Since 2026-12-15 only client fixes with no architectural change (rewards fallback, Google Translate off, nested-button markup).
 
 On `comments-fixes` (stacked on `client`): comment list fixes in `apps/client`, `isLiked` in the comments API (see the "Comments" bullet of the client section and the two `GET` comment rows).
 
