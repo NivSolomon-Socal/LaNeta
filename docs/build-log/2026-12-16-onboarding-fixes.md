@@ -7,7 +7,7 @@
 | **PR** | none (no PR until `client` merges) |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `99d99c4` onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps |
+| **Last logged commit** | `829773d` onboarding-fixes: retry screen visible, 5-step bar fits the card |
 | **Tests** | api 526, core 712 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -74,7 +74,7 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 
 - **Steps** (`src/lib/onboarding.ts`): `/onboarding?step=budget|accounts|time|phone|alerts`. The phone number is its own step, before alerts.
   - `resolveStep` maps an unknown value to the first step, and keeps the user from skipping past an invalid amount or phone number.
-  - Next, Back and the step bar `router.push` the URL, keeping `next` and `gtm_signup`.
+  - Next, Back and the step bar `router.push` the URL, keeping `next` and `gtm_signup`. The step bar shows only the current step's name (5 names don't fit the card).
 - **Modes** (`onboardingMode`):
 
   | Mode | Who | Flow | Saved with |
@@ -90,7 +90,7 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
   - Never redirected: `/sign-in`, `/sign-up`, `/onboarding`, `/privacy-policy`, `/terms-of-use`, `/unsubscribe`.
 - **Failing closed** (`UserContext`):
   - A signed-in user on a protected page sees nothing while `/me` loads or a redirect is due.
-  - If `/me` fails, they see "No pudimos cargar tu cuenta / Reintentar".
+  - If `/me` fails, they see "No pudimos cargar tu cuenta / Reintentar" (inline styles: Tailwind doesn't scan `src/contexts`).
   - While signed in, `window.fetch` is wrapped: a 403 "Onboarding incomplete" from any call redirects to the right step.
 - **Fallback:** without `missingFields` (an API not yet deployed), the client assumes all required fields are missing before onboarding, and only `phone` after it.
 
@@ -103,6 +103,31 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 - The full-flow `PATCH /me` doesn't send `timeZone` or `coordinates`, so the user's stored time zone is kept (2026-12-16).
 
 ## Changelog
+
+### 2026-12-16: browser check of every flow; two display fixes
+- **Why:** the user asked for the flows to be tested in the browser with the sample user. **Asked by:** the user.
+- **Changed:**
+  - The retry screen was white on white with an invisible "Reintentar" button: Tailwind doesn't scan `src/contexts`, so its classes were never generated. It uses inline styles now.
+  - The 5-step bar's names overflowed the card. Only the current step shows its name now.
+- **Commits:** `829773d` onboarding-fixes: retry screen visible, 5-step bar fits the card
+- **Files:** `apps/client/src/contexts/UserContext.tsx`, `apps/client/src/app/onboarding/page.tsx`
+- **Tests:** client 66 (unchanged).
+- **Checked:** headless Chrome (Playwright, outside the repo) on the local stack, signing in through the Clerk form as `no-phone+clerk_test@example.com`. **33/33 checks passed**, and the user's state was restored after each run:
+  - **One field missing (onboarded, no phone):**
+    - sign-in → `/onboarding?step=phone&next=%2Fdashboard`, single-step page ("Completa tu perfil", "GUARDAR", no progress bar)
+    - `/watchlist` → back to the phone step with `next=%2Fwatchlist`; `?step=budget` is corrected to `phone`
+    - `123` → "Ingresa un número de teléfono válido", GUARDAR disabled
+    - `55 1234 5678` → saved as `+525512345678`, back on `/watchlist`; `/dashboard` opens afterwards
+  - **Two fields missing (no preferences row):**
+    - → `?step=budget`; Next through accounts and time
+    - reload keeps `?step=time`; browser Back → `accounts`
+    - phone prefilled `55 1234 5678`; COMENZAR → `/dashboard`, preferences row recreated, phone kept
+  - **Wrong or early steps:** `?step=alerts` without a phone → `?step=phone`; `?step=nope` → `?step=budget`.
+  - **`/me` answering 500:** the retry screen on `/dashboard`; Reintentar with `/me` back → onboarding. `/privacy-policy` isn't redirected.
+  - **New signup:**
+    - → `?step=budget`; no amount → error; `$500` → accounts → time → phone
+    - empty phone → "Ingresa tu número de teléfono"; `+972 52 345 6789` → alerts → COMENZAR → `/dashboard`
+    - saved as `onboardingCompleted = true`, `+972523456789`, amount 500
 
 ### 2026-12-16: first version
 
@@ -146,16 +171,14 @@ Commits (oldest first):
 - `9b24edd` 2026-12-16 onboarding-fixes: required onboarding fields enforced, steps in the URL
 - `7e1647c` 2026-12-16 onboarding-fixes: build log - first version
 - `99d99c4` 2026-12-16 onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps
+- `7c5d535` 2026-12-16 onboarding-fixes: build log - architecture update recorded
+- `829773d` 2026-12-16 onboarding-fixes: retry screen visible, 5-step bar fits the card
 
 ## Verification
 
-All workspaces type-check, test and build (2026-12-16): api 526, core 712, client 66, sports 269, worker 116, redis 40, db 2.
+All workspaces type-check, test and build (2026-12-16): api 526, core 712, client 66, sports 269, worker 116, redis 40, db 2. Browser check of every flow on the local stack: 33/33 (see the Changelog entry of the same day).
 
 ## Open issues & follow-ups
 
-- Browser check of the flows not done yet:
-  - the test user lands on `?step=phone`, saves, returns to the dashboard
-  - a new signup goes through the 5 steps, with Back and reload
-  - an onboarded user without a preferences row gets the prefilled restart
 - No PR until `client` merges into `main`. Then merge `main` in (with approval), `/verify`, `/pr-check`, and ask before opening the PR.
 - Deploy order: API and client together. A client deployed alone uses its fallback (phone only); an API deployed alone returns 403 that the old client doesn't handle.
