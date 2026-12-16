@@ -7,7 +7,7 @@
 | **PR** | none |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `cd1f1e1` odds-alerts-fixes: alerts is the master switch, oddsAlerts a sub-switch (gap 9) |
+| **Last logged commit** | `4cec578` odds-alerts-fixes: architecture - client merged in, nothing architectural |
 | **Tests** | client 46, core 712 (5 skipped), api 516, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -46,6 +46,13 @@ The profile's "Alertas de cuotas" switch wrote `alerts` in laneta-client-main, w
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. The architecture doc keeps this branch's **Last updated** line and notes the merge.
+- **Commits:** `06cc157` Merge branch 'client' into odds-alerts-fixes; `4cec578` odds-alerts-fixes: architecture - client merged in, nothing architectural
+- **Tests:** client 46 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: alerts is the master switch, oddsAlerts the sub-switch (gap 9)
 - **Why:** Decision by the user: `alerts` master, `oddsAlerts` sub-switch. **Asked by:** the user (decision), implementation by Claude.
 - **Changed:** Odds sender: `oddsAlerts` only → `alerts` and `oddsAlerts`. Profile: master switch added, odds switch disabled with a hint while it is off.
@@ -77,6 +84,8 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 
 - `a7b65e9` 2026-12-16 odds-alerts-fixes: odds alert switch saves oddsAlerts (gap 9)
 - `cd1f1e1` 2026-12-16 odds-alerts-fixes: alerts is the master switch, oddsAlerts a sub-switch (gap 9)
+- `06cc157` 2026-12-16 Merge branch 'client' into odds-alerts-fixes
+- `4cec578` 2026-12-16 odds-alerts-fixes: architecture - client merged in, nothing architectural
 
 ## Verification
 
