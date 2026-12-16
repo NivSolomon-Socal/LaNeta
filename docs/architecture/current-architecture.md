@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-16, branch `rewards-fixes` (stacked on `client`, based on `main` at `bf78b08`): referral code captured on every page with a 30-day expiry. Earlier on `client`: `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7).
+**Last updated:** 2026-12-16, branch `rewards-fixes` (stacked on `client`, based on `main` at `bf78b08`): referral code captured on every page with a 30-day expiry. Earlier on `client`: `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7). On 2026-12-16 `client` was merged in (nested-button fix, Google Translate guard): nothing architectural changed.
 
 ## Summary
 
