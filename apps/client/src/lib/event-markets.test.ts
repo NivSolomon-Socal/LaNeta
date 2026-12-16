@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { listGroups } from '@/lib/event-markets'
+import { listGroups, marketLabel } from '@/lib/event-markets'
+
+describe('marketLabel', () => {
+  it('appends the line', () => {
+    expect(marketLabel({ mkt_id: '1', name: 'Total de goles', handicap: '+2.5' })).toBe('Total de goles +2.5')
+  })
+  it('keeps the name without a line or when it already has it', () => {
+    expect(marketLabel({ mkt_id: '1', name: 'Resultado' })).toBe('Resultado')
+    expect(marketLabel({ mkt_id: '1', name: 'Total 2.5', handicap: '2.5' })).toBe('Total 2.5')
+  })
+})
 
 describe('listGroups', () => {
   const groups = [

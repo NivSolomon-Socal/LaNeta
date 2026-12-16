@@ -11,7 +11,7 @@ import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
-import { listGroups } from '@/lib/event-markets'
+import { listGroups, marketLabel } from '@/lib/event-markets'
 
 const MARKETS_PER_PAGE = 10
 
@@ -54,6 +54,7 @@ interface SelectedBet {
   selectionName: string
   odds: number
   betRef: string
+  marketLabel: string
 }
 
 interface MarketGroup {
@@ -194,7 +195,8 @@ export default function EventMarketsClient({
     })
   }
 
-  const handleSelectionClick = (marketId: string, selection: Selection) => {
+  const handleSelectionClick = (market: Market, selection: Selection) => {
+    const marketId = market.mkt_id
     const odds = parseFloat(selection.Price.dec_prc)
     const betRef = selection.Price.bet_ref
     if (
@@ -203,7 +205,13 @@ export default function EventMarketsClient({
     ) {
       setSelectedBet(null)
     } else {
-      setSelectedBet({ marketId, selectionName: selection.name, odds, betRef })
+      setSelectedBet({
+        marketId,
+        selectionName: selection.name,
+        odds,
+        betRef,
+        marketLabel: marketLabel(market),
+      })
     }
   }
 
@@ -310,7 +318,7 @@ export default function EventMarketsClient({
           return (
             <button
               key={selection.seln_id}
-              onClick={() => handleSelectionClick(market.mkt_id, selection)}
+              onClick={() => handleSelectionClick(market, selection)}
               className={`group/sel relative overflow-hidden rounded-lg xs:rounded-xl transition-all duration-300 active:scale-[0.97] touch-manipulation border-2 ${
                 compact ? 'p-1.5 xs:p-2.5' : 'p-2 xs:p-3 sm:p-4'
               } ${
@@ -494,7 +502,7 @@ export default function EventMarketsClient({
                     Mercado Principal
                   </span>
                   <span className="text-[10px] text-text-muted">
-                    &middot; {mainMarket.name}
+                    &middot; {marketLabel(mainMarket)}
                   </span>
                 </div>
                 {renderSelections(mainMarket)}
@@ -647,6 +655,13 @@ export default function EventMarketsClient({
                   <div className="px-3 pb-3 space-y-2">
                     {group.markets.length === 1 ? (
                       <div className="rounded-xl bg-bg-tertiary p-3 border border-border">
+                        {group.markets[0].handicap && (
+                          <div className="mb-2.5">
+                            <span className="text-xs font-black text-text-primary bg-bg-elevated px-2.5 py-1 rounded-lg">
+                              {group.markets[0].handicap}
+                            </span>
+                          </div>
+                        )}
                         {renderSelections(group.markets[0], true)}
                       </div>
                     ) : (
@@ -758,6 +773,9 @@ export default function EventMarketsClient({
                 <div>
                   <span className="text-sm font-bold text-text-primary block">
                     {selectedBet.selectionName}
+                  </span>
+                  <span className="text-xs text-text-muted block">
+                    {selectedBet.marketLabel}
                   </span>
                   <span className="text-xs text-text-tertiary">
                     Cuota:{' '}
