@@ -137,3 +137,21 @@ describe('toEventPageData (event page)', () => {
     expect(markets.some((m) => m.mkt_id === 'x')).toBe(false)
   })
 })
+
+describe('zone-less start times', () => {
+  const game = (start_time: string) => ({ id: '1', name: 'A v B', start_time, sport: 'football', league: 'Liga MX' })
+  const eventAt = (start_time: string) => ({
+    id: '1', name: 'A v B', start_time, sport: 'football', league: 'Liga MX', region: null, is_live: false, teams: [], markets: [],
+  })
+
+  it('hotGameToEvent reads a time without a zone as UTC', () => {
+    expect(hotGameToEvent(game('2026-12-16 02:00:00'))!.startTime.toISOString()).toBe('2026-12-16T02:00:00.000Z')
+    expect(hotGameToEvent(game('2026-12-16T02:00:00Z'))!.startTime.toISOString()).toBe('2026-12-16T02:00:00.000Z')
+  })
+
+  it('toEventPageData gives the page a UTC ISO start_time', () => {
+    expect(toEventPageData(eventAt('2026-12-16T02:00:00')).event.start_time).toBe('2026-12-16T02:00:00.000Z')
+    expect(toEventPageData(eventAt('2026-12-15T20:00:00-06:00')).event.start_time).toBe('2026-12-16T02:00:00.000Z')
+    expect(toEventPageData(eventAt('not a date')).event.start_time).toBe('not a date')
+  })
+})

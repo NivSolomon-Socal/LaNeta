@@ -1,5 +1,6 @@
 import type { Event, MarketOdds, SportType } from '@/types'
 import { formatOdds } from '@/lib/utils'
+import { parseFeedTime } from '@/lib/feed-time'
 
 /**
  * Reads the API's sports format ("neutral" format of the La Neta sports service,
@@ -156,7 +157,7 @@ export function hotGameToEvent(game: NeutralGame): Event | null {
     },
     homeTeam: { id: '0', name: home, shortName: home },
     awayTeam: { id: '1', name: away, shortName: away },
-    startTime: new Date(game.start_time),
+    startTime: parseFeedTime(game.start_time),
     status: 'scheduled',
     markets,
     isFeatured: true,
@@ -195,6 +196,15 @@ export interface ParsedMarket {
     hcap_value?: string
     Price: { dec_prc: string; frac_prc: string; us_prc: string; bet_ref: string }
   }>
+}
+
+/**
+ * The page reads `start_time` with `new Date()`, which takes a zone-less time as local
+ * time. Hand it an ISO string in UTC instead (unparseable values stay as they are).
+ */
+function feedTimeToIso(value: string): string {
+  const date = parseFeedTime(value)
+  return Number.isNaN(date.getTime()) ? value : date.toISOString()
 }
 
 /**
@@ -239,7 +249,7 @@ export function toEventPageData(event: NeutralEventMarkets): { event: ParsedEven
       name: event.name,
       homeTeam: home,
       awayTeam: away,
-      start_time: event.start_time,
+      start_time: feedTimeToIso(event.start_time),
       league: event.league,
       competition: event.region || event.league,
       isLive: event.is_live,
