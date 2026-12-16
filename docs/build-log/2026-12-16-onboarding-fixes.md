@@ -7,7 +7,7 @@
 | **PR** | none (no PR until `client` merges) |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `829773d` onboarding-fixes: retry screen visible, 5-step bar fits the card |
+| **Last logged commit** | `6facdc3` onboarding-fixes: architecture - checked after the display fixes |
 | **Tests** | api 526, core 712 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -109,7 +109,9 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 - **Changed:**
   - The retry screen was white on white with an invisible "Reintentar" button: Tailwind doesn't scan `src/contexts`, so its classes were never generated. It uses inline styles now.
   - The 5-step bar's names overflowed the card. Only the current step shows its name now.
-- **Commits:** `829773d` onboarding-fixes: retry screen visible, 5-step bar fits the card
+- **Commits:**
+  - `829773d` onboarding-fixes: retry screen visible, 5-step bar fits the card
+  - `6facdc3` onboarding-fixes: architecture - checked after the display fixes
 - **Files:** `apps/client/src/contexts/UserContext.tsx`, `apps/client/src/app/onboarding/page.tsx`
 - **Tests:** client 66 (unchanged).
 - **Checked:** headless Chrome (Playwright, outside the repo) on the local stack, signing in through the Clerk form as `no-phone+clerk_test@example.com`. **33/33 checks passed**, and the user's state was restored after each run:
@@ -173,6 +175,8 @@ Commits (oldest first):
 - `99d99c4` 2026-12-16 onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps
 - `7c5d535` 2026-12-16 onboarding-fixes: build log - architecture update recorded
 - `829773d` 2026-12-16 onboarding-fixes: retry screen visible, 5-step bar fits the card
+- `e7bd89e` 2026-12-16 onboarding-fixes: build log - browser check and display fixes
+- `6facdc3` 2026-12-16 onboarding-fixes: architecture - checked after the display fixes
 
 ## Verification
 
