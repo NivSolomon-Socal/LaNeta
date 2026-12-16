@@ -11,6 +11,7 @@ import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
+import { listGroups } from '@/lib/event-markets'
 
 const MARKETS_PER_PAGE = 10
 
@@ -132,8 +133,14 @@ export default function EventMarketsClient({
     }
   }, [initialSearch, marketGroups])
 
-  const visibleGroups = marketGroups.slice(0, displayCount)
-  const hasMore = displayCount < marketGroups.length
+  // The hero shows markets[0]; list everything else (only that market is skipped, not its group)
+  const heroMarketId = !initialSearch && markets.length > 0 ? markets[0].mkt_id : null
+  const listedGroups = useMemo(
+    () => listGroups(marketGroups, heroMarketId),
+    [marketGroups, heroMarketId]
+  )
+  const visibleGroups = listedGroups.slice(0, displayCount)
+  const hasMore = displayCount < listedGroups.length
 
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => {
     if (initialSearch) return new Set(marketGroups.map((g) => g.mkt_sort))
@@ -565,15 +572,7 @@ export default function EventMarketsClient({
 
         {/* Market Groups */}
         <div className="space-y-2">
-          {visibleGroups.map((group, groupIndex) => {
-            // Skip hero market in list
-            if (
-              groupIndex === 0 &&
-              !initialSearch &&
-              group.mkt_sort === marketGroups[0]?.mkt_sort
-            )
-              return null
-
+          {visibleGroups.map((group) => {
             const isExpanded = expandedGroups.has(group.mkt_sort)
             const hasMultiple = group.markets.length > 1
 
@@ -718,7 +717,7 @@ export default function EventMarketsClient({
               }
               className="group relative inline-flex items-center gap-2 px-8 py-3.5 rounded-xl bg-gradient-to-r from-green-600 to-green-700 text-white font-bold text-sm shadow-lg shadow-green-600/20 hover:shadow-green-600/40 transition-all duration-300 active:scale-95"
             >
-              Ver m&aacute;s mercados ({marketGroups.length - displayCount}{' '}
+              Ver m&aacute;s mercados ({listedGroups.length - displayCount}{' '}
               restantes)
               <svg
                 className="h-4 w-4 group-hover:translate-y-0.5 transition-transform"
