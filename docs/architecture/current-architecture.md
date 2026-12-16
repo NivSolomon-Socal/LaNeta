@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-16, branch `onboarding-fixes` (stacked on `client`, which is based on `main` at `bf78b08`; checked again after the retry-screen and step-bar display fixes, nothing architectural changed): required onboarding fields enforced (`missingFields` on `/me`, 403 "Onboarding incomplete" from `withAuth`), onboarding steps in the URL. Earlier on `client`: `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading.
+**Last updated:** 2026-12-16, branch `onboarding-fixes` (stacked on `client`, which is based on `main` at `bf78b08`; checked again after the retry-screen and step-bar display fixes, nothing architectural changed): required onboarding fields enforced (`missingFields` on `/me`, 403 "Onboarding incomplete" from `withAuth`), onboarding steps in the URL. Earlier on `client`: `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading. On 2026-12-16 `client` was merged in (nested-button fix, Google Translate guard): nothing architectural changed.
 
 ## Summary
 
