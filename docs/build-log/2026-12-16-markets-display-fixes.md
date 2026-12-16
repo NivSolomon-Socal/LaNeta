@@ -7,7 +7,7 @@
 | **PR** | none |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `fb8d64d` markets-display-fixes: follow button follows the server's main-market rule, shared table locked by tests (gap 10) |
+| **Last logged commit** | `bb761ec` markets-display-fixes: architecture - client merged in, nothing architectural |
 | **Tests** | client 58, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -48,6 +48,13 @@ Server rule: core `extractSelections` takes the first market with selections who
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. One conflict in `event-markets-client.tsx`: resolved by keeping both sides, `client`'s wrapper div with WatchButton as a sibling of the selection button, plus this branch's `handleSelectionClick(market, selection)` and main-market-only follow button (`market.mkt_id === followMarketId`). The architecture doc keeps this branch's **Last updated** line and notes the merge.
+- **Commits:** `d9e884a` Merge branch 'client' into markets-display-fixes; `bb761ec` markets-display-fixes: architecture - client merged in, nothing architectural
+- **Tests:** client 58 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: follow button follows the server's main-market rule
 - **Why:** The follow button showed on `markets[0]`, which is not always the market odds alerts watch. **Asked by:** the user (gap 10 follow-up: one shared definition).
 - **Changed:** Follow button: `markets[0]` → `findMainMarket` (sport's main `mkt_sort`, else first with selections; no fallback while searching). Hero unchanged. Table copied into the client and locked by a test.
@@ -85,6 +92,8 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `2103d27` 2026-12-16 markets-display-fixes: list the other markets of the hero market's group (gap 13)
 - `a31dc28` 2026-12-16 markets-display-fixes: show handicap/total line for single markets, hero and bet panel (gap 12)
 - `fb8d64d` 2026-12-16 markets-display-fixes: follow button follows the server's main-market rule, shared table locked by tests (gap 10)
+- `d9e884a` 2026-12-16 Merge branch 'client' into markets-display-fixes
+- `bb761ec` 2026-12-16 markets-display-fixes: architecture - client merged in, nothing architectural
 
 ## Verification
 
