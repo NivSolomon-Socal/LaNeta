@@ -180,8 +180,9 @@ export default async function CommentPage({
   const market = await getEventMarket(comment.eventId)
   const leagueImg = comment.eventLeague ? getLeagueImage(comment.eventLeague) : null
 
-  const homeTeam = market?.homeTeam || comment.eventName.split(/[-]/)[0]?.trim() || ''
-  const awayTeam = market?.awayTeam || comment.eventName.split(/[-]/)[1]?.trim() || ''
+  const fromName = comment.eventName ? teamsFromName(comment.eventName) : null
+  const homeTeam = market?.homeTeam || fromName?.home || ''
+  const awayTeam = market?.awayTeam || fromName?.away || ''
   const homeLogo = homeTeam ? getTeamLogo(homeTeam, comment.eventLeague) : null
   const awayLogo = awayTeam ? getTeamLogo(awayTeam, comment.eventLeague) : null
 
