@@ -7,7 +7,7 @@
 | **PR** | none (no PR until `client` merges) |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `9b24edd` onboarding-fixes: required onboarding fields enforced, steps in the URL |
+| **Last logged commit** | `99d99c4` onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps |
 | **Tests** | api 526, core 712 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -112,7 +112,9 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
   - Incomplete users get 403 "Onboarding incomplete" on player routes.
   - Onboarding has 5 URL steps, a single-step mode and prefill.
   - The client fails closed and redirects on the 403.
-- **Commits:** `9b24edd` onboarding-fixes: required onboarding fields enforced, steps in the URL
+- **Commits:**
+  - `9b24edd` onboarding-fixes: required onboarding fields enforced, steps in the URL
+  - `99d99c4` onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps
 - **Files:**
   - `packages/core/src/users/missing-fields.ts` (new)
   - `apps/api/lib/auth.ts` (check, `allowIncomplete`)
@@ -142,6 +144,8 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 
 Commits (oldest first):
 - `9b24edd` 2026-12-16 onboarding-fixes: required onboarding fields enforced, steps in the URL
+- `7e1647c` 2026-12-16 onboarding-fixes: build log - first version
+- `99d99c4` 2026-12-16 onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps
 
 ## Verification
 
