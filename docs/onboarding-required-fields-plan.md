@@ -150,7 +150,7 @@ Blocked when incomplete: every other player route, such as posting, liking and r
 ### Unit tests
 
 - `missingFields`: no phone; no preferences row; both; nothing missing.
-- `withAuth` `requireComplete`: 403 for each blocked group; pass for each exempt route; pass when complete.
+- `withAuth` onboarding check: 403 for each blocked group; pass for each exempt route; pass when complete.
 - `onboardingRedirect`: every row of the redirect table, and the never-redirected paths.
 - `?step=` parsing: unknown values, skipping ahead.
 - Prefill mapping: preset vs custom amount, closest time option, phone split.
