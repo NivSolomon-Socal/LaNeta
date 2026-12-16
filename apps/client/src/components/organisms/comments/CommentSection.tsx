@@ -14,7 +14,6 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
-import { createLatestGuard } from '@/lib/latest-request'
 
 interface CommentSectionProps {
   eventId: string
@@ -41,12 +40,10 @@ export function CommentSection({
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const loadMoreRef = useRef<HTMLDivElement>(null)
-  const fetchGuard = useRef(createLatestGuard())
 
   // ── Fetch comments ──
   const fetchComments = useCallback(
     async (cursor?: string) => {
-      const isCurrent = fetchGuard.current.start()
       try {
         if (cursor) setLoadingMore(true)
         else setLoading(true)
@@ -54,7 +51,6 @@ export function CommentSection({
 
         const token = isSignedIn ? await getToken() : null
         const data = await getEventComments(eventId, { cursor, sort, limit: 20 }, token)
-        if (!isCurrent()) return // a newer sort/event request replaced this one
 
         if (cursor) {
           setComments((prev) => [...prev, ...data.comments])
@@ -64,14 +60,11 @@ export function CommentSection({
         setHasMore(data.hasMore)
         setNextCursor(data.nextCursor)
       } catch (err: any) {
-        if (!isCurrent()) return
         console.error('Failed to load comments:', err)
         setError('Error al cargar comentarios')
       } finally {
-        if (isCurrent()) {
-          setLoading(false)
-          setLoadingMore(false)
-        }
+        setLoading(false)
+        setLoadingMore(false)
       }
     },
     [eventId, sort, isSignedIn, getToken]
