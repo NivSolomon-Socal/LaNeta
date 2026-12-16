@@ -7,7 +7,7 @@
 | **PR** | none (no PR until `client` merges) |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `61849cb` realtime-fixes: fetch a fresh auth token on every socket connection attempt (gap 14) |
+| **Last logged commit** | `e85ca3a` Merge branch 'client' into realtime-fixes |
 | **Tests** | client 44 → 50 (2026-12-16); other workspaces untouched, not run |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -55,6 +55,13 @@ Two gaps found in the client review, each checked in the code before the fix:
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. The architecture doc keeps this branch's **Last updated** line.
+- **Commits:** `e85ca3a` Merge branch 'client' into realtime-fixes
+- **Tests:** client 50 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: first version (gaps 3 and 14)
 - **Why:** the two gaps above. **Asked by:** the user.
 - **Changed:** see Design; before → after as listed under Why.
@@ -74,6 +81,8 @@ Two gaps found in the client review, each checked in the code before the fix:
 | `apps/client/src/contexts/SocketContext.tsx` | owner-tagged notification state, load/save effects, function-form `auth` |
 
 Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
+- `e85ca3a` 2026-12-16 Merge branch 'client' into realtime-fixes
+
 
 ## Verification
 
