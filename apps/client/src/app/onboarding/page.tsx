@@ -467,8 +467,9 @@ function OnboardingFlow() {
                   </span>
                   <span
                     className={cn(
-                      'text-xs font-bold uppercase tracking-wider transition-colors duration-300 hidden xs:inline',
-                      s.number === step ? 'text-white' : 'text-[#52525B]'
+                      // Only the current step's name: with 5 steps, every name doesn't fit the card.
+                      'text-xs font-bold uppercase tracking-wider transition-colors duration-300',
+                      s.number === step ? 'hidden xs:inline text-white' : 'hidden'
                     )}
                   >
                     {s.title}

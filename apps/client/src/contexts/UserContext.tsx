@@ -240,15 +240,16 @@ export function UserProvider({ children }: UserProviderProps) {
   if (isSignedIn && !neverRedirect) {
     if (loading || (user && onboardingRedirect(user, pathname ?? '/'))) return null
     if (!user) {
+      // Inline styles: Tailwind doesn't scan src/contexts, so its classes here would be missing.
       return (
-        <div className="min-h-screen flex items-center justify-center bg-background px-4">
-          <div className="text-center max-w-md space-y-4">
-            <h1 className="text-2xl font-bold text-foreground">No pudimos cargar tu cuenta</h1>
-            <p className="text-muted-foreground">Revisa tu conexión e inténtalo de nuevo.</p>
+        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#050505', padding: '0 16px' }}>
+          <div style={{ textAlign: 'center', maxWidth: 448 }}>
+            <h1 style={{ fontSize: 24, fontWeight: 700, color: '#FFFFFF', marginBottom: 12 }}>No pudimos cargar tu cuenta</h1>
+            <p style={{ color: '#A1A1AA', marginBottom: 24 }}>Revisa tu conexión e inténtalo de nuevo.</p>
             <button
               type="button"
               onClick={() => void refetch()}
-              className="px-6 py-3 rounded-xl text-sm font-bold text-white bg-[#FF6B35] hover:opacity-90 transition-opacity"
+              style={{ padding: '12px 24px', borderRadius: 12, fontSize: 14, fontWeight: 700, color: '#FFFFFF', background: 'linear-gradient(90deg, #FF6B35, #CF3E81)', border: 'none', cursor: 'pointer' }}
             >
               Reintentar
             </button>
