@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
+import { captureParams } from '@/lib/capture-params'
 
 /**
  * Captures ?ref= and ?area= query params on sign-in/sign-up pages, where
@@ -12,11 +13,7 @@ export function CaptureRefCode() {
   const searchParams = useSearchParams()
 
   useEffect(() => {
-    const area = searchParams.get('area')
-    if (area) {
-      localStorage.setItem('area', area)
-      console.log('[CaptureRefCode] Saved area to localStorage:', area)
-    }
+    captureParams(searchParams, localStorage)
   }, [searchParams])
 
   return null
