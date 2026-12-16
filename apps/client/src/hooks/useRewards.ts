@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
 import { useSocket } from '@/contexts/SocketContext'
+import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
+import { FALLBACK_PROGRESS, FALLBACK_TASKS } from '@/lib/rewards-fallback'
 
 // ── Types ──
 
@@ -61,6 +63,7 @@ export function useRewards() {
   const { getToken } = useAuth()
   const { user } = useUser()
   const { socket } = useSocket()
+  const { available, status } = useRewardsAvailability()
 
   const [progress, setProgress] = useState<RewardsProgress | null>(null)
   const [tasks, setTasks] = useState<RewardTask[]>([])
@@ -87,6 +90,17 @@ export function useRewards() {
   // Fetch all reward data
   const fetchRewards = useCallback(async () => {
     if (!user) return
+    // Rewards API missing: no calls; laneta-server's default route and missions for a
+    // user with 0 points, so the page looks like the old deploy (write actions disabled).
+    if (!available) {
+      if (status === 'unavailable') {
+        setProgress(FALLBACK_PROGRESS)
+        setTasks(FALLBACK_TASKS)
+        setReferral(null)
+        setLoading(false)
+      }
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -103,7 +117,7 @@ export function useRewards() {
     } finally {
       setLoading(false)
     }
-  }, [user, fetchWithAuth])
+  }, [user, fetchWithAuth, available, status])
 
   // Initial fetch + refetch when page regains focus (e.g. navigating back from comments)
   useEffect(() => {

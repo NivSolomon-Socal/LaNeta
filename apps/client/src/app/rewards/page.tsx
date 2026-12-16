@@ -31,6 +31,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useRewards, type RewardTask, type Station } from '@/hooks/useRewards'
+import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
+import { REWARDS_WRITE_TASK_TYPES } from '@/lib/rewards-fallback'
 
 const LA_NETA_ORGANIC_URL = process.env.NEXT_PUBLIC_LA_NETA_ORGANIC_URL
 // ── Task meta (mission cards inherit icon / color / routing from here) ──
@@ -76,10 +78,14 @@ function MissionCard({
   task,
   onAction,
   submitting,
+  blocked = false,
+  blockedText,
 }: {
   task: RewardTask
   onAction: () => void
   submitting: boolean
+  blocked?: boolean
+  blockedText?: string
 }) {
   const meta = getTaskMeta(task.type)
   const Icon = meta.icon
@@ -90,8 +96,10 @@ function MissionCard({
 
   return (
     <button
-      onClick={() => !isComingSoon && !isDone && !submitting && onAction()}
-      disabled={isComingSoon || isDone || submitting}
+      onClick={() => !isComingSoon && !isDone && !submitting && !blocked && onAction()}
+      disabled={isComingSoon || isDone || submitting || blocked}
+      aria-disabled={isComingSoon || isDone || submitting || blocked}
+      title={blocked ? blockedText : undefined}
       className={cn(
         'relative rounded-2xl border p-4 xs:p-5 text-left flex flex-col gap-3 min-h-[156px] overflow-hidden transition-all duration-200',
         isComingSoon
@@ -178,10 +186,15 @@ function MissionsSection({
   tasks,
   onTaskAction,
   submitting,
+  isBlocked,
+  blockedText,
 }: {
   tasks: RewardTask[]
   onTaskAction: (task: RewardTask) => void
   submitting: boolean
+  /** Missions whose action calls a rewards write API that isn't available. */
+  isBlocked: (task: RewardTask) => boolean
+  blockedText: string
 }) {
   if (!tasks.length) return null
   return (
@@ -203,6 +216,8 @@ function MissionsSection({
             key={task.id}
             task={task}
             submitting={submitting}
+            blocked={isBlocked(task)}
+            blockedText={blockedText}
             onAction={() => onTaskAction(task)}
           />
         ))}
@@ -582,6 +597,7 @@ export default function RewardsPage() {
     progress, tasks, referral, loading, error, refetch,
     claimStation, claimSocialFollow, claimTelegramJoin,
   } = useRewards()
+  const { available: rewardsAvailable, unavailableText: rewardsUnavailableText } = useRewardsAvailability()
 
   const [copiedRef, setCopiedRef] = useState(false)
   const [showSocialModal, setShowSocialModal] = useState(false)
@@ -623,7 +639,7 @@ export default function RewardsPage() {
   }
 
   const handleClaimStation = (station: Station) => {
-    if (station.status !== 'available') return
+    if (!rewardsAvailable || station.status !== 'available') return
     setPendingRedeem(station)
   }
 
@@ -643,6 +659,7 @@ export default function RewardsPage() {
   }
 
   const handleSocialFollow = async () => {
+    if (!rewardsAvailable) return
     if (!socialUsername.trim()) {
       toast.error('Ingresa tu nombre de usuario')
       return
@@ -662,6 +679,7 @@ export default function RewardsPage() {
   }
 
   const handleTelegramJoin = async () => {
+    if (!rewardsAvailable) return
     try {
       setSubmitting(true)
       const res = await claimTelegramJoin()
@@ -826,11 +844,17 @@ export default function RewardsPage() {
             stations={stations}
             totalPoints={totalPoints}
             onClaim={handleClaimStation}
-            submitting={submitting}
+            submitting={submitting || !rewardsAvailable}
           />
         )}
          {/* Missions */}
-         <MissionsSection tasks={tasks} onTaskAction={handleTaskAction} submitting={submitting} />
+         <MissionsSection
+          tasks={tasks}
+          onTaskAction={handleTaskAction}
+          submitting={submitting}
+          isBlocked={(task) => !rewardsAvailable && REWARDS_WRITE_TASK_TYPES.has(task.type)}
+          blockedText={rewardsUnavailableText}
+        />
 
         {/* Invite & Earn */}
         {/* <section className="mb-8">
@@ -947,7 +971,8 @@ export default function RewardsPage() {
                 </div>
                 <button
                   onClick={handleSocialFollow}
-                  disabled={submitting || !socialUsername.trim()}
+                  disabled={!rewardsAvailable || submitting || !socialUsername.trim()}
+                  title={rewardsAvailable ? undefined : rewardsUnavailableText}
                   className="w-full py-3 rounded-xl bg-gradient-to-r from-accent-primary to-accent-premium text-white font-bold text-sm shadow-lg shadow-accent-primary/20 hover:brightness-110 transition-all disabled:opacity-40 active:scale-[0.98]"
                 >
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Enviar'}
@@ -1044,7 +1069,8 @@ export default function RewardsPage() {
                 </button>
                 <button
                   onClick={confirmRedeem}
-                  disabled={submitting}
+                  disabled={!rewardsAvailable || submitting}
+                  title={rewardsAvailable ? undefined : rewardsUnavailableText}
                   className="flex-[2] py-3 rounded-xl bg-gradient-to-r from-accent-primary to-accent-premium text-white font-bold text-sm shadow-lg shadow-accent-primary/25 hover:brightness-110 transition-all active:scale-[0.98] disabled:opacity-50 inline-flex items-center justify-center gap-2"
                 >
                   {submitting ? (

@@ -126,33 +126,8 @@ export function UserProvider({ children }: UserProviderProps) {
           }
         }
 
-        // Apply referral code from localStorage if present (one-time, after signup)
-        const refCode = localStorage.getItem('ref')
-        console.log('[Referral] Check localStorage ref:', refCode || '(none)')
-        if (refCode) {
-          try {
-            const refRes = await fetch('/api/rewards/apply-referral', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              body: JSON.stringify({ code: refCode }),
-            })
-            const refData = await refRes.json()
-            if (refRes.ok && refData.success) {
-              // Only remove from localStorage after successful processing
-              localStorage.removeItem('ref')
-              console.log('[Referral] Applied successfully:', refCode)
-            } else {
-              // Keep in localStorage to retry on next load
-              console.warn('[Referral] Failed to apply, will retry:', refData.error)
-            }
-          } catch (err) {
-            // Keep in localStorage to retry on next load
-            console.warn('[Referral] Network error, will retry:', err)
-          }
-        }
+        // A referral code saved at signup (localStorage 'ref') is applied by
+        // RewardsAvailabilityProvider, once the rewards API is available.
 
         // Redirect to home if onboarding not completed and trying to access protected routes
         const isOnboardingAllowedPath = ONBOARDING_ALLOWED_PATHS.some(path =>

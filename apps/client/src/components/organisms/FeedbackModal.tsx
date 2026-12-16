@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { usePathname } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
+import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
 import { cn } from '@/lib/utils'
 import { MessageSquare, X, Loader2, Gift, Heart } from 'lucide-react'
 
@@ -21,6 +22,7 @@ interface FeedbackModalProps {
 }
 
 export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
+  const { available: rewardsAvailable, unavailableText: rewardsUnavailableText } = useRewardsAvailability()
   const { getToken } = useAuth()
   const { user } = useUser()
 
@@ -47,6 +49,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
   }, [open])
 
   const handleSubmit = async () => {
+    if (!rewardsAvailable) return
     if (!rating) return
     if (text.trim().length < 10) return
 
@@ -191,10 +194,17 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
             </div>
 
             {/* Submit */}
+            {!rewardsAvailable && (
+              <p role="status" className="text-xs text-text-muted text-center mb-2">
+                <span>{rewardsUnavailableText}: el feedback se podrá enviar pronto.</span>
+              </p>
+            )}
             <button
               onClick={handleSubmit}
-              disabled={submitting || !rating || text.trim().length < 10}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-accent-primary to-accent-premium text-white font-bold text-sm shadow-lg shadow-accent-primary/20 hover:brightness-110 transition-all disabled:opacity-40 active:scale-[0.98]"
+              disabled={!rewardsAvailable || submitting || !rating || text.trim().length < 10}
+              aria-disabled={!rewardsAvailable || submitting || !rating || text.trim().length < 10}
+              title={rewardsAvailable ? undefined : rewardsUnavailableText}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-accent-primary to-accent-premium text-white font-bold text-sm shadow-lg shadow-accent-primary/20 hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Enviar feedback'}
             </button>

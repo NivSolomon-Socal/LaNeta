@@ -72,7 +72,7 @@ A new user goes to onboarding first.
 
 | What you see | Why | Fixed by |
 |---|---|---|
-| `/api/rewards/*` answers 500 | Rewards isn't on `main` yet | Rewards #63, #64 (on hold) |
+| Rewards shows 0 points and the default stations and missions; claim, social follow, Telegram and feedback buttons are disabled | Rewards isn't on `main` yet: the page uses laneta-server's seed copy | Rewards #63, #64 (on hold) |
 | First dashboard load takes ~30 s | The sports service's top events are cold; the next loads are cached | — |
 
 ## Troubleshooting

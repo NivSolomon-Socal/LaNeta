@@ -5,6 +5,7 @@ import { Gift, ChevronRight, Star, X } from 'lucide-react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
 import { useNavigationLoader } from '@/contexts/NavigationLoaderContext'
+import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
 import { cn } from '@/lib/utils'
 
 const DISMISS_KEY = 'laneta_rewards_banner_dismissed'
@@ -13,6 +14,7 @@ export function RewardsBanner() {
   const { user } = useUser()
   const { getToken } = useAuth()
   const { navigateTo } = useNavigationLoader()
+  const { available, status } = useRewardsAvailability()
   const [dismissed, setDismissed] = useState(true)
   const [data, setData] = useState<{
     totalPoints: number
@@ -28,6 +30,12 @@ export function RewardsBanner() {
 
   useEffect(() => {
     if (!user || dismissed) return
+    // Rewards API missing: the banner shows a new user's state (0 points) without calling it.
+    if (status === 'unavailable') {
+      setData({ totalPoints: 0, nextStation: null, claimable: 0 })
+      return
+    }
+    if (!available) return
     let cancelled = false
     ;(async () => {
       try {
@@ -48,7 +56,7 @@ export function RewardsBanner() {
       } catch {}
     })()
     return () => { cancelled = true }
-  }, [user, dismissed, getToken])
+  }, [user, dismissed, getToken, available, status])
 
   const handleDismiss = (e: React.MouseEvent) => {
     e.stopPropagation()

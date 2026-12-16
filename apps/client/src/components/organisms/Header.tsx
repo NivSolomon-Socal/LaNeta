@@ -9,6 +9,7 @@ import { MobileSidebar } from '@/components/organisms/MobileSidebar'
 import { useNavigationLoader } from '@/contexts/NavigationLoaderContext'
 import { useUser } from '@/contexts/UserContext'
 import { useSocket } from '@/contexts/SocketContext'
+import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
 
 interface HeaderProps {
   isSidebarOpen?: boolean
@@ -23,9 +24,10 @@ export const Header = ({ isSidebarOpen: controlledOpen, onSidebarOpenChange }: H
   const [totalPoints, setTotalPoints] = useState<number | null>(null)
   const { socket } = useSocket()
   const { getToken } = useAuth()
+  const { available: rewardsAvailable, status: rewardsStatus } = useRewardsAvailability()
 
   const fetchPoints = useCallback(async () => {
-    if (!user) return
+    if (!user || !rewardsAvailable) return
     try {
       const token = await getToken()
       if (!token) return
@@ -35,7 +37,7 @@ export const Header = ({ isSidebarOpen: controlledOpen, onSidebarOpenChange }: H
       const data = await res.json()
       if (data.success) setTotalPoints(data.data.totalPoints)
     } catch {}
-  }, [user, getToken])
+  }, [user, getToken, rewardsAvailable])
 
   useEffect(() => {
     fetchPoints()
@@ -107,7 +109,8 @@ export const Header = ({ isSidebarOpen: controlledOpen, onSidebarOpenChange }: H
               <ThemeToggle size="sm" className="hidden sm:flex" />
 
               {/* Points Badge */}
-              {totalPoints !== null && (
+              {/* Rewards API missing: 0 points, still a link to /rewards (which shows the default route). */}
+              {(totalPoints !== null || (user && rewardsStatus === 'unavailable')) && (
                 <button
                   onClick={() => navigateTo('/rewards')}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-accent-primary/10 hover:bg-accent-primary/20 transition-colors"
@@ -115,7 +118,7 @@ export const Header = ({ isSidebarOpen: controlledOpen, onSidebarOpenChange }: H
                 >
                   <Gift className="w-4 h-4 text-accent-primary" />
                   <span className="text-xs font-bold text-accent-primary">
-                    {totalPoints.toLocaleString()}
+                    {(rewardsAvailable && totalPoints !== null ? totalPoints : 0).toLocaleString()}
                   </span>
                 </button>
               )}

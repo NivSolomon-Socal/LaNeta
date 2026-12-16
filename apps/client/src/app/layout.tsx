@@ -6,6 +6,7 @@ import './globals.css'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { PostHogProvider } from '@/contexts/PostHogContext'
 import { UserProvider } from '@/contexts/UserContext'
+import { RewardsAvailabilityProvider } from '@/contexts/RewardsAvailabilityContext'
 import { SocketProvider } from '@/contexts/SocketContext'
 import { WatchlistProvider } from '@/contexts/WatchlistContext'
 import { SignupSliderPopup } from '@/components/atoms/SignupSliderPopup'
@@ -67,6 +68,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           <PostHogProvider>
             <ThemeProvider defaultTheme="dark">
               <UserProvider>
+                <RewardsAvailabilityProvider>
                 <SocketProvider>
                   <WatchlistProvider>
                   <NavigationLoaderProvider>
@@ -82,6 +84,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
                   <FeedbackWidget />
                   <Toaster theme="dark" position="top-center" richColors />
                 </SocketProvider>
+                </RewardsAvailabilityProvider>
               </UserProvider>
             </ThemeProvider>
           </PostHogProvider>
