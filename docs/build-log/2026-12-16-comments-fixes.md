@@ -7,7 +7,7 @@
 | **PR** | none (no PR until `client` merges) |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `c3e3430` comments-fixes: architecture - comment list fixes, isLiked in the comments API |
+| **Last logged commit** | `daaf1b2` Merge branch 'client' into comments-fixes |
 | **Tests** | client 60 (2026-12-16); api and core comment tests were added with gap 20 and not re-run for this entry |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -55,6 +55,13 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. The architecture doc keeps this branch's **Last updated** line.
+- **Commits:** `daaf1b2` Merge branch 'client' into comments-fixes
+- **Tests:** client 60 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: ignore outdated comment fetches after a sort change (gap 19)
 - **Why:** `sports-feed-fixes` had this change in `CommentSection.tsx`, which this branch edits too. **Asked by:** the user.
 - **Changed:** `CommentSection` starts a guard request in `fetchComments` and ignores results, errors and loading resets of outdated ones. Works with `loadMoreFailed` (a stale failure no longer sets it, because the catch returns early) and with `handleToggleLike`'s refetch (a newer fetch outdates a pending one).
@@ -96,6 +103,7 @@ Commits (oldest first):
 - `101f1da` 2026-12-16 comments-fixes: show all held replies and de-duplicate on merge (gap 22)
 - `cf010d7` 2026-12-16 comments-fixes: ignore outdated comment fetches after sort change (gap 19)
 - `c3e3430` 2026-12-16 comments-fixes: architecture - comment list fixes, isLiked in the comments API
+- `daaf1b2` 2026-12-16 Merge branch 'client' into comments-fixes
 
 ## Verification
 
