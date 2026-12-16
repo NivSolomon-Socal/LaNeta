@@ -69,18 +69,6 @@ async function verifyBearer(req: Request): Promise<string | null | typeof MISCON
 }
 
 
-/**
- * For public routes that personalise their answer: the database id of the
- * signed-in, active user, or null for anyone else (no token, a bad token, no
- * row, a deleted account). Never fails the request.
- */
-export async function optionalUserId(req: Request): Promise<string | null> {
-  const clerkId = await verifyBearer(req);
-  if (!clerkId || clerkId === MISCONFIGURED) return null;
-  const user = await findAuthUserByClerkId(clerkId);
-  return user && user.status === "ACTIVE" ? user.id : null;
-}
-
 /** `auth.kind` is "pending" only when `allowMissingUser` is set. */
 export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
   return async (req, ctx) => {
@@ -124,4 +112,16 @@ export function withRole(
 /** Internal-only endpoints: X-API-Key required, no Clerk session accepted. */
 export function withApiKey(handler: RouteHandler): RouteHandler {
   return async (req, ctx) => (hasValidApiKey(req) ? handler(req, ctx) : jsonError(401, "Unauthorized"));
+}
+
+/**
+ * For public routes that personalise their answer: the database id of the
+ * signed-in, active user, or null for anyone else (no token, a bad token, no
+ * row, a deleted account). Never fails the request.
+ */
+export async function optionalUserId(req: Request): Promise<string | null> {
+  const clerkId = await verifyBearer(req);
+  if (!clerkId || clerkId === MISCONFIGURED) return null;
+  const user = await findAuthUserByClerkId(clerkId);
+  return user && user.status === "ACTIVE" ? user.id : null;
 }
