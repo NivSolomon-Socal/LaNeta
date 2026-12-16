@@ -7,7 +7,7 @@
 | **PR** | none (no PR until `client` merges) |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-16 |
-| **Last logged commit** | `1d9dcd5` sports-feed-fixes: architecture - feed times and stale responses in the client |
+| **Last logged commit** | `418a625` Merge branch 'client' into sports-feed-fixes |
 | **Tests** | client 51 (2026-12-16); api, core, sports, worker not re-run (only `apps/client` changed) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -62,6 +62,13 @@ The odds feed's event times can come without a zone ("2026-12-16 02:00:00", UTC)
 
 ## Changelog
 
+### 2026-12-16: latest `client` merged in
+- **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
+- **Changed:** nothing in this branch's own behaviour. The architecture doc keeps this branch's **Last updated** line.
+- **Commits:** `418a625` Merge branch 'client' into sports-feed-fixes
+- **Tests:** client 51 passed.
+- **Checked:** `tsc --noEmit` and tests after the merge.
+
 ### 2026-12-16: dashboard and event page read zone-less start times as UTC
 - **Why:** gap 7 fixed only `caliente.ts`; `hotGameToEvent` and `toEventPageData` read the same feed field with `new Date()`. **Asked by:** the user.
 - **Changed:** `startTime` of top events and `start_time` of the event page go through `parseFeedTime`. Times with a zone are unchanged.
@@ -107,6 +114,7 @@ Commits (oldest first):
 - `ce1b806` 2026-12-16 sports-feed-fixes: move comment-sort guard to comments-fixes (gap 19)
 - `3a5da03` 2026-12-16 sports-feed-fixes: read zone-less start times as UTC on the dashboard and event page (gap 7)
 - `1d9dcd5` 2026-12-16 sports-feed-fixes: architecture - feed times and stale responses in the client
+- `418a625` 2026-12-16 Merge branch 'client' into sports-feed-fixes
 
 ## Verification
 
