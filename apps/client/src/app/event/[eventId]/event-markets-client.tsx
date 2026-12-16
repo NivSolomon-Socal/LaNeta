@@ -301,18 +301,62 @@ export default function EventMarketsClient({
             selectedBet?.selectionName === selection.name
 
           return (
-            <button
-              key={selection.seln_id}
-              onClick={() => handleSelectionClick(market.mkt_id, selection)}
-              className={`group/sel relative overflow-hidden rounded-lg xs:rounded-xl transition-all duration-300 active:scale-[0.97] touch-manipulation border-2 ${
-                compact ? 'p-1.5 xs:p-2.5' : 'p-2 xs:p-3 sm:p-4'
-              } ${
-                isSelected
-                  ? colorClasses[color].selected
-                  : colorClasses[color].hover
-              }`}
-              disabled={odds === 0}
-            >
+            // WatchButton is a sibling of the selection <button>, not a child:
+            // a <button> inside a <button> is invalid HTML and breaks hydration.
+            <div key={selection.seln_id} className="group/sel relative">
+              <button
+                onClick={() => handleSelectionClick(market.mkt_id, selection)}
+                className={`relative w-full h-full overflow-hidden rounded-lg xs:rounded-xl transition-all duration-300 active:scale-[0.97] touch-manipulation border-2 ${
+                  compact ? 'p-1.5 xs:p-2.5' : 'p-2 xs:p-3 sm:p-4'
+                } ${
+                  isSelected
+                    ? colorClasses[color].selected
+                    : colorClasses[color].hover
+                }`}
+                disabled={odds === 0}
+              >
+                <div className="absolute inset-0 bg-gradient-to-b from-white/[0.03] dark:from-white/[0.03] from-black/[0.03] to-transparent pointer-events-none" />
+                <div className="relative">
+                  <div
+                    className={`font-bold mb-1 xs:mb-1.5 truncate uppercase tracking-wider text-text-secondary ${
+                      compact
+                        ? 'text-[8px] xs:text-[10px]'
+                        : 'text-[9px] xs:text-[10px] sm:text-xs'
+                    }`}
+                  >
+                    {selection.name}
+                  </div>
+                  {odds > 0 ? (
+                    <>
+                      <div
+                        className={`font-black mb-0.5 xs:mb-1 leading-none tracking-tight ${
+                          compact
+                            ? 'text-base xs:text-xl'
+                            : 'text-xl xs:text-2xl sm:text-4xl'
+                        }`}
+                      >
+                        <span className="text-green-400">
+                          $
+                          {(1000 * odds).toLocaleString('en-US', {
+                            maximumFractionDigits: 0,
+                          })}
+                        </span>
+                      </div>
+                      <div
+                        className={`font-semibold text-text-muted ${
+                          compact
+                            ? 'text-[8px] xs:text-[9px]'
+                            : 'text-[8px] xs:text-[10px] sm:text-xs'
+                        }`}
+                      >
+                        {probability.toFixed(0)}% &middot; {odds.toFixed(2)}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-lg font-bold text-text-muted">N/A</div>
+                  )}
+                </div>
+              </button>
               <div className="absolute top-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150">
                 <WatchButton
                   eventId={event.ev_id}
@@ -324,48 +368,7 @@ export default function EventMarketsClient({
                   size={compact ? 'sm' : 'md'}
                 />
               </div>
-              <div className="absolute inset-0 bg-gradient-to-b from-white/[0.03] dark:from-white/[0.03] from-black/[0.03] to-transparent pointer-events-none" />
-              <div className="relative">
-                <div
-                  className={`font-bold mb-1 xs:mb-1.5 truncate uppercase tracking-wider text-text-secondary ${
-                    compact
-                      ? 'text-[8px] xs:text-[10px]'
-                      : 'text-[9px] xs:text-[10px] sm:text-xs'
-                  }`}
-                >
-                  {selection.name}
-                </div>
-                {odds > 0 ? (
-                  <>
-                    <div
-                      className={`font-black mb-0.5 xs:mb-1 leading-none tracking-tight ${
-                        compact
-                          ? 'text-base xs:text-xl'
-                          : 'text-xl xs:text-2xl sm:text-4xl'
-                      }`}
-                    >
-                      <span className="text-green-400">
-                        $
-                        {(1000 * odds).toLocaleString('en-US', {
-                          maximumFractionDigits: 0,
-                        })}
-                      </span>
-                    </div>
-                    <div
-                      className={`font-semibold text-text-muted ${
-                        compact
-                          ? 'text-[8px] xs:text-[9px]'
-                          : 'text-[8px] xs:text-[10px] sm:text-xs'
-                      }`}
-                    >
-                      {probability.toFixed(0)}% &middot; {odds.toFixed(2)}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-lg font-bold text-text-muted">N/A</div>
-                )}
-              </div>
-            </button>
+            </div>
           )
         })}
       </div>
