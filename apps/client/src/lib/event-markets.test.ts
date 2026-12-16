@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listGroups, marketLabel } from '@/lib/event-markets'
+import { MAIN_MARKET_TYPE_BY_SPORT, findMainMarket, listGroups, mainMarketType, marketLabel } from '@/lib/event-markets'
 
 describe('marketLabel', () => {
   it('appends the line', () => {
@@ -26,5 +26,29 @@ describe('listGroups', () => {
   })
   it('keeps everything without a hero id', () => {
     expect(listGroups(groups, null)).toBe(groups)
+  })
+})
+
+describe('main market rule (same as the server)', () => {
+  const m = (mkt_id: string, mkt_sort: string, Seln: unknown = [{}]) => ({ mkt_id, mkt_sort, Seln })
+
+  it('uses the same market types per sport as core odds-watchlist and packages/sports', () => {
+    expect(MAIN_MARKET_TYPE_BY_SPORT).toEqual({
+      FOOT: 'MRES', BASK: 'H2HT', BASE: 'HHTT', TENN: 'HTOH', AMFO: 'H2HT', POLI: 'MRES', ESPS: 'MRES', BOXI: 'MREP',
+    })
+    expect(mainMarketType('XXXX')).toBe('MRES')
+    expect(mainMarketType(undefined)).toBe('MRES')
+  })
+  it('prefers the sport main type, even when it is not first', () => {
+    expect(findMainMarket([m('1', 'TOTL'), m('2', 'MRES'), m('3', 'MRES')], 'FOOT')?.mkt_id).toBe('2')
+    expect(findMainMarket([m('1', 'MRES'), m('2', 'H2HT')], 'BASK')?.mkt_id).toBe('2')
+  })
+  it('falls back to the first market with selections', () => {
+    expect(findMainMarket([m('1', 'TOTL', []), m('2', 'BTTS')], 'FOOT')?.mkt_id).toBe('2')
+    expect(findMainMarket([], 'FOOT')).toBeUndefined()
+  })
+  it('without fallback, returns only a real main-type market', () => {
+    expect(findMainMarket([m('1', 'TOTL')], 'FOOT', { fallback: false })).toBeUndefined()
+    expect(findMainMarket([m('1', 'TOTL'), m('2', 'MRES')], 'FOOT', { fallback: false })?.mkt_id).toBe('2')
   })
 })

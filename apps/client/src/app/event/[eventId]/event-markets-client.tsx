@@ -11,7 +11,7 @@ import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
-import { listGroups, marketLabel } from '@/lib/event-markets'
+import { findMainMarket, listGroups, marketLabel } from '@/lib/event-markets'
 
 const MARKETS_PER_PAGE = 10
 
@@ -288,13 +288,17 @@ export default function EventMarketsClient({
   const awayLogo = getTeamLogo(event.awayTeam, event.league)
   const leagueImage = getLeagueImage(event.league)
 
-  // Main market (first one, usually Match Result) for hero section
-  const mainMarket = markets.length > 0 ? markets[0] : null
-  const mainSelections = mainMarket
-    ? Array.isArray(mainMarket.Seln)
-      ? mainMarket.Seln
-      : [mainMarket.Seln]
+  // Hero section: the first market
+  const heroMarket = markets.length > 0 ? markets[0] : null
+  const heroSelections = heroMarket
+    ? Array.isArray(heroMarket.Seln)
+      ? heroMarket.Seln
+      : [heroMarket.Seln]
     : []
+  // The market odds alerts watch: the server's main-market rule, shared with core. While
+  // searching the list is filtered, so only a real main-type market counts.
+  const followMarketId =
+    findMainMarket(markets, event.sportCode, { fallback: !initialSearch })?.mkt_id ?? null
 
   const renderSelections = (market: Market, compact?: boolean) => {
     const selections = Array.isArray(market.Seln)
@@ -329,7 +333,7 @@ export default function EventMarketsClient({
               disabled={odds === 0}
             >
               {/* Odds alerts match by selection name in the main market only */}
-              {market.mkt_id === mainMarket?.mkt_id && (
+              {market.mkt_id === followMarketId && (
               <div className="absolute top-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150">
                 <WatchButton
                   eventId={event.ev_id}
@@ -494,7 +498,7 @@ export default function EventMarketsClient({
           </div>
 
           {/* Hero Market (Main Result) */}
-          {mainMarket && mainSelections.length > 0 && (
+          {heroMarket && heroSelections.length > 0 && (
             <div className="relative rounded-2xl overflow-hidden border-2 border-green-600/20 bg-gradient-to-b dark:from-white/[0.04] from-green-50/50 to-transparent p-4 xs:p-5 mb-4">
               <div className="relative">
                 <div className="flex items-center gap-2 mb-3">
@@ -502,10 +506,10 @@ export default function EventMarketsClient({
                     Mercado Principal
                   </span>
                   <span className="text-[10px] text-text-muted">
-                    &middot; {marketLabel(mainMarket)}
+                    &middot; {marketLabel(heroMarket)}
                   </span>
                 </div>
-                {renderSelections(mainMarket)}
+                {renderSelections(heroMarket)}
               </div>
             </div>
           )}
