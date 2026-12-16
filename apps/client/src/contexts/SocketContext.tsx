@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback, Re
 import { io, Socket } from 'socket.io-client'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
+import { buildSocketAuth } from '@/lib/socket-auth'
 import { loadUserNotifications, removeLegacyNotifications, saveUserNotifications } from '@/lib/notification-storage'
 
 export interface Notification {
@@ -80,13 +81,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     let cancelled = false
 
     const connect = async () => {
-      const token = await getTokenRef.current()
-      if (!token || cancelled) return
+      if (cancelled) return
 
       s = io(SOCKET_URL, {
         path: '/socket.io',
         transports: ['polling', 'websocket'],
-        auth: { token, clerkId: user.clerkId },
+        auth: buildSocketAuth(() => getTokenRef.current(), user.clerkId),
       })
 
       s.on('connect', () => setIsConnected(true))
