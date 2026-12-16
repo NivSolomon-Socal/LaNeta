@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
-import { REWARDS_UNAVAILABLE_TEXT, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
+import { REWARDS_UNAVAILABLE_TEXT, isTemporaryFailure, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
 
 interface RewardsAvailability {
   status: RewardsStatus
@@ -29,6 +29,7 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
   const { user } = useUser()
   const { getToken } = useAuth()
   const [status, setStatus] = useState<RewardsStatus>('checking')
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!user || status !== 'checking') return
@@ -39,6 +40,7 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
       return
     }
     let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     ;(async () => {
       let httpStatus: number | undefined
       try {
@@ -52,11 +54,16 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
       const next = rewardsStatusFromResponse(httpStatus)
       if (next === 'unavailable') rememberUnavailable()
       if (!cancelled && next) setStatus(next)
+      // A temporary failure (rate limit, server or network error) is not "unavailable": probe again.
+      if (!cancelled && !next && isTemporaryFailure(httpStatus)) {
+        retryTimer = setTimeout(() => setAttempt((n) => n + 1), REWARDS_RETRY_MS)
+      }
     })()
     return () => {
       cancelled = true
+      clearTimeout(retryTimer)
     }
-  }, [user, getToken, status])
+  }, [user, getToken, status, attempt])
 
   // A referral code saved at signup (localStorage 'ref'), applied once rewards works.
   // Kept in localStorage until it succeeds, so it's applied later if the API isn't there yet.
