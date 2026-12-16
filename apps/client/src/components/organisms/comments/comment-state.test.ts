@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Comment } from '@/services/comments/api'
-import { addLoadedReplies, flipLike, mergeReplies, setLiked, updateComment } from './comment-state'
+import { addLoadedReplies, flipLike, mergeReplies, repliesCursor, setLiked, updateComment } from './comment-state'
 
 const make = (id: string, extra: Partial<Comment> = {}): Comment =>
   ({ id, likesCount: 0, repliesCount: 0, replies: [], ...extra }) as Comment
@@ -55,5 +55,30 @@ describe('mergeReplies / addLoadedReplies', () => {
     expect(loaded[1]).toBe(list[1])
     const liked = setLiked(loaded, 'r4', true)
     expect(liked[0]!.replies![3]).toMatchObject({ isLiked: true, likesCount: 1 })
+  })
+})
+
+describe('repliesCursor', () => {
+  const four = [make('r1'), make('r2'), make('r3'), make('live')]
+
+  it('continues after the preview, not after a live reply that arrived later', () => {
+    expect(repliesCursor(four, null)).toBe('r3')
+  })
+
+  it("continues after the last page loaded once there is one", () => {
+    expect(repliesCursor(four, 'r5')).toBe('r5')
+  })
+
+  it('starts from the beginning when the preview is not all there', () => {
+    expect(repliesCursor([make('r1')], null)).toBeUndefined()
+  })
+})
+
+describe('new reply on a comment with 3 replies', () => {
+  it('is held once even after "Ver más" returns it again', () => {
+    const list = [make('a', { repliesCount: 4, replies: [make('r1'), make('r2'), make('r3')] })]
+    const withLive = [{ ...list[0]!, repliesCount: 5, replies: [...list[0]!.replies!, make('live')] }]
+    const loaded = addLoadedReplies(withLive, 'a', [make('live'), make('r5')])
+    expect(loaded[0]!.replies!.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'live', 'r5'])
   })
 })

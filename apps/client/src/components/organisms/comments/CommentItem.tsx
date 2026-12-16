@@ -5,6 +5,7 @@ import { Heart, MessageCircle, Share2, Flag, Trash2 } from 'lucide-react'
 import type { Comment } from '@/services/comments/api'
 import { CommentInput } from './CommentInput'
 import { ReportModal } from './ReportModal'
+import { repliesCursor } from './comment-state'
 
 interface CommentItemProps {
   comment: Comment
@@ -40,7 +41,7 @@ export function CommentItem({
 }: CommentItemProps) {
   const [showReplyInput, setShowReplyInput] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
-  const [showAllReplies, setShowAllReplies] = useState(false)
+  const [loadedCursor, setLoadedCursor] = useState<string | null>(null)
   const [loadingReplies, setLoadingReplies] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [reported, setReported] = useState(false)
@@ -49,18 +50,15 @@ export function CommentItem({
   const isOwner = currentUserId === comment.userId
 
   // All replies live in the parent's list (initial fetch, "load more", new ones),
-  // so likes and deletes on them reach the screen.
-  const allReplies = comment.replies || []
-  const visibleReplies = showAllReplies ? allReplies : allReplies.slice(0, 3)
-
-  const hiddenRepliesCount = comment.repliesCount - visibleReplies.length
+  // so likes and deletes on them reach the screen, and all of them are shown.
+  const visibleReplies = comment.replies || []
+  const hiddenRepliesCount = Math.max(0, comment.repliesCount - visibleReplies.length)
 
   const handleLoadMoreReplies = async () => {
     setLoadingReplies(true)
     try {
-      const lastReply = visibleReplies[visibleReplies.length - 1]
-      await onLoadReplies?.(comment.id, lastReply?.id)
-      setShowAllReplies(true)
+      const last = await onLoadReplies?.(comment.id, repliesCursor(visibleReplies, loadedCursor))
+      if (last) setLoadedCursor(last)
     } catch {
       // silently fail
     } finally {

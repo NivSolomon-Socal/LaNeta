@@ -44,3 +44,16 @@ export function mergeReplies(existing: Comment[], incoming: Comment[]): Comment[
 export function addLoadedReplies(comments: Comment[], parentId: string, incoming: Comment[]): Comment[] {
   return comments.map((c) => (c.id === parentId ? { ...c, replies: mergeReplies(c.replies || [], incoming) } : c))
 }
+
+/** How many replies the list endpoint sends with each comment. */
+export const REPLY_PREVIEW = 3
+
+/**
+ * Where "Ver más" continues from. Not simply the last reply held: a reply that
+ * arrived live is newer than the ones still hidden, so continuing after it would
+ * skip them. After a load it is that page's last reply; before, the last of the
+ * preview. No cursor (undefined) starts from the first reply; merging drops repeats.
+ */
+export function repliesCursor(replies: Comment[], loadedCursor: string | null): string | undefined {
+  return loadedCursor ?? replies[REPLY_PREVIEW - 1]?.id
+}
