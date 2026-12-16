@@ -25,6 +25,7 @@ export const AUTH_USER_SELECT = {
       timeToSpendMinutes: true,
       language: true,
       alerts: true,
+      oddsAlerts: true,
       sportsAlerts: true,
       weeklyDigest: true,
       promotions: true,

@@ -63,6 +63,12 @@ describe("updateProfile", () => {
     });
   });
 
+  it("saves oddsAlerts without touching alerts", async () => {
+    const user = await newUser();
+    const updated = await updateProfile(user.id, { oddsAlerts: false }, db);
+    expect(updated.preferences).toMatchObject({ oddsAlerts: false, alerts: true });
+  });
+
   it("creates the preferences row when it's missing", async () => {
     const user = await newUser();
     await db.userPreferences.delete({ where: { userId: user.id } });

@@ -502,7 +502,7 @@ describe("formatUserResponse", () => {
 
     expect(Object.keys(res).sort()).toEqual(
       [
-        "alerts", "amountToBet", "clerkId", "clickId", "createdAt", "email", "emailPreferences",
+        "alerts", "oddsAlerts", "amountToBet", "clerkId", "clickId", "createdAt", "email", "emailPreferences",
         "existingAccounts", "firstName", "id", "imageUrl", "language", "lastName", "network",
         "onboardingCompleted", "phoneNumber", "subscription", "timeToSpendMinutes", "timeZone", "updatedAt",
       ].sort(),

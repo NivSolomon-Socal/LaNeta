@@ -101,7 +101,7 @@ export const GET = withAuth(
 /**
  * PATCH /api/user/me — update any subset of the profile and preferences:
  * firstName, lastName, phoneNumber (new), timeZone, language, existingAccounts,
- * amountToBet, timeToSpendMinutes, alerts, emailPreferences.
+ * amountToBet, timeToSpendMinutes, alerts, oddsAlerts, emailPreferences.
  *
  * A name change is pushed to Clerk first; only after Clerk accepts it does one short
  * database transaction save the whole update. The transaction never waits on the

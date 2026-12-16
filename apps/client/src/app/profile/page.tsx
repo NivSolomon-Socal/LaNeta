@@ -67,7 +67,7 @@ export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState<'profile' | 'watchlist'>('profile')
 
   // Form states
-  const [alerts, setAlerts] = useState(false)
+  const [oddsAlerts, setOddsAlerts] = useState(false)
   const [sportsAlerts, setSportsAlerts] = useState(false)
   const [weeklyDigest, setWeeklyDigest] = useState(false)
   const [promotions, setPromotions] = useState(false)
@@ -125,7 +125,7 @@ export default function ProfilePage() {
   // Initialize form values from user data
   useEffect(() => {
     if (user) {
-      setAlerts(user.alerts ?? false)
+      setOddsAlerts(user.oddsAlerts ?? false)
       setSportsAlerts(user.emailPreferences?.sportsAlerts ?? false)
       setWeeklyDigest(user.emailPreferences?.weeklyDigest ?? false)
       setPromotions(user.emailPreferences?.promotions ?? false)
@@ -140,7 +140,7 @@ export default function ProfilePage() {
   }, [user, pageReady])
 
   const savePreferences = async (updates: {
-    alerts?: boolean
+    oddsAlerts?: boolean
     emailPreferences?: { sportsAlerts?: boolean; weeklyDigest?: boolean; promotions?: boolean }
     firstName?: string
     lastName?: string
@@ -252,8 +252,8 @@ export default function ProfilePage() {
   }
 
   const handleToggleAlerts = async (value: boolean) => {
-    setAlerts(value)
-    if (!await savePreferences({ alerts: value })) setAlerts(!value)
+    setOddsAlerts(value)
+    if (!await savePreferences({ oddsAlerts: value })) setOddsAlerts(!value)
   }
 
   const handleToggleSportsAlerts = async (value: boolean) => {
@@ -916,7 +916,7 @@ export default function ProfilePage() {
           <div className="bg-bg-secondary rounded-2xl border border-border overflow-hidden">
             <div className="px-4 divide-y divide-border">
               <ToggleSwitch
-                checked={alerts}
+                checked={oddsAlerts}
                 onChange={handleToggleAlerts}
                 label="Alertas de cuotas"
                 description="Notificaciones de mejores cuotas en tiempo real"

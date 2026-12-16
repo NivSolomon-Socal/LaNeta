@@ -17,6 +17,7 @@ export interface User {
   amountToBet: number
   timeToSpendMinutes: number
   alerts: boolean
+  oddsAlerts: boolean
   existingAccounts: string[]
   emailPreferences: {
     sportsAlerts: boolean
