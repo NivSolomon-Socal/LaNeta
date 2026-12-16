@@ -14,6 +14,7 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
+import { shouldLoadMore } from './load-more'
 
 interface CommentSectionProps {
   eventId: string
@@ -39,6 +40,7 @@ export function CommentSection({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false)
   const loadMoreRef = useRef<HTMLDivElement>(null)
 
   // ── Fetch comments ──
@@ -48,6 +50,7 @@ export function CommentSection({
         if (cursor) setLoadingMore(true)
         else setLoading(true)
         setError('')
+        setLoadMoreFailed(false)
 
         const token = isSignedIn ? await getToken() : null
         const data = await getEventComments(eventId, { cursor, sort, limit: 20 }, token)
@@ -62,6 +65,7 @@ export function CommentSection({
       } catch (err: any) {
         console.error('Failed to load comments:', err)
         setError('Error al cargar comentarios')
+        if (cursor) setLoadMoreFailed(true)
       } finally {
         setLoading(false)
         setLoadingMore(false)
@@ -82,7 +86,11 @@ export function CommentSection({
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !loadingMore && nextCursor) {
+        if (
+          entries[0].isIntersecting &&
+          nextCursor &&
+          shouldLoadMore({ hasMore, loadingMore, nextCursor, loadMoreFailed })
+        ) {
           fetchComments(nextCursor)
         }
       },
@@ -91,7 +99,7 @@ export function CommentSection({
 
     observer.observe(el)
     return () => observer.disconnect()
-  }, [hasMore, loadingMore, nextCursor, fetchComments])
+  }, [hasMore, loadingMore, nextCursor, loadMoreFailed, fetchComments])
 
   // ── Socket.io real-time ──
   useCommentSocket(eventId, {
@@ -379,6 +387,14 @@ export function CommentSection({
         <div ref={loadMoreRef} className="flex justify-center py-4">
           {loadingMore && (
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-green-500" />
+          )}
+          {loadMoreFailed && nextCursor && (
+            <button
+              onClick={() => fetchComments(nextCursor)}
+              className="text-xs font-semibold text-green-500 hover:underline"
+            >
+              Reintentar
+            </button>
           )}
         </div>
       )}
