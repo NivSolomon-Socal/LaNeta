@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
+import { REF_STORAGE_KEY, readStoredRef } from '@/lib/capture-params'
 import { REWARDS_UNAVAILABLE_TEXT, isTemporaryFailure, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
 
 interface RewardsAvailability {
@@ -65,11 +66,11 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
     }
   }, [user, getToken, status, attempt])
 
-  // A referral code saved at signup (localStorage 'ref'), applied once rewards works.
+  // A referral code captured from any landing page (localStorage 'ref', kept 30 days), applied once rewards works.
   // Kept in localStorage until it succeeds, so it's applied later if the API isn't there yet.
   useEffect(() => {
     if (!user || status !== 'available') return
-    const code = localStorage.getItem('ref')
+    const code = readStoredRef(localStorage)
     if (!code) return
     ;(async () => {
       try {
@@ -81,7 +82,7 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
           body: JSON.stringify({ code }),
         })
         const data = await res.json().catch(() => ({}))
-        if (res.ok && data.success) localStorage.removeItem('ref')
+        if (res.ok && data.success) localStorage.removeItem(REF_STORAGE_KEY)
       } catch {
         // Kept for the next session.
       }

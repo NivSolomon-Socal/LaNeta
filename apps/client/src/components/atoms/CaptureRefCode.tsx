@@ -5,7 +5,8 @@ import { useEffect } from 'react'
 import { captureParams } from '@/lib/capture-params'
 
 /**
- * Captures ?ref= and ?area= query params on sign-in/sign-up pages, where
+ * Also captures ?ref= and ?area= on sign-in/sign-up pages (the root QueryParamCapture
+ * does it on every page), where
  * Clerk can race with the global QueryParamCapture and drop the values
  * before they hit localStorage.
  */
