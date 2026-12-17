@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (no PR yet; will target `client`) |
+| **Status** | 🟡 PR open |
 | **Branch** | `rewards-fixes` |
-| **PR** | none |
+| **PR** | #78 → `client` |
 | **Dates** | started 2026-12-16 |
-| **Last updated** | 2026-12-16 |
-| **Last logged commit** | `952ff1e` rewards-fixes: architecture - client merged in, nothing architectural |
-| **Tests** | client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `50046fa` rewards-fixes: architecture - proxy keeps API status, referral only for new accounts |
+| **Tests** | client 56 → 68 (2026-12-17, other workspaces untouched); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -39,17 +39,35 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 
 ### Referral capture (`apps/client/src/lib/capture-params.ts`)
 - `captureParams(params, storage, now?)` saves `area` as is and `ref` as `{"code","savedAt"}` JSON under `localStorage["ref"]` (`REF_STORAGE_KEY`); a newer link replaces an older code; an empty or blank `ref` saves nothing.
-- `parseStoredRef(raw, now)`: the code while `now - savedAt <= 30 days` (`REF_TTL_MS`); null when older, unreadable or incomplete; a plain string (old format) counts as a code with no known age and is kept.
+- `parseStoredRef(raw, now)`: `{ code, savedAt }` while `now - savedAt <= 30 days` (`REF_TTL_MS`); null when older, unreadable, incomplete or without a timestamp (a plain string: nothing ever stored one, and without a timestamp it can't be shown to predate the sign-up).
 - `readStoredRef(storage, now?)` reads it and removes an expired or unreadable value.
 - **Where it runs:** the root layout already mounts `QueryParamCapture`; it now also calls `captureParams(window.location.search)` on mount, so any landing page stores `ref`. `CaptureRefCode` on `/sign-in` and `/sign-up` stays, for Clerk redirects that drop the query. `useQueryParams.appendQueryParams` tracks only `var1`, `var2`, `area`, so `ref` is not forwarded.
-- **Reader:** `RewardsAvailabilityProvider` applies `readStoredRef(localStorage)` through `POST /api/rewards/apply-referral` once rewards is available, and removes the key on success.
+- **Reader:** `RewardsAvailabilityProvider` applies `readStoredRef(localStorage)` through `POST /api/rewards/apply-referral` once rewards is available, only when `refAppliesToAccount(savedAt, user.createdAt)`: the code was captured before the account was created, with 10 minutes of slack (`REF_SIGNUP_GRACE_MS`) for a browser clock ahead of the server. An older account drops the code; an unknown creation time keeps it and sends nothing. The key is removed on success and on a 4xx other than 401/403/429 (`isRefRejected`: an unknown or own code), so a rejected code isn't re-sent on every app load.
 
 ### Other fixes
-- `src/lib/rewards-availability.ts`: 404 → `unavailable`; 401/403 → still checking; 429, 5xx and network errors → retry after 30 s (`isTemporaryFailure`).
+- `src/lib/rewards-availability.ts`: 404 → `unavailable`; 401/403 → still checking; 429, 5xx and network errors → retry after 30 s (`isTemporaryFailure`); other 4xx → still checking, not retried.
+- `src/app/api/rewards/proxy.ts` + `src/lib/proxy-body.ts`: the proxy reads the API's body as text and keeps its status; a non-JSON body becomes `{ success: false, error }` (a 2xx without JSON → 502). Before, `response.json()` threw on the API's HTML 404 for a missing route and the proxy answered 500.
 - `FeedbackModal.tsx`: the form and text stay on failure; an error and a retry are shown.
 - `src/lib/rewards-missions.ts`: Caliente missions without a label are filtered out of the grid.
 
 ## Changelog
+
+### 2026-12-17: review of #78 (proxy status, referral for new accounts only, rejected codes, retry rule)
+- **Why:** review of #78 found:
+  1. `apps/api` has no rewards routes yet and answers them with Next's HTML 404 (checked with `next dev` on `apps/api`: `404 text/html`, `JSON.parse` fails). The client proxy's `response.json()` threw on it and answered 500, which this branch retries every 30 s, so rewards never showed as unavailable and every tab probed forever.
+  2. The legacy `processReferralSignup` only blocks self-referral and a second referral of the same user, not existing users; with `ref` captured on every page, two existing users opening each other's links would earn each other referral points.
+  3. An unknown or own code (400) stayed saved and was re-sent on every app load for 30 days.
+  4. `isTemporaryFailure` retried any 4xx except 401/403/404, against the design (429, 5xx, network only).
+  5. The status table still said no PR.
+  **Asked by:** the user ("fix them all on rewards-fixes").
+- **Changed:** before → after: (1) the proxy keeps the API's status, a missing route stays 404 → "unavailable"; (2) a code is applied only when captured before the account was created (10 min slack), else dropped; a code without a timestamp is unreadable; (3) a 4xx other than 401/403/429 drops the code; (4) only 429, 5xx and network errors are retried; (5) PR #78 recorded.
+- **Commits:**
+  - `6b754ee` rewards-fixes: keep the API's status in the rewards proxy; retry only 429/5xx/network (gap 15)
+  - `4b331e4` rewards-fixes: apply a referral code only to an account created after it was captured; drop rejected codes (gap 4)
+  - `50046fa` rewards-fixes: architecture - proxy keeps API status, referral only for new accounts
+- **Files:** `apps/client/src/lib/proxy-body.ts` (new), `.../proxy-body.test.ts` (new), `src/app/api/rewards/proxy.ts`, `src/lib/capture-params.ts`, `.../capture-params.test.ts`, `src/lib/rewards-availability.ts`, `.../rewards-availability.test.ts`, `src/contexts/RewardsAvailabilityContext.tsx`, `docs/architecture/current-architecture.md`
+- **Tests:** client 56 → 68 (proxy body/status 4, `refAppliesToAccount` 5, `isRefRejected` 2, other 4xx not retried 1; the old-format test now expects null).
+- **Checked:** `pnpm lint` (tsc) and `pnpm test` in `apps/client`; `apps/api` started with `next dev` and `GET /api/rewards/progress` answered `404 text/html`. Other workspaces untouched, not re-run. No browser check.
 
 ### 2026-12-16: latest `client` merged in
 - **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
@@ -88,6 +106,8 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 | `apps/client/src/contexts/RewardsAvailabilityContext.tsx` | Availability probe, applies the saved code |
 | `apps/client/src/lib/rewards-availability.ts` | Probe status mapping and retry |
 | `apps/client/src/lib/rewards-missions.ts` | Mission filtering |
+| `apps/client/src/lib/proxy-body.ts` | Rewards proxy body and status for non-JSON API answers |
+| `apps/client/src/app/api/rewards/proxy.ts` | Forwards the rewards routes to the API, keeping its status |
 
 Commits, oldest first (`git log --no-merges client..HEAD`):
 
@@ -98,12 +118,19 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `7a0bf67` 2026-12-16 rewards-fixes: capture ref on every page, with a 30-day expiry (gap 4)
 - `0d82846` 2026-12-16 Merge branch 'client' into rewards-fixes
 - `952ff1e` 2026-12-16 rewards-fixes: architecture - client merged in, nothing architectural
+- `6b754ee` 2026-12-17 rewards-fixes: keep the API's status in the rewards proxy; retry only 429/5xx/network (gap 15)
+- `4b331e4` 2026-12-17 rewards-fixes: apply a referral code only to an account created after it was captured; drop rejected codes (gap 4)
+- `50046fa` 2026-12-17 rewards-fixes: architecture - proxy keeps API status, referral only for new accounts
 
 ## Verification
+
+2026-12-17: client tsc clean, 68 tests pass; `apps/api` (`next dev`) answers the missing `/api/rewards/progress` with `404 text/html`, which the proxy now passes on as 404. Other workspaces untouched.
 
 `pnpm lint` and `pnpm test` pass on the branch (2026-12-16): client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2. The worker `odds-email-gate` test and the api `user/me` rate-limit test are timing-sensitive and failed once each under load on an unchanged tree; they passed on re-run.
 
 ## Open issues & follow-ups
 
 - Whether the external organic site (`NEXT_PUBLIC_LA_NETA_ORGANIC_URL`) forwards `?ref=` to `/sign-up` is unverified: it is outside the repos. A test click through the real link is needed; the global capture makes the app side independent of the landing page, but not of the site dropping the parameter.
+- The new-account check runs in the browser; when the rewards API is ported, `apply-referral` should also refuse users created before the referral (the legacy `processReferralSignup` doesn't), so the rule doesn't depend on the client.
+- Not checked in a browser: the probe showing "unavailable" with the real proxy, a referral link opened before sign-up vs. by an existing user.
 - `QueryParamCapture` reads `window.location.search` on first mount only; a client-side navigation to a `?ref=` URL is not captured (`CaptureRefCode` covers sign-in/up).
