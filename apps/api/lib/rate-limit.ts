@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { getSharedRedisClient, MemoryRateLimiter, RedisRateLimiter, type RateLimiter } from "@laneta/redis";
 
@@ -63,10 +64,37 @@ export function rateLimitEnabled(): boolean {
 }
 
 /**
+ * Header in which apps/client's server routes pass on the player's IP. They call the
+ * API from the client's server, so X-Real-IP is the client server's address, the
+ * same for every player; without this all players would share one limit.
+ */
+export const CLIENT_IP_HEADER = "x-client-ip";
+/** Proves a request comes from apps/client's server: CLIENT_PROXY_SECRET. */
+export const CLIENT_PROXY_KEY_HEADER = "x-client-proxy-key";
+
+/**
+ * Timing-safe check of X-Client-Proxy-Key against CLIENT_PROXY_SECRET. A separate
+ * secret from INTERNAL_API_KEY on purpose: a valid X-API-Key skips the rate limit
+ * and passes as internal on allowApiKey routes; this one only vouches for the IP.
+ */
+export function hasValidClientProxyKey(req: Request): boolean {
+  const given = req.headers.get(CLIENT_PROXY_KEY_HEADER);
+  const expected = process.env.CLIENT_PROXY_SECRET;
+  if (!given || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
  * The caller's IP, normalised: a valid IPv4 address, an IPv6 /64 prefix
  * ("2001:db8:1:2::/64"), or "unknown".
  *
- * In production only X-Real-IP is used. Railway's edge sets it to the client's
+ * A request from apps/client's server (valid X-Client-Proxy-Key) counts by the
+ * player's IP in X-Client-IP. Without the key that header is ignored, so players
+ * can't pick their own rate-limit key.
+ *
+ * Otherwise, in production only X-Real-IP is used. Railway's edge sets it to the client's
  * address; X-Forwarded-For can carry entries the client wrote itself, so it's
  * ignored there. Outside production (local runs, other proxies) the last
  * X-Forwarded-For entry is accepted as a fallback.
@@ -75,6 +103,10 @@ export function rateLimitEnabled(): boolean {
  * strings) count as "unknown", so they can't become rate-limit keys.
  */
 export function clientIp(req: Request): string {
+  if (hasValidClientProxyKey(req)) {
+    const forwardedIp = normalizeIp(req.headers.get(CLIENT_IP_HEADER));
+    if (forwardedIp) return forwardedIp;
+  }
   const realIp = normalizeIp(req.headers.get("x-real-ip"));
   if (realIp) return realIp;
   if (process.env.NODE_ENV === "production") return "unknown";
