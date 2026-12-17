@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-07 |
 | **Last updated** | 2026-12-17 |
 | **Last logged commit** | `98c79db` revert-rewards-points-core: referral only within 7 days of Clerk sign-up; at most 20 referrer payouts a day |
-| **Tests** | db 2, redis 40, sports 269, worker 103, core 819, api 519, all passing (2026-12-17, referral window and cap); db 2, redis 40, sports 269, worker 103, core 809, api 514 (2026-12-13, after merging `main` at `107e207`) |
+| **Tests** | db 2, redis 40, sports 269, worker 103, core 819, api 519, all passing (2026-12-17, referral window and cap); running API with real Clerk users 9/9, with the #78 player app 5/5 (2026-12-17); db 2, redis 40, sports 269, worker 103, core 809, api 514 (2026-12-13, after merging `main` at `107e207`) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -347,6 +347,15 @@ Old code (legacy map plus reading the files):
   - `977a796` 2026-12-09 rewards-points-core: architecture and MIGRATION.md - admin rewards, email_reply off, feedback description
 
 ## Verification
+- 2026-12-17, referral window and cap against the running API (`89988ee`): `apps/api` (`next dev`) on a throwaway database migrated and seeded from this branch (referral task switched on there only), 6 real Clerk dev users with temporary sessions (revoked after), 9/9:
+  - a 16-day-old Clerk account with a database row created that minute → 400 `Referral code can only be applied by a new account`, nothing recorded (Clerk's date wins over the row's);
+  - a 2-day-old account → processed, referrer not paid; its onboarding pays the referrer once; applying again → `alreadyProcessed`;
+  - a referrer with 20 referral payouts in the last 24 hours: a new referee is recorded, not paid, with the cap warning in the log (checked twice);
+  - once those payouts are older than 24 hours, the referee's onboarding retry (the repair path) pays the referrer;
+  - Clerk user lookup failing (API restarted with an invalid secret key; sign-in still works through `CLERK_JWT_KEY`) → 503, nothing recorded;
+  - an old account sending its own code gets the window error, not `Invalid or self-referral code` (the window is checked first; harmless).
+- 2026-12-17, with the player app from `rewards-fixes` (#78, `efe98e6`) in front of this API, through the client's routes, 5/5: a new user's cookie code is applied and stored in `referredBy`, cookie cleared; a 16-day-old account is refused by the API and the client clears the cookie; already applied → `alreadyProcessed`, cleared; Clerk failing → 503 passed through, cookie kept; `PATCH /api/user/tracking` saves the cookie's `var1`/`var2` (the browser's body ignored).
+- Found while testing (not from this change): `area` and the referral code share `User.referredBy`, so whichever is saved first wins (a later `area` is dropped; a later referral code replaces an earlier `area`).
 - 2026-12-09, with admin rewards: `pnpm lint` (5 workspaces), `pnpm test` (db 2, redis 38, core 433, api 305) and `pnpm build` pass.
 - Race tests (parallel awards, claims, referral applies) pass; the cooldown one fails without the lock.
 - Not checked against the real player app yet (needs a deployed API).
@@ -355,6 +364,7 @@ Old code (legacy map plus reading the files):
 - Two new users can still refer each other, and fake accounts are new accounts: the window doesn't stop them, only the daily cap (20) limits them. The real fix is SMS phone verification before a referral pays (the phone is not verified). The referral task ships inactive; decide whether to switch it on before that exists.
 - A referee over the daily cap is recorded but never paid; `payReferrerForOnboarding` can pay them later (no admin route calls it yet).
 - `docs/specs/referral-pay-on-onboarding.md` (untracked, in the main checkout) still says a code applied any time after onboarding is paid.
+- `area` (affiliate) and the referral code both use `User.referredBy`: one of the two can be lost. Decide whether `area` needs its own column.
 - Feedback is stored only in the first award's metadata: later submissions, or any while the feedback task is inactive, are dropped (as in laneta-server; product decision).
 - Transient DB errors in an award (`P2034` deadlock, `P2028` transaction wait) answer 500; a failed award writes nothing, so the callers still to come (comments, webhooks) can retry once if needed.
 - `rewards:points_earned` socket event with the worker; PostHog with analytics.
