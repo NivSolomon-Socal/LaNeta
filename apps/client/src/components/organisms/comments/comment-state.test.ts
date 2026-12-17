@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Comment } from '@/services/comments/api'
 import {
   addLoadedReplies,
+  commentsViewer,
   createLikeQueue,
   flipLike,
   mergeReplies,
@@ -132,5 +133,17 @@ describe('new reply on a comment with 3 replies', () => {
     const withLive = [{ ...list[0]!, repliesCount: 5, replies: [...list[0]!.replies!, make('live')] }]
     const loaded = addLoadedReplies(withLive, 'a', [make('live'), make('r5')])
     expect(loaded[0]!.replies!.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'live', 'r5'])
+  })
+})
+
+describe('commentsViewer', () => {
+  it('waits while auth is loading, even if a stale isSignedIn says signed in', () => {
+    expect(commentsViewer({ isLoaded: false })).toBe('wait')
+    expect(commentsViewer({ isLoaded: false, isSignedIn: true })).toBe('wait')
+  })
+
+  it('fetches with the token when signed in, without one when signed out', () => {
+    expect(commentsViewer({ isLoaded: true, isSignedIn: true })).toBe('signed-in')
+    expect(commentsViewer({ isLoaded: true, isSignedIn: false })).toBe('anonymous')
   })
 })

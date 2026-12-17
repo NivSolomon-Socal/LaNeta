@@ -15,7 +15,7 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
-import { addLoadedReplies, createLikeQueue, flipLike, setLiked, updateComment } from './comment-state'
+import { addLoadedReplies, commentsViewer, createLikeQueue, flipLike, setLiked, updateComment } from './comment-state'
 import { shouldLoadMore } from './load-more'
 import { createLatestGuard } from '@/lib/latest-request'
 
@@ -34,7 +34,8 @@ export function CommentSection({
   eventLeague,
   eventDate,
 }: CommentSectionProps) {
-  const { isSignedIn, getToken } = useAuth()
+  const { isLoaded, isSignedIn, getToken } = useAuth()
+  const viewer = commentsViewer({ isLoaded, isSignedIn })
   const { user } = useUser()
   const [comments, setComments] = useState<Comment[]>([])
   const [sort, setSort] = useState<SortMode>('newest')
@@ -58,7 +59,7 @@ export function CommentSection({
         setError('')
         setLoadMoreFailed(false)
 
-        const token = isSignedIn ? await getToken() : null
+        const token = viewer === 'signed-in' ? await getToken() : null
         const data = await getEventComments(eventId, { cursor, sort, limit: 20 }, token)
         if (!isCurrent()) return // a newer sort/event request replaced this one
 
@@ -81,13 +82,13 @@ export function CommentSection({
         }
       }
     },
-    [eventId, sort, isSignedIn, getToken]
+    [eventId, sort, viewer, getToken]
   )
 
-  // Initial fetch + re-fetch on sort change
+  // Initial fetch + re-fetch on sort change, once auth has loaded (see commentsViewer)
   useEffect(() => {
-    fetchComments()
-  }, [fetchComments])
+    if (viewer !== 'wait') fetchComments()
+  }, [viewer, fetchComments])
 
   // Intersection observer for infinite scroll
   useEffect(() => {

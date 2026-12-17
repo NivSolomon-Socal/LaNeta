@@ -88,3 +88,13 @@ export function createLikeQueue() {
     },
   }
 }
+
+/**
+ * Who the comment list is fetched for. While auth is still loading the answer is
+ * "wait": a fetch sent then goes out without a token, so every heart starts
+ * unliked (and a tap in that moment acts on the wrong state) until a refetch.
+ */
+export function commentsViewer(auth: { isLoaded: boolean; isSignedIn?: boolean }): 'wait' | 'anonymous' | 'signed-in' {
+  if (!auth.isLoaded) return 'wait'
+  return auth.isSignedIn ? 'signed-in' : 'anonymous'
+}
