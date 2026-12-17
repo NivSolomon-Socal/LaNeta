@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/admin/users — admins. Same filters, sort, paging and ?format=csv
  * (current page) as laneta-server, over active users only.
- * Not ported yet: the engagement `segment` filter (ignored).
+ * `segment` (active/cooling/dead) filters by email engagement.
  */
 export const GET = withRole(
   ADMIN_ROLES,

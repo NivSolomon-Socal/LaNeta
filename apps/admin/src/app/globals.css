@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* LA NETA Light Theme */
+    --background: 0 0% 98%;
+    --foreground: 240 10% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 10%;
+    --primary: 18 100% 50%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 93%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 93%;
+    --muted-foreground: 240 4% 46%;
+    --accent: 240 5% 93%;
+    --accent-foreground: 240 6% 10%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 18 100% 50%;
+    --radius: 0.5rem;
+    --chart-1: 18 100% 50%;
+    --chart-2: 160 70% 40%;
+    --chart-3: 330 65% 45%;
+    --chart-4: 48 96% 43%;
+    --chart-5: 200 70% 45%;
+    --success: 160 70% 40%;
+    --warning: 48 96% 43%;
+    --sidebar: 240 6% 97%;
+    --sidebar-foreground: 240 6% 30%;
+    --sidebar-border: 240 6% 90%;
+    --sidebar-active-bg: 18 100% 95%;
+    --sidebar-active-text: 18 100% 45%;
+    --sidebar-active-border: 18 100% 85%;
+    --sidebar-hover: 240 5% 93%;
+  }
+
+  .dark {
+    /* LA NETA Dark Theme */
+    --background: 240 6% 4%;
+    --foreground: 0 0% 100%;
+    --card: 240 5% 7%;
+    --card-foreground: 0 0% 100%;
+    --popover: 240 5% 7%;
+    --popover-foreground: 0 0% 100%;
+    --primary: 18 100% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 4% 10%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 240 4% 12%;
+    --muted-foreground: 240 5% 65%;
+    --accent: 240 4% 14%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 4% 16%;
+    --input: 240 4% 16%;
+    --ring: 18 100% 60%;
+    --radius: 0.5rem;
+    --chart-1: 18 100% 60%;
+    --chart-2: 160 70% 55%;
+    --chart-3: 330 65% 55%;
+    --chart-4: 48 96% 53%;
+    --chart-5: 200 70% 50%;
+    --success: 160 70% 55%;
+    --warning: 48 96% 53%;
+    --sidebar: 240 6% 4%;
+    --sidebar-foreground: 240 5% 65%;
+    --sidebar-border: 240 4% 12%;
+    --sidebar-active-bg: 18 100% 60%;
+    --sidebar-active-text: 18 100% 60%;
+    --sidebar-active-border: 18 100% 60%;
+    --sidebar-hover: 240 4% 12%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer utilities {
+  .gradient-text {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(to right, #FF6B35, #CF3E81);
+  }
+}
