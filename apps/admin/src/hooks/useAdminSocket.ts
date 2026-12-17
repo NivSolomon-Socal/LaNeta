@@ -16,10 +16,9 @@ export function useAdminSocket() {
     let mounted = true;
 
     const connect = async () => {
-      const token = await getToken();
-      if (!token || !user?.id || !mounted) return;
+      if (!user?.id || !mounted) return;
 
-      const socket = initSocket(token, user.id);
+      const socket = initSocket(() => getToken(), user.id);
 
       socket.on("connect", () => {
         if (mounted) setIsConnected(true);
