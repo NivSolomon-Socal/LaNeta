@@ -1,6 +1,6 @@
 import { verifyToken } from "@clerk/backend";
 import { withAuditEvents } from "@laneta/core/admin";
-import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
+import { findAuthUserByClerkId, missingOnboardingFields, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
 import { authorizedParties } from "./clerk";
 import { hasValidApiKey } from "./api-key";
@@ -27,6 +27,20 @@ interface AuthOptions {
   allowApiKey?: boolean;
   /** Let Clerk-signed-in users through even if they have no database row yet. */
   allowMissingUser?: boolean;
+  /**
+   * Let users through whose onboarding isn't done or who lack a required field
+   * (missingOnboardingFields). Only for the routes onboarding itself needs
+   * (/user/me, /user/onboarding, /user/tracking) and for admin routes (withRole).
+   * Every other player route answers them 403 "Onboarding incomplete".
+   */
+  allowIncomplete?: boolean;
+}
+
+/** Body of the 403 for a player who must finish onboarding first; the client redirects on it. */
+export const ONBOARDING_INCOMPLETE_ERROR = "Onboarding incomplete";
+
+function onboardingIncomplete(missingFields: string[]): Response {
+  return Response.json({ success: false, error: ONBOARDING_INCOMPLETE_ERROR, missingFields }, { status: 403 });
 }
 
 /** No key to verify tokens with: a server misconfiguration (500), not a bad token (401). */
@@ -69,7 +83,11 @@ async function verifyBearer(req: Request): Promise<string | null | typeof MISCON
 }
 
 
-/** `auth.kind` is "pending" only when `allowMissingUser` is set. */
+/**
+ * `auth.kind` is "pending" only when `allowMissingUser` is set. A signed-in user who
+ * hasn't finished onboarding, or lacks a required field, gets 403 "Onboarding
+ * incomplete" with `missingFields`, unless `allowIncomplete` is set.
+ */
 export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
   return async (req, ctx) => {
     if (options.allowApiKey && hasValidApiKey(req)) {
@@ -85,14 +103,23 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     // A soft-deleted row keeps its Clerk id; a still-valid token must not get back in.
     if (user && user.status !== "ACTIVE") return jsonError(401, "Unauthorized - account deleted");
     if (user?.isBanned) return jsonError(403, "Your account has been suspended");
-    if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
+    if (user) {
+      if (!options.allowIncomplete) {
+        const missingFields = missingOnboardingFields(user);
+        if (missingFields.length > 0) return onboardingIncomplete(missingFields);
+      }
+      return handler(req, { kind: "user", clerkId, user }, ctx);
+    }
 
     if (options.allowMissingUser) return handler(req, { kind: "pending", clerkId, user: null }, ctx);
     return jsonError(401, "Unauthorized - user not found");
   };
 }
 
-/** Requires one of `roles`. Internal API key requests (when allowed) pass as superadmin. */
+/**
+ * Requires one of `roles`. Internal API key requests (when allowed) pass as superadmin.
+ * The onboarding requirement doesn't apply: admins and support staff aren't players.
+ */
 export function withRole(
   roles: readonly Role[],
   handler: AuthedHandler<Extract<AuthContext, { kind: "user" | "internal" }>>,
@@ -106,7 +133,7 @@ export function withRole(
     // audit:action events for the AuditLog rows this request writes go out once it
     // has finished (its transactions committed), and only for a successful response.
     return withAuditEvents(() => handler(req, auth, ctx), (res) => res.ok);
-  }, { allowApiKey: options.allowApiKey });
+  }, { allowApiKey: options.allowApiKey, allowIncomplete: true });
 }
 
 /** Internal-only endpoints: X-API-Key required, no Clerk session accepted. */
