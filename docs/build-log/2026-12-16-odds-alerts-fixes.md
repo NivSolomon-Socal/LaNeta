@@ -7,7 +7,7 @@
 | **PR** | #79 |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `ba87593` odds-alerts-fixes: onboarding saves oddsAlerts and alerts separately |
+| **Last logged commit** | `7fd9037` odds-alerts-fixes: odds emails also need alerts (the email flag) |
 | **Tests** | client 46, core 712 (5 skipped), api 516, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -54,6 +54,7 @@ The profile's "Alertas de cuotas" switch wrote `alerts` in laneta-client-main, w
 - **Why:** The odds-movement email carries one-click unsubscribe headers, but unsubscribe leaves `oddsAlerts` on, so with odds alerts gated on `oddsAlerts` alone an unsubscribed user kept getting odds emails (same in laneta-server). **Asked by:** the user (chose the recommended fix after reviewing the trade-offs).
 - **Changed:** `checkOddsWatchlist` still notifies (socket) on `oddsAlerts` alone, but queues the offline email only when `oddsEmailsEnabled` (`oddsAlerts` and `alerts` not false). Unsubscribe and the email-suppression jobs now stop odds emails; in-app odds alerts continue. Offline users with `alerts` off get no odds alert at all (the socket event isn't stored). Client copy: "Alertas por correo" lists odds emails; "Alertas de cuotas" says emails need "Alertas por correo". MIGRATION.md unsubscribe row updated.
 - **Files:** `packages/core/src/odds-watchlist/check.ts`, `.../check.test.ts`, `apps/client/src/lib/alert-preferences.ts`, `apps/client/src/app/profile/page.tsx`, `apps/client/src/app/onboarding/page.tsx`, `docs/architecture/current-architecture.md`, `MIGRATION.md`
+- **Commits:** `7fd9037` odds-alerts-fixes: odds emails also need alerts (the email flag)
 - **Tests:** core 723 (5 skipped), client 125, worker 116 (32 skipped); `tsc --noEmit` for core and client, `pnpm lint` green (2026-12-17).
 
 ### 2026-12-17: onboarding alerts step splits odds and email alerts (second review of #79)
@@ -112,6 +113,7 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `4cec578` 2026-12-16 odds-alerts-fixes: architecture - client merged in, nothing architectural
 - `aa90ba5` 2026-12-17 odds-alerts-fixes: alerts is the email-alerts flag, not a master switch
 - `ba87593` 2026-12-17 odds-alerts-fixes: onboarding saves oddsAlerts and alerts separately
+- `7fd9037` 2026-12-17 odds-alerts-fixes: odds emails also need alerts (the email flag)
 
 ## Verification
 
