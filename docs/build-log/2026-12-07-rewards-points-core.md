@@ -6,9 +6,9 @@
 | **Branch** | `rewards-points-core` |
 | **PR** | [#32](https://github.com/NivSolomon-Socal/LaNeta/pull/32) → `main` |
 | **Dates** | started 2026-12-07 |
-| **Last updated** | 2026-12-13 |
-| **Last logged commit** | `c015ab5` revert-rewards-points-core: merge main in (comments #57) |
-| **Tests** | db 2, redis 40, sports 269, worker 103, core 809, api 514, all passing (2026-12-13, after merging `main` at `107e207`) |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `98c79db` revert-rewards-points-core: referral only within 7 days of Clerk sign-up; at most 20 referrer payouts a day |
+| **Tests** | db 2, redis 40, sports 269, worker 103, core 819, api 519, all passing (2026-12-17, referral window and cap); db 2, redis 40, sports 269, worker 103, core 809, api 514 (2026-12-13, after merging `main` at `107e207`) |
 | **Depends on** | auth (`withAuth`, `@laneta/core/users`), db-changes (`Decimal(12,2)` points, `User.status`), all on `main`. Independent of every open PR |
 
 ## Why
@@ -69,6 +69,8 @@ Old code (legacy map plus reading the files):
 ### Referrals
 - `getOrCreateReferralCode`: 8 uppercase hex, retries on collisions, parallel first calls return the same code.
 - `applyReferral(newUserId, code)`, one transaction: already applied (`referralAppliedAt`, or laneta-server's `referral:<newUserId>` transaction) → `already_processed`; unknown or own code → `invalid`; `referredBy` (set at signup from Clerk metadata) normalizes to another user's existing code and differs from this one → `mismatch` (a stored code that matches no referral code, or the user's own, isn't enforced, and is kept as stored); else conditional update sets `referralAppliedAt` and `referredBy` (always the normalized applied code, replacing a non-matching stored value, so the payout knows the referrer) and `signupCount + 1`. No time limit. The referrer is awarded (`awardReferrerInTx`, `referral:<newUserId>` dedup, metadata `trigger: "onboarding"`, description "Referral onboarding", only while the referral task is active) once the referee applied a code **and** completed onboarding: `completeOnboarding` calls it inside its own transaction, `applyReferral` calls it when the referee already finished onboarding, and `POST /api/user/onboarding` repeats it (`payReferrerForOnboarding`) when onboarding was already complete. Genius postbacks do not pay referrers. Spec: `docs/specs/referral-pay-on-onboarding.md`.
+- **Window (2026-12-17):** `POST /apply-referral` passes the account's age to `applyReferral` (`accountCreatedAt`): Clerk's sign-up time (`currentClerkUser`), the database row's `createdAt` only when Clerk no longer has the user (a row re-linked to a new Clerk sign-up keeps its old date). More than 7 days (`REFERRAL_WINDOW_MS`, `referralWindowOpen`) → `expired`, nothing recorded; checked after `already_processed`, so a code already applied keeps answering `alreadyProcessed`. Clerk unreachable → 503, the client keeps the code. The signup path doesn't pass it: it only runs when the account row is created.
+- **Daily cap (2026-12-17):** `awardReferrerInTx` takes `pg_advisory_xact_lock(hashtext('referral-cap:<referrerId>'))`, counts the referrer's `earned` referral transactions in the last 24 hours and pays nothing at 20 (`REFERRAL_DAILY_CAP`), with a warning log; the referral stays recorded. The lock is needed: applying a code also updates the code's row, which serializes applies, but onboarding payouts don't touch it (without the lock, 6 parallel onboardings at 18 paid 24).
 - `applySignupReferral(userId)`: applies the `referredBy` code saved at signup through `applyReferral` when there is one and no referral was recorded yet (`no_code` / `already_processed` otherwise). The Clerk webhook calls it on `user.created` (whether or not that call created the row, so a row `/me` created first is covered) and on a `user.updated` that creates the row. Unknown or own code: logged, 200. A database error: 500, so Svix retries; applying is once only, and the signup emails aren't repeated.
 
 ### Genius postbacks (`packages/core/src/rewards/genius.ts`, `apps/api/lib/genius.ts`)
@@ -84,7 +86,7 @@ Old code (legacy map plus reading the files):
 | `GET /my-points` | `data: { totalPoints, transactions[{ id, type, points, description, createdAt, task{type,name} }], total, page, limit, totalPages }` | 500 `Failed to load points` |
 | `GET /progress` | `data: { totalPoints, stations[…], nextStation }` | 500 `Failed to load progress` |
 | `GET /referral` | `data: { code, signupCount, pointsEarned }` | 500 `Failed to load referral` |
-| `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 400 `Referral code does not match the one used at signup`, 500 |
+| `POST /apply-referral` | `data: { processed: true }` or `{ alreadyProcessed: true }` | 400 `Referral code is required`, 400 `Invalid or self-referral code`, 400 `Referral code does not match the one used at signup`, 400 `Referral code can only be applied by a new account` (more than 7 days after the Clerk sign-up), 503 (Clerk unreachable), 500 |
 | `POST /feedback` | `data: { pointsAwarded: true, points, totalPoints }` or `{ pointsAwarded: false, points: 0 }` | 400 at least 10 / at most 2000 characters, 400 rating, 500 |
 | `POST /stations/:id/claim` | `data: UserStation + station` | 400 `Station not unlocked yet`, `Station already <status>`, `Station not available`, 429 after 2 attempts per hour per user, 500 |
 | `POST /social-follow` `{ platform, username }` | `data:` the `pending` claim | 400 `Invalid platform`, `Username is required`, `Username must be at most 100 characters`; 409 `Already claimed for this platform` with `data: { status }`; 500 |
@@ -147,6 +149,14 @@ Old code (legacy map plus reading the files):
 - Error strings for the new social limits, 500 messages for the four social routes, and a separate advisory lock for post submissions (no points are written there) (2026-12-08).
 
 ## Changelog
+
+### 2026-12-17: referral only within 7 days of the Clerk sign-up; at most 20 referrer payouts a day
+- **Why:** with pay-on-onboarding, an established account that never used a code could apply a friend's code and get them paid at once, an abuse path the client's check (#78) didn't cover for direct API calls; and nothing limited payouts from fake accounts (the phone is not verified). **Asked by:** the user, after comparing options with the usual referral-program practice (new accounts only with a short grace period, rewards on a hard-to-fake action, caps, server-side rules): "yes, go ahead with 7 days and 20 per day", using Clerk's date. This reverses the 2026-12-10 "no 7-day window" decision for codes applied later than 7 days after sign-up.
+- **Changed:** before → after: `POST /apply-referral` accepted a code from an account of any age → only within 7 days of the Clerk sign-up (400 `Referral code can only be applied by a new account`; 503 when Clerk can't be reached); a referrer could be paid without limit → at most 20 times in 24 hours (later referees recorded, not paid). The route comment that said the referrer is paid on the first deposit now says onboarding. The signup path is unchanged.
+- **Commits:** `98c79db` revert-rewards-points-core: referral only within 7 days of Clerk sign-up; at most 20 referrer payouts a day
+- **Files:** `packages/core/src/rewards/referrals.ts`, `index.ts`, `referrals.test.ts`, `apps/api/app/api/rewards/apply-referral/route.ts`, `routes.test.ts`, `docs/architecture/current-architecture.md`
+- **Tests:** core 809 → 819 (window: helper, within, after, already applied; cap: 20th paid and 21st not, older than 24h and other tasks don't count, a parallel burst of onboardings stops at 20, onboarding payouts capped), api 514 → 519 (route: within 7 days, Clerk older than 7 days with a new row, Clerk date over an old re-linked row, database fallback, 503 when Clerk fails, already applied after 7 days; the old "accepts a code from an account older than a week" test now expects 400).
+- **Checked:** `pnpm lint` (8 workspaces), `pnpm test` (all workspaces; the timing-sensitive worker `odds-email-gate` test failed once under load and passed on re-run, the worker is unchanged), `pnpm build`. The burst test fails without the lock (24 payouts) and passes with it, 3 runs each.
 
 ### 2026-12-13: admin rewards - audit rows, write rate limit, idempotent bonus, bonus limits
 - **Why:** a review of the 14 admin routes against best practice found four gaps: the audit hook was a no-op, writes had only the general rate limit while the other admin actions use the `sensitive` one, `POST /bonus` could award twice on a double click or retry, and a bonus needed no reason and could be up to 1,000,000 points. **Asked by:** the user ("fix all of the gaps").
@@ -342,7 +352,9 @@ Old code (legacy map plus reading the files):
 - Not checked against the real player app yet (needs a deployed API).
 
 ## Open issues & follow-ups
-- Any user, not only a new one, can apply a referral code once, and two users can refer each other (as in laneta-server; the referral task ships inactive). If it matters: only within N days of signup, or before onboarding is complete.
+- Two new users can still refer each other, and fake accounts are new accounts: the window doesn't stop them, only the daily cap (20) limits them. The real fix is SMS phone verification before a referral pays (the phone is not verified). The referral task ships inactive; decide whether to switch it on before that exists.
+- A referee over the daily cap is recorded but never paid; `payReferrerForOnboarding` can pay them later (no admin route calls it yet).
+- `docs/specs/referral-pay-on-onboarding.md` (untracked, in the main checkout) still says a code applied any time after onboarding is paid.
 - Feedback is stored only in the first award's metadata: later submissions, or any while the feedback task is inactive, are dropped (as in laneta-server; product decision).
 - Transient DB errors in an award (`P2034` deadlock, `P2028` transaction wait) answer 500; a failed award writes nothing, so the callers still to come (comments, webhooks) can retry once if needed.
 - `rewards:points_earned` socket event with the worker; PostHog with analytics.
