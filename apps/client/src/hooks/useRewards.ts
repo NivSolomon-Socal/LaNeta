@@ -99,6 +99,14 @@ export function useRewards() {
         setReferral(null)
         setLoading(false)
       }
+      // A temporary failure, probed again by the availability context: stop loading so the page
+      // shows its error state, not placeholder 0-point rewards or an endless spinner.
+      if (status === 'error') {
+        setProgress(null)
+        setTasks([])
+        setReferral(null)
+        setLoading(false)
+      }
       return
     }
     setLoading(true)

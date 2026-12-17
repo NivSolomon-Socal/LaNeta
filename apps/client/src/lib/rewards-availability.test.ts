@@ -7,13 +7,13 @@ describe('rewardsStatusFromResponse', () => {
     expect(rewardsStatusFromResponse(204)).toBe('available')
   })
 
-  it('only a missing route (404) means unavailable', () => {
+  it('a missing route (404) means unavailable', () => {
     expect(rewardsStatusFromResponse(404)).toBe('unavailable')
   })
 
-  it('a rate limit, server error or network error decides nothing and is retried', () => {
+  it('a rate limit, server error or network error is an error that is retried', () => {
     for (const s of [429, 500, 502, 503, undefined]) {
-      expect(rewardsStatusFromResponse(s)).toBeNull()
+      expect(rewardsStatusFromResponse(s)).toBe('error')
       expect(isTemporaryFailure(s)).toBe(true)
     }
   })
@@ -26,9 +26,9 @@ describe('rewardsStatusFromResponse', () => {
     expect(isTemporaryFailure(404)).toBe(false)
   })
 
-  it('other 4xx answers decide nothing and are not retried', () => {
+  it('other 4xx answers mean unavailable and are not retried', () => {
     for (const s of [400, 405, 410, 422]) {
-      expect(rewardsStatusFromResponse(s)).toBeNull()
+      expect(rewardsStatusFromResponse(s)).toBe('unavailable')
       expect(isTemporaryFailure(s)).toBe(false)
     }
   })
