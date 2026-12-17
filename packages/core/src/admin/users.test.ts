@@ -67,6 +67,8 @@ describe("listUsers", () => {
     const all = await listUsers(q(`search=${t}&sortBy=firstName&sortDir=asc`), db);
     expect(all.users.map((u) => u.firstName)).toEqual(["Ana", "Beto"]);
     expect(all).toMatchObject({ total: 2, page: 1, limit: 20, totalPages: 1 });
+    // The admin app's users list shows each user's avatar.
+    expect(all.users[0]).toHaveProperty("imageUrl");
 
     expect((await listUsers(q(`search=${t}&role=admin,bogus`), db)).users.map((u) => u.id)).toEqual([beto.id]);
     expect((await listUsers(q(`search=${t}&isBanned=no`), db)).users.map((u) => u.id)).toEqual([ana.id]);

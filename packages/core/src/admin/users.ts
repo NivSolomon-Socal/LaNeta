@@ -18,6 +18,7 @@ const LIST_SELECT = {
   email: true,
   firstName: true,
   lastName: true,
+  imageUrl: true,
   role: true,
   isBanned: true,
   signupMethod: true,
