@@ -7,8 +7,8 @@
 | **PR** | none |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `b3ce973` admin-client: architecture - access check states, email templates page, system health for superadmins |
-| **Tests** | admin 47, core 712 (5 skipped), api 531, client 84, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
+| **Last logged commit** | `4c6cc55` admin-client: architecture - nav opens disabled features, API messages in toasts, socket after access check |
+| **Tests** | admin 48, core 712 (5 skipped), api 531, client 84, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
 | **Depends on** | the admin API (#68, merged); the client step's local setup (`docs/local-dev.md`) |
 | **Stacked on** | `client` (#75), at the user's request; `client` with #76 was merged in on 2026-12-17 |
 
@@ -100,6 +100,21 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
 
 ## Changelog
 
+### 2026-12-17: review fixes, open navigation, PR into `client`
+- **Why:** a code review of the branch found one bug and four small issues; the user then asked to open the disabled pages from the menu, make every menu entry look the same, and mention Chatbase on the support page. **Asked by:** the user.
+- **Changed:**
+  - Command palette: the search could show results of an older query (the debounce timer and in-flight request were never cancelled). Fixed.
+  - The admin socket opened for any signed-in user before the access check; it now opens only for a verified admin, and `isConnected` resets on cleanup.
+  - The socket URL falls back to the worker port (4100), not the API port.
+  - Error toasts show the API's message for a 4xx, a wait hint for a 429, or the reason a feature is off (`errorMessage`); a 5xx body is never shown.
+  - Sidebar and Cmd+K entries for disabled features are real links (`FeatureLink navigable`), so Rewards, Reports, Campaigns and Support open, inert under their reason line. Entries are no longer dimmed.
+  - The support reason now says it will be replaced by Chatbase.
+  - Corrected the stale `segment` note on `GET /api/admin/users`.
+  - Merged `client` (with #77) into the branch, and removed 14 unrelated docs files that the merge had added; they went to the `docs` branch.
+- **Commits:** `bee53e1`, `abe74a3`, `253de85`, `4c6cc55`.
+- **Tests:** admin 48 passed, `tsc --noEmit` clean, full repo `pnpm turbo run lint test` 18/18.
+- **Checked:** the app was started locally (API, worker, admin) and the Clerk keys were fixed; a signed-in click-through is still open.
+
 ### 2026-12-17: fixes from a full check
 - **Why:** the user asked for a comprehensive check and then for all its findings to be fixed. **Asked by:** the user.
 - **Changed:**
@@ -185,4 +200,4 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
   - `/campaigns` opened directly renders inert, with no request in the network tab
 - Left as is (cosmetic): the audit-log action filter lists laneta-server's actions (new ones like `user.ban`, `comment.removed`, `email_template.*` show as raw strings); the hot-games scheduler card reads `accumulationConfig`, which the API now returns as `scheduler.accumulation` (hidden, not broken); the user detail lists at most 100 watched items; `watchlist` is an enabled feature no page uses (as in the old app).
 - When #71, #64 or #63 lands in this branch, turn on the feature's flag and adapt its page to the new API (the test will fail as a reminder).
-- `client` (#75) must merge into `main` before this branch can have a PR.
+- Merge order: this PR targets `client`; `client` (#75) must merge into `main` before this work reaches `main`.
