@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback, Re
 import { io, Socket } from 'socket.io-client'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
-import { buildSocketAuth } from '@/lib/socket-auth'
+import { buildSocketAuth, retryRefusedConnections } from '@/lib/socket-auth'
 import { loadUserNotifications, removeLegacyNotifications, saveUserNotifications } from '@/lib/notification-storage'
 
 export interface Notification {
@@ -78,6 +78,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     if (!isSignedIn || !user?.clerkId) return
 
     let s: Socket | null = null
+    let stopRetry: (() => void) | null = null
     let cancelled = false
 
     const connect = async () => {
@@ -89,6 +90,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         auth: buildSocketAuth(() => getTokenRef.current(), user.clerkId),
       })
 
+      stopRetry = retryRefusedConnections(s)
       s.on('connect', () => setIsConnected(true))
       s.on('disconnect', () => setIsConnected(false))
 
@@ -112,6 +114,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true
+      stopRetry?.()
       s?.disconnect()
       setSocket(null)
       setIsConnected(false)
