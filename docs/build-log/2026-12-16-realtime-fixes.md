@@ -67,6 +67,7 @@ Two gaps found in the client review, each checked in the code before the fix:
 - **Tests:** client 94 → 112 (`tracking-params.test.ts` 15: redirect target, 1-year `Set-Cookie` on a real `NextResponse` for a root request, no cookie without params, cookie read/write, localStorage-then-cookie, blocked localStorage; `app/page.test.ts` 3).
 - **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`. Not checked in a browser: the proxy's `clerkMiddleware` wrapper itself isn't unit tested (the cookie helper it calls is, on a real `NextResponse`).
 - **Not changed:** `CaptureRefCode.tsx` (also edited on `rewards-fixes` #78).
+- **Browser check (2026-12-17, no code change):** Chrome against the local client and API with Clerk dev: the root link lands on `/sign-in` with the params, 3 cookies expiring in 365 days, values in `localStorage`; no params → plain `/sign-in`, no cookies. A new sign-up (email + code `424242`) and a sign-in of an existing Clerk user without a database row both sent `PATCH /api/user/tracking` (200) and the row got `network = caliente`, `clickId = abc123`, `referredBy = REF9`. Test users deleted from Clerk afterwards.
 
 ### 2026-12-17: latest `client` merged in (after #76)
 - **Why:** bring the branch up to date with `client` after #76 merged. **Changed:** nothing in this branch's own behaviour.
@@ -119,12 +120,11 @@ Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 
 ## Verification
 
-Client: tsc clean, 112 tests pass (2026-12-17, after the affiliate fix). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
+Client: tsc clean, 112 tests pass (2026-12-17, after the affiliate fix). Affiliate fix checked in Chrome with Clerk, sign-up and sign-in (2026-12-17, see Changelog). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
 
 ## Open issues & follow-ups
 
 - Not checked in a browser with Clerk: switching users on one browser; a reconnect after the token expired (block the network for over 60s, then restore it). The reconnect logic itself was checked against a real socket.io server.
 - Sign-out hides the list; the user's own stored list stays in `localStorage` under their key (readable in dev tools on that browser), by design.
 - Notifications saved by older builds under the shared key are lost (deleted on first load).
-- Not checked in a browser: open `/?var1=caliente&var2=abc123`, land on `/sign-in?var1=…&var2=…`, see the `laneta_var1`/`laneta_var2` cookies (1 year) and the values in `localStorage`; after sign-up the user's `network`/`clickId` are saved.
 - PR #77 targets `client`.
