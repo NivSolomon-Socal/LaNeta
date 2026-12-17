@@ -5,8 +5,10 @@ import { jsonError, readJson, validationError } from "@/lib/http";
 export const dynamic = "force-dynamic";
 
 /**
- * PATCH /api/user/tracking — first-touch affiliate attribution. Saves clickId,
- * network and area (stored as referredBy), each only while it's still empty.
+ * PATCH /api/user/tracking — first-touch affiliate attribution. Saves clickId and
+ * network together, only while the user has neither (one partner, never two mixed),
+ * and area (stored as referredBy) only while it's empty. laneta-server answered
+ * "Tracking already set" only when both were set and filled the other one.
  *
  * Not ported yet:
  * - PostHog "affiliate_tracking_saved" (moves with analytics).
@@ -27,7 +29,7 @@ export const PATCH = withAuth(
     const validation = validateTracking(parsed.body);
     if (!validation.ok) return validationError(validation.details);
 
-    if (auth.user.clickId && auth.user.network) {
+    if (auth.user.clickId || auth.user.network) {
       return Response.json({ success: true, message: "Tracking already set" });
     }
 
