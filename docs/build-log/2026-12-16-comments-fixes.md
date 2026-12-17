@@ -7,8 +7,8 @@
 | **PR** | [#82](https://github.com/NivSolomon-Socal/LaNeta/pull/82) → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `9e3b0ad` Client fixes: keep the replies preview cursor, serialize like calls |
-| **Tests** | client 103 (2026-12-17); api and core comment tests were added with gap 20 and not re-run for this entry |
+| **Last logged commit** | `22cbaa7` comments-fixes: wait for Clerk before the first comments fetch |
+| **Tests** | client 144 (2026-12-17); api and core comment tests were added with gap 20 and not re-run for this entry |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -20,7 +20,7 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 
 1. After a failed page load, no automatic retry; the user retries with a button.
 2. Every held reply is shown, and likes and deletes on a reply reach the screen; loading more replies never skips or repeats one.
-3. A comment's heart starts right (`isLiked` from the API) and ends right (the answer to the latest tap wins over the optimistic flips, even when the user taps quickly).
+3. A comment's heart starts right (`isLiked` from the API, fetched only once auth has loaded) and ends right (the answer to the latest tap wins over the optimistic flips, even when the user taps quickly).
 4. A comment fetch that a sort or event change replaced never shows.
 5. The shared comment page takes team names the way the rest of the client does.
 
@@ -44,6 +44,7 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 
 - **Load-more** (`load-more.ts`): `shouldLoadMore` is false after a failed load; `CommentSection` shows "Reintentar" (`loadMoreFailed`).
 - **Replies** (`comment-state.ts`): replies live in the parent's `replies`; `addLoadedReplies` and `mergeReplies` skip held ids; "Ver más" continues after the last loaded page, or before any load after the preview's last reply as the server sent it (`previewCursor`, read once on `CommentItem`'s first render; `repliesCursor` picks between them), never after a live or own reply, and not moved by a deleted preview reply (deletes are soft, so its id still works as a cursor). `CommentItem` shows all of them and asks `CommentSection` (`onLoadReplies`) to load.
+- **Auth before the first fetch**: `commentsViewer` says `wait` while Clerk loads, then `signed-in` or `anonymous`; `CommentSection` fetches only after `wait`, so the first list already carries `isLiked`.
 - **Likes**: `flipLike` for the optimistic update, `setLiked` to follow the server's `{ liked }`; `updateComment` reaches replies. `createLikeQueue` sends the like calls for one comment one at a time in tap order, and only the latest tap's answer is applied, so answers arriving out of order can't leave the heart wrong.
 - **Outdated fetches** (`src/lib/latest-request.ts`, `createLatestGuard`): every `fetchComments` starts a request; its result, error and `loading` / `loadingMore` reset are ignored when a newer request exists, so a sort change wins over a slower earlier fetch and over a pending load-more. Same file, byte for byte, as in `sports-feed-fixes`.
 - **Shared page** (`app/comment/[id]/page.tsx`): teams from `teamsFromName(eventName)` when the market has none.
@@ -54,6 +55,22 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 - The latest-request guard is copied from `sports-feed-fixes` (identical content) so either branch can merge first (2026-12-16).
 
 ## Changelog
+
+### 2026-12-17: wait for Clerk before the first comments fetch
+- **Why:** a browser run of #82 showed that after a reload every heart started unliked for about a second: the first fetch went out before Clerk loaded, without a token, and only a refetch brought `isLiked`. A tap in that moment acted on the wrong state. **Asked by:** the user ("fix it and push").
+- **Changed:** `commentsViewer({ isLoaded, isSignedIn })` returns `wait` / `anonymous` / `signed-in`; the initial fetch waits until auth has loaded.
+- **Commits:** `22cbaa7` comments-fixes: wait for Clerk before the first comments fetch
+- **Files:** `apps/client/src/components/organisms/comments/comment-state.ts`, `comment-state.test.ts`, `CommentSection.tsx`
+- **Tests:** client 144 passed (new `commentsViewer` cases).
+- **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`; in the browser (Playwright, test user `test2+clerk_test`), a liked comment shows a red heart on first paint and every comments request carries the token (before: first requests without a token, heart unliked until a refetch). Signed-out visitors are sent to `/sign-in` from the event page, so that path is covered by the unit test only.
+
+### 2026-12-17: browser run of the review fixes
+- **Checked:** in the browser (Playwright, test user, seeded comments in the local DB): own reply + deleted preview reply, then "Ver más" continued after r3 and loaded the hidden replies, and the button went away; a double and a triple tap with the first like answer held back 1.5 s were sent in order and ended matching the database. No code change.
+
+### 2026-12-17: latest `client` merged in (after #77)
+- **Why:** bring the branch up to date after `realtime-fixes` (#77) merged into `client`. **Asked by:** the user (merged by them).
+- **Changed:** nothing in this branch's own behaviour.
+- **Commits:** `71dff3f` Merge client into comments-fixes (after #77)
 
 ### 2026-12-17: review fixes for "Ver más" cursor and quick like taps
 - **Why:** code review of #82 found two bugs. (1) Before any page loaded, the replies cursor was position 3 of the current list; after a preview reply was deleted and an own or live reply added, that slot held a newer reply, so the hidden replies never loaded and the button repeated an empty request. (2) Each like answer was applied as it arrived, so on a double tap the answer that arrived last decided the heart even if the server handled it first. **Asked by:** the user ("fix both on the branch").
@@ -120,10 +137,13 @@ Commits (oldest first):
 - `2496044` 2026-12-16 comments-fixes: build log - client merged in
 - `8e4c8f6` 2026-12-17 Merge client into comments-fixes (after #76)
 - `9e3b0ad` 2026-12-17 Client fixes: keep the replies preview cursor, serialize like calls
+- `ea5d6fb` 2026-12-17 comments-fixes: build log and architecture - review fixes for replies cursor and like taps
+- `71dff3f` 2026-12-17 Merge client into comments-fixes (after #77)
+- `22cbaa7` 2026-12-17 comments-fixes: wait for Clerk before the first comments fetch
 
 ## Verification
 
-`tsc --noEmit` and `pnpm test` in `apps/client`: 103 tests pass (2026-12-17). The api and core comment tests need the test database and were not run for this entry. Not run in a browser.
+`tsc --noEmit` and `pnpm test` in `apps/client`: 144 tests pass (2026-12-17). Full `/verify` at `ea5d6fb` (2026-12-17): type-check, build, and core 713 / api 533 / client 103 / sports 269 / redis 40 / db 2 pass; one worker timing test (`odds-email-gate.test.ts`) failed once in the parallel run and passed 3 of 3 alone (not touched by this branch). Browser runs: see the 2026-12-17 Changelog entries.
 
 ## Open issues & follow-ups
 
