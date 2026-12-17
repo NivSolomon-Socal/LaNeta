@@ -340,7 +340,8 @@ export interface AuditLogEntry {
   details: Record<string, unknown> | null;
   ipAddress: string | null;
   createdAt: string;
-  admin: { email: string; firstName: string; lastName: string };
+  /** Null for the internal API key and for a deleted admin. */
+  admin: { email: string; firstName: string; lastName: string } | null;
 }
 
 export interface DailyStatsSnapshot {

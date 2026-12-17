@@ -121,7 +121,7 @@ export default function AuditLogPage() {
                       <TableRow key={log.id} className="cursor-pointer hover:bg-muted/50" onClick={() => setSelected(log)}>
                         <TableCell className="text-sm text-muted-foreground whitespace-nowrap">{formatDate(log.createdAt)}</TableCell>
                         <TableCell className="text-sm">
-                          <span className="font-medium">{log.admin.firstName} {log.admin.lastName}</span>
+                          <span className="font-medium">{log.admin ? `${log.admin.firstName} ${log.admin.lastName}` : "API key or deleted admin"}</span>
                         </TableCell>
                         <TableCell>
                           <Badge className={actionInfo?.color || "bg-gray-100 text-gray-700"} variant="secondary">
@@ -184,8 +184,8 @@ export default function AuditLogPage() {
                   <Separator />
                   <div>
                     <p className="text-xs font-medium text-muted-foreground mb-1">Admin</p>
-                    <p className="text-sm font-medium">{selected.admin.firstName} {selected.admin.lastName}</p>
-                    <p className="text-xs text-muted-foreground">{selected.admin.email}</p>
+                    <p className="text-sm font-medium">{selected.admin ? `${selected.admin.firstName} ${selected.admin.lastName}` : "API key or deleted admin"}</p>
+                    {selected.admin && <p className="text-xs text-muted-foreground">{selected.admin.email}</p>}
                   </div>
                   <Separator />
                   <div>

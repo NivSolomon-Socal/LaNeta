@@ -66,7 +66,7 @@ export default function UserDetailPage() {
     queryFn: async () => {
       const token = await getToken();
       const res = await adminApi.getUser(token!, id);
-      return res.data as User & { segment: string; emailLogs: EmailLog[] };
+      return res.data as User & { segment: string | null; emailLogs: EmailLog[] };
     },
   });
 
