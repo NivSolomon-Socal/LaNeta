@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { Server, Database, HardDrive, Clock, Mail, Wifi } from "lucide-react";
 import type { SystemHealth } from "@/types";
+import { isForbidden } from "@/lib/http-errors";
 
 function formatUptime(seconds: number): string {
   const d = Math.floor(seconds / 86400);
@@ -29,13 +30,15 @@ function formatBytes(bytes: number): string {
 export default function SystemPage() {
   const { getToken } = useAuth();
 
-  const { data: health, isLoading } = useQuery({
+  const { data: health, isLoading, error } = useQuery({
     queryKey: ["system-health"],
     queryFn: async () => {
       const token = await getToken();
       return (await adminApi.getSystemHealth(token!)).data as SystemHealth;
     },
     refetchInterval: 15000,
+    // A 403 (System Health is superadmin only) won't change by retrying.
+    retry: (count, err) => !isForbidden(err) && count < 3,
   });
 
   if (isLoading) {
@@ -49,7 +52,20 @@ export default function SystemPage() {
     );
   }
 
-  if (!health) return null;
+  if (!health) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl md:text-3xl font-bold">System Health</h1>
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {isForbidden(error)
+              ? "System Health is available to superadmins only."
+              : "Couldn't load system health. It will retry automatically."}
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   const heapPercent = health.server.memory.heapTotal > 0
     ? (health.server.memory.heapUsed / health.server.memory.heapTotal) * 100

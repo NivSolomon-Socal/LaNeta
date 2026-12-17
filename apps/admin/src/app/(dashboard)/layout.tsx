@@ -6,6 +6,7 @@ import Header from "@/components/dashboard/Header";
 import { useAdminSocket } from "@/hooks/useAdminSocket";
 import { useAdminVerify } from "@/hooks/useAdminVerify";
 import { Toaster } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
 
 export default function DashboardLayout({
   children,
@@ -13,10 +14,10 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const { isConnected } = useAdminSocket();
-  const { verified, loading } = useAdminVerify();
+  const { status, retry } = useAdminVerify();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  if (loading) {
+  if (status === "loading") {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
@@ -24,7 +25,22 @@ export default function DashboardLayout({
     );
   }
 
-  if (!verified) {
+  if (status === "error") {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center space-y-4 max-w-md px-6">
+          <h1 className="text-2xl font-bold">Can&apos;t reach the API</h1>
+          <p className="text-muted-foreground">
+            The admin API didn&apos;t answer, so your access couldn&apos;t be checked.
+            Check that the API is running and try again.
+          </p>
+          <Button onClick={retry}>Try again</Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === "denied") {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="text-center space-y-4 max-w-md px-6">

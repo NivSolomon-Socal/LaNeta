@@ -440,7 +440,7 @@ export default function UserDetailPage() {
                           </div>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">{ref.email}</TableCell>
-                        <TableCell className="text-sm text-right font-mono text-green-600">+{ref.points}</TableCell>
+                        <TableCell className="text-sm text-right font-mono text-green-600">{ref.points != null ? `+${ref.points}` : <span className="text-muted-foreground">—</span>}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{formatDate(ref.referredAt)}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{formatDate(ref.createdAt)}</TableCell>
                       </TableRow>

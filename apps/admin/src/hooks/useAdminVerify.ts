@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { adminApi } from "@/lib/api";
+import { isAccessDenied } from "@/lib/http-errors";
 
 /**
- * Verify the current user has admin access by calling the server.
- * Returns { verified, loading } — if the server returns 403, verified is false.
+ * Whether the signed-in user may use the admin, asked of the API (GET /api/admin/stats).
+ * - verified: the API answered.
+ * - denied: the API refused (401/403), or there is no session token.
+ * - error: no usable answer (API down, network, CORS, 429, 5xx); `retry` asks again.
  */
+export type AdminVerifyStatus = "loading" | "verified" | "denied" | "error";
+
 export function useAdminVerify() {
   const { getToken } = useAuth();
-  const [state, setState] = useState<{ verified: boolean; loading: boolean }>({
-    verified: false,
-    loading: true,
-  });
+  const [status, setStatus] = useState<AdminVerifyStatus>("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -22,19 +25,26 @@ export function useAdminVerify() {
       try {
         const token = await getToken();
         if (!token) {
-          if (!cancelled) setState({ verified: false, loading: false });
+          if (!cancelled) setStatus("denied");
           return;
         }
         await adminApi.getStats(token);
-        if (!cancelled) setState({ verified: true, loading: false });
-      } catch (err: any) {
-        if (!cancelled) setState({ verified: false, loading: false });
+        if (!cancelled) setStatus("verified");
+      } catch (err) {
+        if (!cancelled) setStatus(isAccessDenied(err) ? "denied" : "error");
       }
     }
 
     verify();
-    return () => { cancelled = true; };
-  }, [getToken]);
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, attempt]);
 
-  return state;
+  const retry = useCallback(() => {
+    setStatus("loading");
+    setAttempt((n) => n + 1);
+  }, []);
+
+  return { status, retry };
 }
