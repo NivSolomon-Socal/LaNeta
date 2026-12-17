@@ -71,6 +71,20 @@ export function useRewards() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const hasLoadedRef = useRef(false)
+  const userId = user?.id ?? null
+  const userIdRef = useRef(userId)
+
+  // A different account signed in: drop the previous user's data and show the loader again
+  useEffect(() => {
+    if (userIdRef.current === userId) return
+    userIdRef.current = userId
+    hasLoadedRef.current = false
+    setProgress(null)
+    setTasks([])
+    setReferral(null)
+    setError(null)
+    setLoading(true)
+  }, [userId])
 
   const fetchWithAuth = useCallback(async (url: string, options?: RequestInit) => {
     const token = await getToken()
@@ -105,20 +119,25 @@ export function useRewards() {
     // Loading state only on the first load; focus/refresh refetches keep the page in place
     if (!hasLoadedRef.current) setLoading(true)
     setError(null)
+    const requestUserId = user.id
+    const isSameUser = () => userIdRef.current === requestUserId
     try {
       const [progressRes, tasksRes, referralRes] = await Promise.all([
         fetchWithAuth('/api/rewards/progress'),
         fetchWithAuth('/api/rewards/tasks'),
         fetchWithAuth('/api/rewards/referral'),
       ])
+      // Ignore a response that finished after the account changed
+      if (!isSameUser()) return
       setProgress(progressRes.data)
       setTasks(tasksRes.data)
       setReferral(referralRes.data)
       hasLoadedRef.current = true
     } catch (err: any) {
+      if (!isSameUser()) return
       setError(err.message || 'Failed to load rewards')
     } finally {
-      setLoading(false)
+      if (isSameUser()) setLoading(false)
     }
   }, [user, fetchWithAuth, available, status])
 

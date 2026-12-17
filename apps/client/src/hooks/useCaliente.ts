@@ -122,6 +122,8 @@ export function useEventOdds(
     const isCurrent = guardRef.current.start()
     if (!eventId) {
       setMarkets([])
+      setError(null)
+      setLoading(false)
       return
     }
 
