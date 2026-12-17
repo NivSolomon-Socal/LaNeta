@@ -50,6 +50,12 @@ The profile's "Alertas de cuotas" switch wrote `alerts` in laneta-client-main, w
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (build-log index conflict)
+- **Why:** `client` moved on (#76, #77 and #87 merged into it) and PR #79 conflicted with it in the build-log index. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was `docs/build-log/README.md`, where both sides added rows; all rows are kept and this step's row was renumbered after `client`'s.
+- **Commits:** `7406a9b` Merge client into this branch.
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client` after the merge.
+
 ### 2026-12-17: odds emails also need alerts (third review of #79)
 - **Why:** The odds-movement email carries one-click unsubscribe headers, but unsubscribe leaves `oddsAlerts` on, so with odds alerts gated on `oddsAlerts` alone an unsubscribed user kept getting odds emails (same in laneta-server). **Asked by:** the user (chose the recommended fix after reviewing the trade-offs).
 - **Changed:** `checkOddsWatchlist` still notifies (socket) on `oddsAlerts` alone, but queues the offline email only when `oddsEmailsEnabled` (`oddsAlerts` and `alerts` not false). Unsubscribe and the email-suppression jobs now stop odds emails; in-app odds alerts continue. Offline users with `alerts` off get no odds alert at all (the socket event isn't stored). Client copy: "Alertas por correo" lists odds emails; "Alertas de cuotas" says emails need "Alertas por correo". MIGRATION.md unsubscribe row updated.
