@@ -7,8 +7,8 @@
 | **PR** | #80 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `f03b52c` markets-display-fixes: architecture - follow button uses isMain, 400 is not found |
-| **Tests** | client 99 (2026-12-17, after `client` merged in; other workspaces untouched); 2026-12-16: client 58, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last logged commit** | `da62ee8` markets-display-fixes: architecture - hero on the main market, main market needs selections, noindex error page |
+| **Tests** | 2026-12-17 (second review): client 107, sports 270, core 712 (5 skipped), api 531, worker 116 (32 skipped), redis 40, db 2; earlier: client 99 (2026-12-17, after `client` merged in); 2026-12-16: client 58, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -25,8 +25,7 @@ The event page (`/event/[eventId]`) of the migrated client showed wrong or missi
 
 ## Non-goals
 
-- The hero keeps showing `markets[0]` (not changed).
-- No change to the server rule or to `packages/*`.
+- No change to the odds watchlist's rule (packages/core). The only `packages/*` change is the sports service's main mark, aligned with that rule (2026-12-17).
 
 ## Anti-goals
 
@@ -37,8 +36,9 @@ The event page (`/event/[eventId]`) of the migrated client showed wrong or missi
 
 ### Event page (`apps/client/src/app/event/[eventId]`)
 - `page.tsx` + `src/lib/event-markets-fetch.ts` (`loadEventMarkets`): a 404 from the markets route, or a 400 (the API rejects a malformed event id, so a retry can't help), renders the not-found page; any other failure renders a retry message.
-- `event-markets-client.tsx`: the hero is `markets[0]` (`heroMarket`); `listGroups(marketGroups, heroMarketId)` drops only that market from the list, not its group.
-- `marketLabel(market)` (`src/lib/event-markets.ts`) appends the handicap/total line unless the name already has it; used in the hero, the list, and the bet panel.
+- `event-markets-client.tsx`: the hero is `heroMarketOf(markets)`: the main market, else `markets[0]`, so the hero and the follow buttons agree; `listGroups(marketGroups, heroMarketId)` drops only that market from the list, not its group (nothing while searching).
+- `marketLabel(market)` (`src/lib/event-markets.ts`) appends the handicap/total line unless the name already has a number of the same value ("+4.5" = "4.5" = "4.50"; "12.5", "-4.5" and ordinals like "1ª" don't count); used in the hero, the list, and the bet panel. No regex lookbehind: iOS Safari before 16.4 can't parse one.
+- The error page's metadata is robots noindex (the page answers 200); `generateMetadata` fetches with the page's `search`, so Next dedupes the fetch and both see the same answer.
 
 ### One main-market rule (`src/lib/event-markets.ts`)
 Server rule: core `extractSelections` takes the first market with selections whose `mkt_sort` is the sport's type (`MARKET_TYPE_BY_SPORT` in `packages/core/src/odds-watchlist/check.ts`, same table as `mainMarketType` in `packages/sports`), else the first market with selections; the sports service marks the same market `type: "match_result"`.
@@ -48,6 +48,16 @@ Server rule: core `extractSelections` takes the first market with selections who
 - `mainMarket` in `sports-format.ts` (dashboard cards) uses the same neutral `type`.
 
 ## Changelog
+
+### 2026-12-17: second review of #80 (hero = main market, main mark needs selections, line labels, noindex)
+- **Why:** a second review of #80 found: the sports service marked the first main-type market even without selections while the odds watchlist skips to the next with selections (no follow button then); the hero (`markets[0]`, labelled "Mercado Principal") could differ from the followable market; `marketLabel`'s substring check dropped lines ("Total 12.5" has "2.5") or doubled them ("Handicap 4.5" + "+4.5"); the retry page answered 200 and was indexable. The `/code-review` of the fix found ordinals ("1ª") and "2.50" vs "2.5" still mislabelled, and that `generateMetadata` fetched without `search`, so its noindex could disagree with the page. **Asked by:** the user ("yes fix them. test and check your changes. then make code-review").
+- **Changed:** `toNeutralMarkets` (packages/sports): main mark only on a main-type market with selections. Hero: `markets[0]` → `heroMarketOf(markets)` (main market, else first). `marketLabel`: substring → same value among the numbers in the name. Error metadata: robots noindex; `generateMetadata` takes `searchParams`.
+- **Commits:**
+  - `4de5e18` markets-display-fixes: hero and follow button on the same main market, main market needs selections, line labels by value, noindex on the error page
+  - `da62ee8` markets-display-fixes: architecture - hero on the main market, main market needs selections, noindex error page
+- **Files:** `packages/sports/src/odds-feed/neutral.ts`, `.../provider.test.ts`, `apps/client/src/lib/event-markets.ts`, `.../event-markets.test.ts`, `src/app/event/[eventId]/event-markets-client.tsx`, `src/app/event/[eventId]/page.tsx`, `docs/architecture/current-architecture.md`
+- **Tests:** sports 269 → 270 (empty main-type market skipped; fails on the old rule); client 99 → 107 (`heroMarketOf`; `marketLabel`: whole numbers, sign, value, ordinals, non-numeric line).
+- **Checked:** `pnpm lint`, `pnpm test` (all workspaces, before the review fixes), client and sports `tsc --noEmit`, client tests after the review fixes. Confirmed Next 16 caches only 200 fetches, so a failed fetch isn't served from cache on retry. No browser check.
 
 ### 2026-12-17: review of #80 (follow button on the sports service's main mark, 400 is not found)
 - **Why:** review of #80 found that the copied table picked the first main-type market in **display** order while the odds watchlist and the sports service's `match_result` mark take the first in **feed** order, so with two main-type markets the button could sit on a market alerts don't compare (silently: the selection names match); and that a malformed event id (API 400) showed "temporary error, retry", which can't help. The status table still said no PR. **Asked by:** the user ("fix them all on markets-display-fixes").
@@ -94,7 +104,8 @@ Server rule: core `extractSelections` takes the first market with selections who
 | `apps/client/src/app/event/[eventId]/page.tsx` | Server page: loads markets, not-found vs retry |
 | `apps/client/src/app/event/[eventId]/event-markets-client.tsx` | Hero, grouped list, follow button, bet panel |
 | `apps/client/src/lib/event-markets-fetch.ts` | `loadEventMarkets`: 404/400 vs other failures |
-| `apps/client/src/lib/event-markets.ts` | `marketLabel`, `listGroups`, `findMainMarket` (by `isMain`) |
+| `apps/client/src/lib/event-markets.ts` | `marketLabel`, `listGroups`, `findMainMarket` (by `isMain`), `heroMarketOf` |
+| `packages/sports/src/odds-feed/neutral.ts` | `toNeutralMarkets`: main mark on the first main-type market with selections |
 | `apps/client/src/lib/sports-format.ts` | `toEventPageData` keeps the main-market mark as `isMain` |
 
 Commits, oldest first (`git log --no-merges client..HEAD`):
@@ -108,8 +119,12 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `bb761ec` 2026-12-16 markets-display-fixes: architecture - client merged in, nothing architectural
 - `bf74a4f` 2026-12-17 markets-display-fixes: follow button uses the sports service's main-market mark; 400 is not found (gap 10, gap 16)
 - `f03b52c` 2026-12-17 markets-display-fixes: architecture - follow button uses isMain, 400 is not found
+- `4de5e18` 2026-12-17 markets-display-fixes: hero and follow button on the same main market, main market needs selections, line labels by value, noindex on the error page
+- `da62ee8` 2026-12-17 markets-display-fixes: architecture - hero on the main market, main market needs selections, noindex error page
 
 ## Verification
+
+2026-12-17 (second review): `pnpm lint` and `pnpm test` pass: client 104, sports 270, core 712 (5 skipped), api 531, worker 116 (32 skipped), redis 40, db 2; after the `/code-review` fixes, client 107 and client tsc clean.
 
 2026-12-17: client tsc clean, 99 tests pass. Other workspaces untouched.
 
@@ -117,6 +132,5 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 
 ## Open issues & follow-ups
 
-- The sports service marks the first main-type market even when it has no selections, while the odds watchlist skips to the next one with selections; then the event page (which drops markets without selections) shows no follow button. Rare; fix in packages/sports if it shows up.
 - Merging with #83 (`watchlist-ux`, also changes `event-markets-client.tsx` and has its own main-market follow commit): code conflict; resolve it with this branch's `isMain` rule.
-- Whether the feed always lists the main market first (so hero and follow market coincide) was not checked against live data.
+- Vendors served by the external sports service (not the odds feed) get their `match_result` mark from that service; whether it also skips a main market without selections wasn't checked.
