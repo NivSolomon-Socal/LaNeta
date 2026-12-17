@@ -7,8 +7,8 @@
 | **PR** | #78 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `d7420a4` rewards-fixes: architecture - Clerk sign-up time, one referral request, error status |
-| **Tests** | 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last logged commit** | `3a83e9d` rewards-fixes: architecture - landing params kept through the sign-in redirect |
+| **Tests** | 2026-12-17 (landing params): client 121, all workspaces lint and test clean; 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -51,6 +51,16 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 - `src/lib/rewards-missions.ts`: Caliente missions without a label are filtered out of the grid.
 
 ## Changelog
+
+### 2026-12-17: `ref`, `var1`, `var2`, `area` kept through the sign-in redirect
+- **Why:** checked in headless Chrome against `next dev`: `?ref=` was lost on `/` (server redirect to `/sign-in` without the query string) and on every page that needs sign-in (a signed-out visit lands on `/sign-in?redirect_url=<that URL>`; the capture read only top-level params, and new users then go to `/onboarding`, never back to the link). `var1`/`var2` were lost the same way. **Asked by:** the user ("fix the ref; var1/var2 should be included").
+- **Changed:** before → after: `/` keeps its query string on the redirect (`pathWithParams`); the root capture, `CaptureRefCode` and `useQueryParams` read params inside `redirect_url` too (`landingParams`; any host, since behind a proxy Clerk may build it with an internal host; a top-level param wins); `CaptureRefCode` saves `var1`/`var2` as well.
+- **Commits:**
+  - `9ddff93` rewards-fixes: keep ref, var1, var2 and area when a landing page redirects to sign-in (gap 4)
+  - `3a83e9d` rewards-fixes: architecture - landing params kept through the sign-in redirect
+- **Files:** `apps/client/src/app/page.tsx`, `src/lib/capture-params.ts`, `.../capture-params.test.ts`, `src/components/atoms/QueryParamCapture.tsx`, `src/components/atoms/CaptureRefCode.tsx`, `src/hooks/useQueryParams.ts`, `docs/architecture/current-architecture.md`
+- **Tests:** client 110 → 121 (`landingParams` 6, `pathWithParams` 3, tracking params 1, end-to-end capture through `redirect_url` 1).
+- **Checked:** headless Chrome, fresh storage per page, `?ref=ABC123&var1=fb&var2=camp7&area=mx` on `/`, `/dashboard`, `/futbol`, `/event/123`, `/rewards`, `/watchlist`, `/privacy-policy`, `/sign-up`, `/sign-in`: all four values saved on each (before: lost on `/` and every protected page). `pnpm lint`, `pnpm test` (all workspaces; one run had a failed task, two reruns clean, likely the known timing-sensitive tests), client build.
 
 ### 2026-12-17: second review of #78 (repeat link, duplicate request, 404 drop, re-linked accounts, endless spinner)
 - **Why:** a code review of #78 found:
@@ -145,8 +155,13 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `2471a2e` 2026-12-17 rewards-fixes: send one apply-referral at a time; compare with the Clerk sign-up time (gap 4)
 - `0d7ee01` 2026-12-17 rewards-fixes: show an error on /rewards while the API fails, not an endless spinner (gap 15)
 - `d7420a4` 2026-12-17 rewards-fixes: architecture - Clerk sign-up time, one referral request, error status
+- `b9564a0` 2026-12-17 rewards-fixes: build log - second review fixes
+- `9ddff93` 2026-12-17 rewards-fixes: keep ref, var1, var2 and area when a landing page redirects to sign-in (gap 4)
+- `3a83e9d` 2026-12-17 rewards-fixes: architecture - landing params kept through the sign-in redirect
 
 ## Verification
+
+2026-12-17 (landing params): headless Chrome against `next dev`, 9 landing pages signed out: `ref`, `var1`, `var2`, `area` saved on each. `pnpm lint` and `pnpm test` clean in all workspaces (client 121); client builds.
 
 2026-12-17 (second review): `pnpm lint` and `pnpm test` pass in all workspaces (client 110, core 712 with 5 skipped, api 531); `apps/client` builds.
 
@@ -159,4 +174,5 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - Whether the external organic site (`NEXT_PUBLIC_LA_NETA_ORGANIC_URL`) forwards `?ref=` to `/sign-up` is unverified: it is outside the repos. A test click through the real link is needed; the global capture makes the app side independent of the landing page, but not of the site dropping the parameter.
 - The new-account check runs in the browser; when the rewards API is ported, `apply-referral` should also refuse users created before the referral (the legacy `processReferralSignup` doesn't), so the rule doesn't depend on the client.
 - Not checked in a browser: the probe showing "unavailable" with the real proxy, the `/rewards` error state, a referral link opened before sign-up vs. by an existing user.
-- `QueryParamCapture` reads `window.location.search` on first mount only; a client-side navigation to a `?ref=` URL is not captured (`CaptureRefCode` covers sign-in/up).
+- `QueryParamCapture` reads `window.location.search` on first mount only; a client-side navigation to a `?ref=` URL is not captured (`CaptureRefCode` covers sign-in/up, including params inside `redirect_url`).
+- Not checked on Railway: the `redirect_url` Clerk builds behind the proxy (any host is accepted, so only its query string matters).
