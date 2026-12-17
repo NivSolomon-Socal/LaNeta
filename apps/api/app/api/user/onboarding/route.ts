@@ -52,5 +52,5 @@ export const POST = withAuth(
     }
   },
   // A signed-in user whose row doesn't exist yet gets laneta-server's 404, not 401.
-  { allowMissingUser: true },
+  { allowMissingUser: true, allowIncomplete: true },
 );

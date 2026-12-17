@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-15, branch `admin` (with `main` merged in at `107e207`, after `comments` #57; worker job status and manual hot-game runs over Redis, dead users left out of hot-game alerts, at `b1aeecc`; campaigns and saved segments moved to `campaign`).
+**Last updated:** 2026-12-17, branch `realtime-fixes` (stacked on `client`): `apps/client` notifications stored per user, a fresh socket token on every connection attempt, and refused connections retried; affiliate params (`var1`/`var2`/`area`) kept on the app root redirect and saved as 1-year cookies by the proxy; first affiliate click wins, partner kept as one set (client and `PATCH /api/user/tracking`). Before that, 2026-12-17, `onboarding-fixes` (#76) merged into `client`: the client's server routes pass the player's IP to the API (`X-Client-IP` + `CLIENT_PROXY_SECRET`) so each player has their own rate limit; required onboarding fields enforced (`missingFields` on `/me`, 403 "Onboarding incomplete" from `withAuth`), onboarding steps in the URL; `/me` retried on passing failures and no longer fetched per navigation; `/unsubscribe` and the legal pages public. Before that, 2026-12-16, branch `client` (based on `main` at `bf78b08`, after `admin` #68): `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading. Since 2026-12-15 only client fixes with no architectural change (rewards fallback, Google Translate off, nested-button markup).
 
 ## Summary
 
@@ -19,7 +19,8 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` and `comment-moderation` queue consumers; the `hot-game-alerts`, `odds-watchlist` and `digest` (weekly suppression) cron jobs; job status published to Redis and manual runs requested by the admin API | the other jobs themselves (schedulers) |
-| `apps/client`, `apps/admin`, `apps/telegram-bot` | — | all |
+| `apps/client` | The player app from `laneta-client-main` (Next.js 16, React 19, Clerk 7): pages, its own `/api/*` routes that call `apps/api`, Socket.io notifications from `apps/worker`, browser PostHog | the landing pages (`laneta-lp-dev`) as a route group; rewards (waits for the API) |
+| `apps/admin`, `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL, Redis (API cache and rate limits; sports answers; worker socket adapter, presence, cron locks, BullMQ) | — |
@@ -30,6 +31,7 @@ flowchart TB
   subgraph repo[LaNeta · pnpm workspaces + Turborepo · TypeScript]
     subgraph apps
       API[apps/api<br/>Next.js 16 route handlers · :4000<br/>health · user/me · onboarding · watchlist · comments · Clerk + Resend webhooks · sports · top-events · admin<br/>proxy.ts: CORS + rate limit /api/*]
+      CLIENT[apps/client<br/>Next.js 16 · React 19 · Clerk 7 · :3000<br/>player app · own /api/* routes call apps/api]
       WORKER[apps/worker<br/>Node · Socket.io · :4100<br/>Clerk-verified · presence · /health<br/>cron runner · BullMQ consumers<br/>hot-game alerts Mon/Thu 09:00]
     end
     subgraph packages
@@ -41,7 +43,7 @@ flowchart TB
     end
   end
 
-  FE[Frontends<br/>still the old apps] -- REST · Clerk Bearer --> API
+  CLIENT -- REST · Clerk Bearer --> API
   ADMINFE[Admin back office<br/>still the old app] -- REST · Clerk Bearer · admin roles --> API
   CLERK[Clerk] -. signed webhook · Svix .-> API
   API -- verifyToken · users API --> CLERK
@@ -63,7 +65,8 @@ flowchart TB
   WORKER -- verifyToken --> CLERK
   WORKER --> REDISPKG
   CORE --> REDISPKG
-  FE -. Socket.io · Clerk token .-> WORKER
+  CLIENT -. Socket.io · Clerk token .-> WORKER
+  CLIENT -- sign-in --> CLERK
   WORKER -- GET /api/top-events · X-API-Key --> API
   API --> SPORTSPKG
   SPORTSPKG -- HTTPS · X-API-Key · ?vendor= --> SPORTSSVC[La Neta sports service]
@@ -92,8 +95,8 @@ Per-route wrappers on the Node runtime (not edge middleware), replacing the old 
 
 | Wrapper | Behavior |
 |---|---|
-| `withAuth(handler, { allowApiKey?, allowMissingUser? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
-| `withRole(roles, handler, { allowApiKey? })` | `withAuth` + role check (403) |
+| `withAuth(handler, { allowApiKey?, allowMissingUser?, allowIncomplete? })` | Verifies `Authorization: Bearer` with `@clerk/backend` `verifyToken`: locally with `CLERK_JWT_KEY` when set, else through `CLERK_SECRET_KEY`; checks `azp` against `CLERK_AUTHORIZED_PARTIES`. Loads the user through `@laneta/core/users`. 401 for no/invalid token, missing user, or `status !== ACTIVE` (deleted); 403 if banned. **Onboarding:** a user whose onboarding isn't done or who lacks a required field (`missingOnboardingFields`) gets 403 `{ error: "Onboarding incomplete", missingFields }`, unless the route sets `allowIncomplete` (only `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`). Passes an `AuthContext`: `user`, `pending` (signed in, no DB row yet) or `internal` |
+| `withRole(roles, handler, { allowApiKey? })` | `withAuth` + role check (403); the onboarding requirement doesn't apply (admins aren't players) |
 | `withApiKey(handler)` | Internal only: timing-safe `X-API-Key` vs `INTERNAL_API_KEY` |
 
 ### CORS (`lib/cors.ts`, `proxy.ts`)
@@ -111,7 +114,7 @@ As in laneta-server: `ALLOWED_ORIGINS` (comma separated), else its default list 
 
 - `withRateLimit(handler, policy, { key? })` wraps any handler; `key` lets a route count by user (`user:<id>`) instead of IP. Over the limit: `429 { success: false, error, retryAfter }` with `Retry-After`; `X-RateLimit-Limit` / `-Remaining` on every counted response.
 - Counted in Redis (shared by all instances) when `REDIS_URL` is set; in process otherwise, and also while Redis is down, so limits never switch off. `RATE_LIMIT_ENABLED=false` turns them off.
-- **Client IP:** in production only `X-Real-IP` (set by Railway's edge); `X-Forwarded-For` is ignored there because clients can write it. Outside production the last `X-Forwarded-For` entry is a fallback. Only values `net.isIP` accepts count; IPv4-mapped IPv6 counts as IPv4, other IPv6 by /64. Requests without a valid IP share one `ip:unknown` limit in production and aren't counted elsewhere.
+- **Client IP:** a request from `apps/client`'s server routes with a valid `X-Client-Proxy-Key` (timing-safe vs `CLIENT_PROXY_SECRET`) counts by the player's IP in `X-Client-IP`; without the key that header is ignored. Otherwise, in production only `X-Real-IP` (set by Railway's edge); `X-Forwarded-For` is ignored there because clients can write it. Outside production the last `X-Forwarded-For` entry is a fallback. Only values `net.isIP` accepts count; IPv4-mapped IPv6 counts as IPv4, other IPv6 by /64. Requests without a valid IP share one `ip:unknown` limit in production and aren't counted elsewhere.
 - `lib/api-key.ts`: the timing-safe `X-API-Key` check, shared by `withApiKey` and the proxy.
 
 Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server so the existing frontends keep working. `lib/clerk.ts` maps Clerk users to `@laneta/core/users` inputs; the Clerk webhook reads each user's current data from Clerk (`currentClerkUser`) instead of the event payload, so delivery order doesn't matter. Every Clerk API call goes through `withClerkRetry`: up to 3 tries on 429, 5xx or a network failure (200ms, then 1s, or a 429's `Retry-After` up to 2s; longer gives up at once). An optional `deadlineMs` limits the whole call: past it, `ClerkDeadlineError` and no new try (the SDK can't cancel a request already sent); a retry starts only with at least `minTryMs` (default 1s) left.
@@ -121,12 +124,12 @@ Errors use `{ success: false, error }` (`lib/http.ts`), matching the old server 
 | Route | Access | Does | Core |
 |---|---|---|---|
 | `GET /api/health` | Public | `SELECT 1` through Prisma and a Redis `PING`. `200 { status: "ok", db: "ok", redis }` (`redis`: `ok` / `down` / `disabled`, never fails the check) or `503 degraded` when the DB is down | — |
-| `GET /api/user/me` | Signed in | The user's profile (`{ success, user }`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails, waiting at most 3s for them | `users`, `email` |
-| `PATCH /api/user/me` | Signed in; `sensitive` limit per user | Updates any subset of name, phone (`phoneCountry`, can't be removed), time zone, language, brands, amount, minutes, alerts and email preferences in one short transaction; creates a missing preferences row with `promotions` off. A name change goes to Clerk first, through `withClerkRetry` limited to 5s, and the transaction opens only after Clerk accepts it, so no row lock or database connection is held during the Clerk call. Clerk refuses the name (400/422) → 400 with Clerk's message, nothing saved. Clerk fails → 502, nothing saved. Clerk doesn't answer in time → 502, nothing saved in the database; the name may still change through the `user.updated` webhook (retrying is safe). Clerk accepts but the database write fails (rare) → 500; the webhook syncs the name, the other fields aren't saved (retrying is safe). `phoneCountry` without `phoneNumber` is ignored; a lone unknown time zone answers 200 with nothing saved. 404 no user row, 400 `Validation failed` with `details`, 429 over the limit | `profile` |
-| `PATCH /api/user/tracking` | Signed in | First-touch affiliate attribution: `clickId`, `network`, `area` (→ `referredBy`) each set only while empty (NULL or `''`), in one `COALESCE(NULLIF(…))` update | `profile` |
+| `GET /api/user/me` | Signed in, onboarding not required | The user's profile (`{ success, user }`), with `missingFields`: the required onboarding fields without a value, as `/onboarding?step=` names (`time`, `phone`, `alerts`). If the `user.created` webhook hasn't arrived yet, creates the user from Clerk data or links an existing `ACTIVE` row with the same email (409 if that email belongs to another live Clerk account); re-checks the ban after linking. When it creates the user, it sends the signup emails, waiting at most 3s for them | `users`, `email` |
+| `PATCH /api/user/me` | Signed in, onboarding not required; `sensitive` limit per user | Updates any subset of name, phone (`phoneCountry`, can't be removed), time zone, language, brands, amount, minutes, alerts and email preferences in one short transaction; creates a missing preferences row with `promotions` off. A name change goes to Clerk first, through `withClerkRetry` limited to 5s, and the transaction opens only after Clerk accepts it, so no row lock or database connection is held during the Clerk call. Clerk refuses the name (400/422) → 400 with Clerk's message, nothing saved. Clerk fails → 502, nothing saved. Clerk doesn't answer in time → 502, nothing saved in the database; the name may still change through the `user.updated` webhook (retrying is safe). Clerk accepts but the database write fails (rare) → 500; the webhook syncs the name, the other fields aren't saved (retrying is safe). `phoneCountry` without `phoneNumber` is ignored; a lone unknown time zone answers 200 with nothing saved. 404 no user row, 400 `Validation failed` with `details`, 429 over the limit | `profile` |
+| `PATCH /api/user/tracking` | Signed in | First-touch affiliate attribution: `clickId` and `network` written together, only while the user has neither (NULL or `''`); `area` (→ `referredBy`) only then and only while empty; one `UPDATE … CASE` on the current row. "Tracking already set" when either is set | `profile` |
 | `POST /api/user/alerts/toggle` | Signed in | Flips `alerts` in one statement (creates the preferences row with alerts off) and returns the new value | `profile` |
 | `GET /api/user/subscription` | Signed in | Subscription status | — |
-| `POST /api/user/onboarding` | Signed in | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
+| `POST /api/user/onboarding` | Signed in, onboarding not required | Saves the onboarding answers with a **required** E.164 phone number and marks onboarding complete, atomically. 404 no user, 400 already completed, 400 `Validation failed` with `details`. `amountToBet` optional, default 100 | `onboarding` |
 | `POST /api/unsubscribe` | Public, signed link token (`UNSUBSCRIBE_SECRET`) | The link in every email's footer (via the client's `/unsubscribe` page). Body `{ uid, token }`; token = laneta-server's hex HMAC-SHA256 of the user id. Turns off `alerts`, `sportsAlerts`, `weeklyDigest`, `promotions` (`oddsAlerts` stays, as before); creates the preferences row if missing. 400 missing / non-string fields or non-JSON body, 403 invalid token, 404 unknown or `DELETED` user, 200 `{ success: true }`, 500 on errors (incl. no secret). General rate limit applies | `email` |
 | `GET /api/watchlist` | Signed in | `{ success, items, finished }`: watched selections whose event hasn't started (soonest first) and ones that started in the last 24h. Older items are deleted in the background. 404 no user | `watchlist` |
 | `POST /api/watchlist` | Signed in | Watch a selection (`eventId, eventName, sportCode, selectionName, currentOdds, targetOdds?, startTime`). 201 `{ success, item }`. Max 10 per user, applied only to new selections and held under concurrency (user row locked); adding again updates odds, `eventName` and `startTime`. 400 with laneta-server's error strings | `watchlist` |
@@ -181,12 +184,31 @@ Deferred: campaigns and saved segments (with their delivery) to `campaign` (#71)
 
 Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`). Comments: the moderation queue and the `comment:*` socket events are wired (worker #34); `awardPoints` (rewards writer) and the PostHog comment events are no-ops in `apps/api/lib/comment-effects.ts` until those are wired; admin comment moderation is not ported.
 
+## apps/client
+
+The player web app, copied from `laneta-client-main` and upgraded. Next.js **16.4.6** (App Router, Turbopack build), React **19.3.1**, `@clerk/nextjs` **7.15.0** (Clerk refuses sign-in from the old Core 2 SDK), Tailwind 3, `socket.io-client` 4.8, `posthog-js`. Port **3000**. `lint` is `tsc --noEmit`, tests are Vitest (`src/**/*.test.ts`).
+
+- **Talks to the server only over HTTP and Socket.io.** No database or Redis access. Pages and the browser call `apps/api` at `NEXT_PUBLIC_CALIENTE_API_URL`; some calls go through the client's own route handlers in `src/app/api/*` (user, onboarding, tracking, alerts, subscription, rewards, sports, top events), which forward the user's Clerk token.
+- **Sign-in:** Clerk components on `/sign-in` and `/sign-up`; `src/proxy.ts` (`clerkMiddleware`) protects every route except those in `src/lib/public-routes.ts`: `/`, sign-in/up, `/onboarding`, `/unsubscribe`, `/privacy-policy`, `/terms-of-use`, `/comment/*`, `/api/top-events`, `/api/submit-offer`. The OG image route `/api/og/comment/:id` is therefore behind sign-in, as in the old client.
+- **Live notifications:** `src/contexts/SocketContext.tsx` connects to `NEXT_PUBLIC_SOCKET_URL`, or to the API URL when it isn't set (on GCP the load balancer routes `/socket.io` to the worker), with the Clerk token in `auth.token`, given as a function (`buildSocketAuth`, `src/lib/socket-auth.ts`): socket.io calls it on every connection attempt, including automatic reconnects, so each one sends a fresh token and a reconnect after the token expired is not refused. socket.io never retries a connection the worker refused (e.g. no token because `getToken()` failed), so `retryRefusedConnections` (same file) reconnects it after 1s, 2s, 4s … up to 30s, until it connects or the user signs out. Listens for `notification`, `rewards:points_earned` and the comment events.
+- **Notification storage:** the notification list is kept per user in `localStorage` under `laneta_notifications:<clerkId>` (`src/lib/notification-storage.ts`, at most 50). The provider records whose list it holds, shows an empty list for a signed-out or different user, and loads the new user's list on sign-in or user change, so one user's notifications are never shown to or saved under another. The shared key of older builds (`laneta_notifications`) is deleted on load.
+- **Affiliate attribution** (`src/lib/tracking-params.ts`): `var1` (network), `var2` (click id) and `area` (referral code) from an inbound link are kept as first-party cookies `laneta_var1|var2|area` for 1 year (`Path=/`, `SameSite=Lax`), set by `src/proxy.ts` on the request that carries them (before any redirect) and by `useQueryParams` in the browser, which also keeps them in `localStorage`. `/` redirects to `/sign-in` with these params kept. **First click wins** (`resolveTracking`): once a partner (`var1`/`var2`) is stored, a later link changes nothing, `var1` + `var2` are kept as one set (never mixed from two links), and `area` fills only while empty. `useQueryParams` and `CaptureRefCode` (sign-in/up) apply the rule and write the result to both localStorage and the cookies; the proxy writes only what the rule adds to the request's cookies. Reads (`useTrackingParams` for outbound affiliate links, `UserContext` for `PATCH /api/user/tracking` after sign-in) take the partner from localStorage when it holds one, else from the cookies.
+- **Analytics:** PostHog in the browser only, through the `/ingest` rewrite to PostHog EU.
+- **Onboarding:** `/onboarding?step=budget|accounts|time|phone|alerts` (`src/lib/onboarding.ts`); the URL follows Next, Back and the step bar, an unknown step opens the first one, and a step can't be opened before an invalid amount or phone number. Modes: a new user goes through all 5 steps (`POST /api/user/onboarding`); an onboarded user missing one required field sees only that step and returns to `next` (same-site paths only); missing two or more, the full flow prefilled with earlier answers; both save with `PATCH /api/user/me`.
+- **Onboarding guard** (`src/contexts/UserContext.tsx`): a signed-in user missing required fields (`missingFields` from `/me`) is redirected by `onboardingRedirect`, except on sign-in/up, `/onboarding`, `/privacy-policy`, `/terms-of-use`, `/unsubscribe`. Protected pages render nothing while `/me` first loads and a retry screen when it fails. `/me` is fetched on sign-in and on `refetch()`, not per navigation (the redirect runs from the loaded user). Passing failures (429, 5xx, network) are retried 3 times (1/2/4 s, or `Retry-After` up to 10 s; `src/lib/user-retry.ts`) before the retry screen; a failed refetch keeps a user already loaded. While signed in, `window.fetch` is wrapped so a 403 "Onboarding incomplete" from any call redirects to the right step.
+- **Onboarding phone:** its own step, before alerts. `src/lib/phone.ts` checks it with `libphonenumber-js` 1.13.17 (`max`, the API's version) and sends E.164 plus `phoneCountry`. Country picker `src/components/molecules/CountryPhonePicker.tsx`: 68 countries by region (all of South America), SVG flags from `country-flag-icons` (only those 68 imported, `CountryFlag.tsx`), ISO alpha-3 codes, search by code, Spanish name or dial code; a number typed with `+` selects its country.
+- **Sports data:** top events and event markets come in the sports service's format (`GET /api/top-events`, `GET /api/sports/event/:id/markets`); `src/lib/sports-format.ts` turns them into the dashboard's `Event` and the event page's market shapes (selection `id` = `bet_ref` for the bet slip link). The other sports routes still answer in the raw feed shape, which the sport pages read as before.
+- **Rewards without the rewards API:** `RewardsAvailabilityProvider` (`src/contexts/RewardsAvailabilityContext.tsx`) makes one `GET /api/rewards/progress` per session (an "unavailable" answer is remembered 5 minutes in `sessionStorage`). While it fails, `/rewards`, the header pill and the dashboard banner use laneta-server's seed copy (`src/lib/rewards-fallback.ts`: 5 stations, 8 missions, 0 points); links stay clickable; only the write actions are disabled (station claim, social follow, Telegram join, feedback submit) and the saved referral code waits. Once the API answers, the real data is used.
+- **Known gaps with `apps/api`:** `/api/rewards/*` doesn't exist until rewards is on `main` (#63, #64). Details in [old-client-compatibility.md](../old-client-compatibility.md).
+- **Local run:** `pnpm dev` with `apps/api` and `apps/worker`, see [local-dev.md](../local-dev.md).
+
 ## apps/worker
 
 Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `node-cron` **4.6.0**, `bullmq` **5.81.6** (pins `ioredis` 5.11.1, the repo's only copy). Replaces `services/socketService.js` of the old server, the start/stop plumbing of its schedulers and queue workers, its email worker, and the alert half of `topEventsScheduler`; the other jobs are not here yet.
 
 - **Redis connections** (`src/index.ts`): a blocking `@laneta/redis` client (`{ blocking: true }`) for the Socket.io adapter and presence (duplicated for pub/sub), one blocking client per BullMQ consumer, and the shared fail-fast client for cron locks and `@laneta/core/realtime`.
 - **Admin bridge** (`src/status-publisher.ts`, `src/trigger-listener.ts`): the admin API can't read the schedulers in-process as laneta-server did, so the worker writes `cron.status()` and the queue status to Redis key `worker:status` every 15 s (60 s expiry, deleted on shutdown: a dead worker shows as unavailable) and subscribes to `worker:cron:run` on a connection of its own. A request for a job in `MANUAL_JOBS` (`hot-game-alerts` only) that this worker runs goes through `cron.runNow(name, "manual")`, with the runner's usual guards and lock; the status is republished when the run starts and ends. Contract and readers in `@laneta/core/admin-ops` (`worker-status.ts`).
+- **Local env** (`src/env.ts`, `src/load-env.ts`, the first import of `src/index.ts`): loads `apps/worker/.env.local` with `process.loadEnvFile` outside production and tests; values already in the environment win. In production the variables come from the service.
 - **`src/server.ts`** `createWorkerServer(deps)`: HTTP server with `GET /health` and Socket.io at `/socket.io` (`polling` + `websocket`) on the Redis adapter. Dependencies (Redis, token verifier, role lookup) are injected, so tests run it without Clerk or Postgres.
 - **Auth:** the handshake needs `auth.token`; the Clerk user id comes from the verified token (`src/auth.ts`, same key rules as `apps/api`), never from a client-sent `clerkId`. Without a valid token the connection is refused.
 - **Rooms and events:** every socket joins `user:<clerkId>`. Client events: `ping` (→ `pong`), `subscribe:alerts` / `unsubscribe:alerts` (`alerts:sports`), `join:comments` / `leave:comments` (`comments:<eventId>`), `join:admin` (only `admin` and `superadmin` roles, answered with `admin:joined`). Sends `connected` on connect.
@@ -217,7 +239,7 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 
 | Subpath | Contents |
 |---|---|
-| `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, defaults, `EmailInUseError`. Internal: field rules shared by onboarding and profile (phone normalisation against `phoneCountry`, time zone, amount, minutes, email preferences, brand list) |
+| `@laneta/core/users` | `findAuthUserByClerkId`, `createUserFromClerk`, `updateUserFromClerk`, `linkOrCreateUserFromClerk`, `deleteUserByClerkId` (soft delete in one transaction), `formatUserResponse`, `missingOnboardingFields` / `isOnboardingComplete` (all required steps before onboarding; after it, `phone` without a phone number, `time` + `alerts` without a preferences row), defaults, `EmailInUseError`. Internal: field rules shared by onboarding and profile (phone normalisation against `phoneCountry`, time zone, amount, minutes, email preferences, brand list) |
 | `@laneta/core/onboarding` | `validateOnboarding` (zod), `completeOnboarding` |
 | `@laneta/core/profile` | `validateProfileUpdate`, `updateProfile` (one transaction, database writes only), `clerkNameUpdate`, `validateTracking`, `saveTracking`, `toggleAlerts` |
 | `@laneta/core/admin` | Admin users (`listUsers`, `usersCsv`, `getUserDetail`, `changeUserRole`, `setUserBan`, `overrideUserPreferences`, `checkUserDelete`, `softDeleteUser`, `searchUsers`), `getAdminStats`, `listAuditLog` / `auditLogCsv`; audit rows written in the change's transaction. Active users only |
@@ -312,7 +334,8 @@ Every query by email must filter on `status`.
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
 | La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
 | Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
-| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| PostHog | In use in the browser (`apps/client`, `posthog-js`, through `/ingest`) | Page and click events. Server-side events not yet |
+| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -320,11 +343,12 @@ Every query by email must filter on `status`.
 |---|---|---|
 | `DATABASE_URL` | api, db | PostgreSQL |
 | `TEST_DATABASE_URL` | db (tests) | Test database; name must contain `test` |
-| `CLERK_SECRET_KEY` | api, worker | Clerk API; token verification when no JWT key |
+| `CLERK_SECRET_KEY` | api, worker, client | Clerk API; token verification when no JWT key |
 | `CLERK_JWT_KEY` | api, worker | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
 | `ALLOWED_ORIGINS` | api | Browser origins allowed by CORS, comma separated; optional (laneta-server's default list) |
+| `CLIENT_PROXY_SECRET` | api, client (server-side only) | Same value on both. The client's `/api/*` server routes send it (`X-Client-Proxy-Key`) with the player's IP (`X-Client-IP`, from `X-Real-IP`; `src/lib/api-proxy.ts`), and the API rate-limits by that IP. Unset: the API counts the client server's address, one limit for all players |
 | `INTERNAL_API_KEY` | api, worker | `X-API-Key` for internal callers; also skips the general rate limit. The worker sends it to `/api/top-events` and `/api/sports/event/:id/odds` |
 | `API_URL` | worker | The API's (internal) base URL, for `GET /api/top-events` and `GET /api/sports/event/:id/odds`; without it the hot-game alert and odds watchlist jobs aren't scheduled |
 | `ODDS_MOVEMENT_EMAILS` | worker | `on` (default) or `off`: the odds email to offline users. Off: none is sent or kept; online users still get the live event. Another value fails the odds job run |
@@ -345,6 +369,13 @@ Every query by email must filter on `status`.
 | `SPORTS_API_URL`, `SPORTS_API_KEY` | api | La Neta sports service; the key is server-side only. Not needed when every vendor is in `SPORTS_FEED_VENDORS` |
 | `SPORTS_FEED_VENDORS`, `SPORTS_FEED_URL`, `PERPLEXITY_API_KEY` | api | Optional: vendors read from the odds feed directly, its URL, and the key for ranking hot games (without it, the first events by priority) |
 | `SPORTS_VENDORS`, `SPORTS_DEFAULT_VENDOR` | api | Comma-separated vendor ids offered; the default for requests without `?vendor=` |
+| `NEXT_PUBLIC_CALIENTE_API_URL` | client | `apps/api` base URL for REST, and for Socket.io when `NEXT_PUBLIC_SOCKET_URL` isn't set |
+| `NEXT_PUBLIC_SOCKET_URL` | client | Optional: Socket.io address when the worker isn't behind the API URL (local: `http://localhost:4100`) |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | client | Clerk publishable key; needed at build time too |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`, `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | client | Clerk sign-in/up pages and where to go after them |
+| `NEXT_PUBLIC_BASE_URL` | client | The client's own URL (Open Graph images) |
+| `NEXT_PUBLIC_CALIENTE_BASE_URL`, `NEXT_PUBLIC_WINNER_TRACKING_URL`, `NEXT_PUBLIC_LA_NETA_ORGANIC_LINK`, `NEXT_PUBLIC_LA_NETA_ORGANIC_URL` | client | Partner and tracking links |
+| `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` | client | Browser PostHog |
 
 ## Deployment and CI
 
@@ -370,8 +401,9 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 |---|---|
 | `withErrors` | Not started |
 | `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the odds-movement, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous, reports, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters are in `@laneta/sports`, from `sports` #10) |
-| `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` and `comment-moderation` consumers are built; the cron jobs are hot-game alerts, the odds watchlist and the weekly suppression (`digest`), so the old server still runs the other schedulers. The admin API reads the job status and starts manual runs through Redis (`worker:status`, `worker:cron:run`). Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet and no frontend connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
-| `apps/client`, `apps/admin`, `apps/telegram-bot` | Not started; the old frontends and bot are still in use |
+| `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` and `comment-moderation` consumers are built; the cron jobs are hot-game alerts, the odds watchlist and the weekly suppression (`digest`), so the old server still runs the other schedulers. The admin API reads the job status and starts manual runs through Redis (`worker:status`, `worker:cron:run`). Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet; `apps/client` connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
+| `apps/client` | The old player app is in, upgraded to Next 16 / Clerk 7. Not yet: the landing pages as a route group, deploy config |
+| `apps/admin`, `apps/telegram-bot` | Not started; the old admin and bot are still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
 | `DailyStats`, `TelegramDailyStats` models, laneta-server's `dailyStatsSnapshot` job and the admin trends | **Deliberately removed** by the user (2026-12-09) in `remove-daily-stats`: not part of the new system; tables dropped |

@@ -1,0 +1,113 @@
+'use client'
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { useAuth } from '@clerk/nextjs'
+import { useUser } from '@/contexts/UserContext'
+import { REWARDS_UNAVAILABLE_TEXT, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
+
+interface RewardsAvailability {
+  status: RewardsStatus
+  /** True only once the rewards API answered: every rewards call and control waits for it. */
+  available: boolean
+  /** Tooltip / aria text for disabled rewards controls. */
+  unavailableText: string
+}
+
+const RewardsAvailabilityContext = createContext<RewardsAvailability>({
+  status: 'checking',
+  available: false,
+  unavailableText: REWARDS_UNAVAILABLE_TEXT,
+})
+
+/**
+ * One GET /api/rewards/progress, shared by every rewards feature (header
+ * points, banner, menus, /rewards, feedback, referral). While it answers with an error,
+ * those features stay visible but disabled, and make no calls of their own. It turns
+ * itself back on once the rewards API exists: no setting to change.
+ */
+export function RewardsAvailabilityProvider({ children }: { children: ReactNode }) {
+  const { user } = useUser()
+  const { getToken } = useAuth()
+  const [status, setStatus] = useState<RewardsStatus>('checking')
+
+  useEffect(() => {
+    if (!user || status !== 'checking') return
+    // An "unavailable" answer is remembered for a few minutes, so reloads don't call the
+    // missing API again; it is checked again after that, so it turns on soon after the API exists.
+    if (isRecentlyUnavailable()) {
+      setStatus('unavailable')
+      return
+    }
+    let cancelled = false
+    ;(async () => {
+      let httpStatus: number | undefined
+      try {
+        const token = await getToken()
+        if (!token) return
+        const res = await fetch('/api/rewards/progress', { headers: { Authorization: `Bearer ${token}` } })
+        httpStatus = res.status
+      } catch {
+        httpStatus = undefined
+      }
+      const next = rewardsStatusFromResponse(httpStatus)
+      if (next === 'unavailable') rememberUnavailable()
+      if (!cancelled && next) setStatus(next)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [user, getToken, status])
+
+  // A referral code saved at signup (localStorage 'ref'), applied once rewards works.
+  // Kept in localStorage until it succeeds, so it's applied later if the API isn't there yet.
+  useEffect(() => {
+    if (!user || status !== 'available') return
+    const code = localStorage.getItem('ref')
+    if (!code) return
+    ;(async () => {
+      try {
+        const token = await getToken()
+        if (!token) return
+        const res = await fetch('/api/rewards/apply-referral', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ code }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (res.ok && data.success) localStorage.removeItem('ref')
+      } catch {
+        // Kept for the next session.
+      }
+    })()
+  }, [user, status, getToken])
+
+  return (
+    <RewardsAvailabilityContext.Provider
+      value={{ status, available: status === 'available', unavailableText: REWARDS_UNAVAILABLE_TEXT }}
+    >
+      {children}
+    </RewardsAvailabilityContext.Provider>
+  )
+}
+
+export const useRewardsAvailability = () => useContext(RewardsAvailabilityContext)
+
+const UNAVAILABLE_KEY = 'laneta_rewards_unavailable_at'
+const UNAVAILABLE_TTL_MS = 5 * 60 * 1000
+
+function isRecentlyUnavailable(): boolean {
+  try {
+    const at = Number(sessionStorage.getItem(UNAVAILABLE_KEY))
+    return Number.isFinite(at) && at > 0 && Date.now() - at < UNAVAILABLE_TTL_MS
+  } catch {
+    return false
+  }
+}
+
+function rememberUnavailable() {
+  try {
+    sessionStorage.setItem(UNAVAILABLE_KEY, String(Date.now()))
+  } catch {
+    // Storage blocked: the check simply runs on each page load.
+  }
+}

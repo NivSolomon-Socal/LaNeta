@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#050505" rx="76.8"/>
+  <rect x="30.72" y="30.72" width="450.56" height="450.56" fill="none" stroke="url(#g)" stroke-width="20.48" rx="61.44"/>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF6B35"/><stop offset="1" stop-color="#FFD700"/></linearGradient></defs>
+  <text x="50%" y="54%" font-family="system-ui,sans-serif" font-size="143.36" font-weight="900" fill="#FF6B35" text-anchor="middle" dominant-baseline="middle">LN</text>
+</svg>
