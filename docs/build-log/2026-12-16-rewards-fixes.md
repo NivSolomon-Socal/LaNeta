@@ -8,7 +8,7 @@
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
 | **Last logged commit** | `876c437` rewards-fixes: one attribution system - the proxy saves ref, var1, var2 and area as cookies, server routes send them |
-| **Tests** | 2026-12-17 (one attribution system): client 158, client build clean; 2026-12-17 (landing params): client 121, all workspaces lint and test clean; 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Tests** | 2026-12-17 (full check of `57d1273`): all workspaces lint, test and build clean: client 158, api 532, core 713 (5 skipped), sports 269, worker 116 (32 skipped), redis 40, db 2; headless Chrome 15/15; signed-in client routes 7/7; 2026-12-17 (one attribution system): client 158, client build clean; 2026-12-17 (landing params): client 121, all workspaces lint and test clean; 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -179,6 +179,12 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 
 ## Verification
 
+2026-12-17 (full check of `57d1273`, one attribution system):
+- `/verify`: install (lockfile up to date), Prisma generate, `pnpm lint` (9 workspaces), `pnpm test` (client 158, api 532, core 713 with 5 skipped, sports 269, worker 116 with 32 skipped, redis 40, db 2), `pnpm build`: all pass.
+- Headless Chrome (Playwright driving Chrome) against `next dev`, fresh browser per case, 15/15: `/?ref&var1&var2&area&utm_source` lands on `/sign-in` without `utm_source`, sets the 4 cookies, nothing in localStorage; a second partner's link changes nothing and the same `ref` keeps its `savedAt`; a different `ref` replaces it; a signed-out `/futbol?ref…` ends on sign-in with the values saved from `redirect_url`; an older build's localStorage values (`var1`, `var2`, `area`, `ref` with timestamp) are moved into the cookies and deleted; a partner already in the cookies wins over localStorage and a timestamp-less `ref` is dropped; a client-side navigation (`router.push('/terms-of-use?ref=…')`) saves the values; `/sign-up` and `/sign-in` render, and `?ref=` on sign-up is saved.
+- Signed-in client routes with a real Clerk dev user (temporary session via the Backend API, revoked after) and a mock API on port 3099 standing in for the missing rewards route, 7/7: code saved after the account was created → dropped, API not called; saved before the account and API 200 → sent (`{"code":…}` from the cookie; the browser's body ignored), cookie cleared; API 400 → cleared; API 404 and 500 → kept; no code → nothing; `PATCH /api/user/tracking` sends the cookies' `var1`/`var2`/`area`, ignoring the browser's body.
+- Seen, not from this branch: every page throws `a[c] is not a function` from the Microsoft Clarity tag (via Google Tag Manager, `layout.tsx`, unchanged vs `client`).
+
 2026-12-17 (landing params): headless Chrome against `next dev`, 9 landing pages signed out: `ref`, `var1`, `var2`, `area` saved on each. `pnpm lint` and `pnpm test` clean in all workspaces (client 121); client builds.
 
 2026-12-17 (second review): `pnpm lint` and `pnpm test` pass in all workspaces (client 110, core 712 with 5 skipped, api 531); `apps/client` builds.
@@ -191,6 +197,7 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 
 - Whether the external organic site (`NEXT_PUBLIC_LA_NETA_ORGANIC_URL`) forwards `?ref=` to `/sign-up` is unverified: it is outside the repos. A test click through the real link is needed; the global capture makes the app side independent of the landing page, but not of the site dropping the parameter.
 - The new-account check runs in the client's server route (no longer in the browser), but not in the API: anyone calling the API's `apply-referral` directly skips it. When the rewards API is ported (#63/#64), `apply-referral` should refuse users created before the referral (the legacy `processReferralSignup` doesn't).
-- Not checked in a browser: the probe showing "unavailable" with the real proxy, the `/rewards` error state, a referral link opened before sign-up vs. by an existing user.
-- A client-side navigation to a `?ref=` URL goes through the proxy as an RSC request, so it should be saved too; not checked in a browser.
+- Not checked in a browser: the probe showing "unavailable" with the real proxy, the `/rewards` error state, and the signed-in flow where `RewardsAvailabilityProvider` itself triggers apply-referral (the route was checked with a real Clerk user and a mock API, not the real rewards API, which isn't on `client`).
+- The Microsoft Clarity tag throws `a[c] is not a function` on every page (not from this branch; worth checking the Clarity / Tag Manager setup).
+- Checked 2026-12-17: a client-side navigation to a `?ref=` URL goes through the proxy and is saved.
 - Not checked on Railway: the `redirect_url` Clerk builds behind the proxy (any host is accepted, so only its query string matters).
