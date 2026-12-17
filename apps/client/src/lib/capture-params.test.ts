@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   REF_SIGNUP_GRACE_MS,
   REF_TTL_MS,
-  captureParams,
+  captureRef,
   isRefRejected,
   landingParams,
   parseStoredRef,
@@ -23,39 +23,39 @@ function fakeStorage(initial: Record<string, string> = {}) {
 }
 const NOW = 1_800_000_000_000
 
-describe('captureParams', () => {
-  it('saves area as is and ref with a timestamp', () => {
+describe('captureRef', () => {
+  it('saves ref with a timestamp and leaves the affiliate params to captureTracking', () => {
     const s = fakeStorage()
-    expect(captureParams(new URLSearchParams('ref=ABC123&area=mx'), s, NOW)).toEqual(['area', 'ref'])
-    expect(s.data.area).toBe('mx')
+    expect(captureRef(new URLSearchParams('ref=ABC123&area=mx'), s, NOW)).toBe(true)
+    expect(s.data.area).toBeUndefined()
     expect(JSON.parse(s.data.ref!)).toEqual({ code: 'ABC123', savedAt: NOW })
   })
 
   it('saves nothing when the params are absent or empty', () => {
     const s = fakeStorage()
-    expect(captureParams(new URLSearchParams('ref=&x=1'), s, NOW)).toEqual([])
-    expect(captureParams(new URLSearchParams('ref=%20'), s, NOW)).toEqual([])
+    expect(captureRef(new URLSearchParams('ref=&x=1'), s, NOW)).toBe(false)
+    expect(captureRef(new URLSearchParams('ref=%20'), s, NOW)).toBe(false)
     expect(s.data).toEqual({})
   })
 
   it('a newer link replaces the older code', () => {
     const s = fakeStorage()
-    captureParams(new URLSearchParams('ref=OLD'), s, NOW)
-    captureParams(new URLSearchParams('ref=NEW'), s, NOW + 1000)
+    captureRef(new URLSearchParams('ref=OLD'), s, NOW)
+    captureRef(new URLSearchParams('ref=NEW'), s, NOW + 1000)
     expect(readStoredRef(s, NOW + 1000)?.code).toBe('NEW')
   })
 
   it('opening the same code again keeps its first capture time', () => {
     const s = fakeStorage()
-    captureParams(new URLSearchParams('ref=ABC'), s, NOW)
-    captureParams(new URLSearchParams('ref=ABC'), s, NOW + 3 * 24 * 60 * 60 * 1000)
+    captureRef(new URLSearchParams('ref=ABC'), s, NOW)
+    captureRef(new URLSearchParams('ref=ABC'), s, NOW + 3 * 24 * 60 * 60 * 1000)
     expect(JSON.parse(s.data.ref!)).toEqual({ code: 'ABC', savedAt: NOW })
   })
 
   it('the same code captured after the stored one expired gets a new time', () => {
     const s = fakeStorage()
-    captureParams(new URLSearchParams('ref=ABC'), s, NOW)
-    captureParams(new URLSearchParams('ref=ABC'), s, NOW + REF_TTL_MS + 1)
+    captureRef(new URLSearchParams('ref=ABC'), s, NOW)
+    captureRef(new URLSearchParams('ref=ABC'), s, NOW + REF_TTL_MS + 1)
     expect(JSON.parse(s.data.ref!)).toEqual({ code: 'ABC', savedAt: NOW + REF_TTL_MS + 1 })
   })
 })
@@ -129,14 +129,6 @@ describe('isRefRejected', () => {
 
 const ORIGIN = 'https://app.laneta.mx'
 
-describe('captureParams tracking params', () => {
-  it('saves var1, var2 and area as is', () => {
-    const s = fakeStorage()
-    expect(captureParams(new URLSearchParams('var1=fb&var2=camp7&area=mx'), s, NOW)).toEqual(['var1', 'var2', 'area'])
-    expect(s.data).toEqual({ var1: 'fb', var2: 'camp7', area: 'mx' })
-  })
-})
-
 describe('landingParams', () => {
   it('returns the URL params as they are when there is no redirect_url', () => {
     expect(landingParams('?ref=ABC&var1=x', ORIGIN).toString()).toBe('ref=ABC&var1=x')
@@ -172,9 +164,10 @@ describe('landingParams', () => {
   it('end to end: a protected page link saves the code on sign-in', () => {
     const s = fakeStorage()
     const redirect = encodeURIComponent(`${ORIGIN}/futbol?ref=ABC&var1=fb`)
-    captureParams(landingParams(`?redirect_url=${redirect}`, ORIGIN), s, NOW)
+    const params = landingParams(`?redirect_url=${redirect}`, ORIGIN)
+    captureRef(params, s, NOW)
     expect(readStoredRef(s, NOW)?.code).toBe('ABC')
-    expect(s.data.var1).toBe('fb')
+    expect(params.get('var1')).toBe('fb')
   })
 })
 
@@ -187,5 +180,9 @@ describe('pathWithParams', () => {
   })
   it('is the bare path with no params', () => {
     expect(pathWithParams('/sign-in', {})).toBe('/sign-in')
+  })
+
+  it('keeps only the given keys', () => {
+    expect(pathWithParams('/sign-in', { ref: 'ABC', utm_source: 'x', var2: 'c7' }, ['ref', 'var2'])).toBe('/sign-in?ref=ABC&var2=c7')
   })
 })

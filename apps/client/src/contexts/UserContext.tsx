@@ -6,6 +6,7 @@ import { useRouter, usePathname } from 'next/navigation'
 import posthog from 'posthog-js'
 import { isNeverRedirectPath, isOnboardingIncompleteBody, onboardingRedirect } from '@/lib/onboarding'
 import { isTransientFailure, meRetryDelayMs } from '@/lib/user-retry'
+import { getStoredTrackingParam } from '@/lib/tracking-params'
 
 export interface User {
   id: string
@@ -144,11 +145,11 @@ export function UserProvider({ children }: UserProviderProps) {
           })
         }
 
-        // Send tracking params from localStorage if not already saved
+        // Send tracking params (localStorage, else the 1-year cookie) if not already saved
         if (!data.user.clickId && !data.user.network) {
-          const var1 = localStorage.getItem('var1')
-          const var2 = localStorage.getItem('var2')
-          const area = localStorage.getItem('area') // referral code
+          const var1 = getStoredTrackingParam('var1')
+          const var2 = getStoredTrackingParam('var2')
+          const area = getStoredTrackingParam('area') // referral code
           if (var1 || var2 || area) {
             fetch('/api/user/tracking', {
               method: 'PATCH',

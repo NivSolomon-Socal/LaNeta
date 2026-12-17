@@ -76,9 +76,6 @@ export function isRefRejected(status: number): boolean {
   return REF_REJECTED_STATUSES.has(status)
 }
 
-/** Plain query params saved as is: the ad/affiliate tracking values and the market area. */
-export const TRACKED_PARAMS = ['var1', 'var2', 'area'] as const
-
 /**
  * The query params of a landing URL, including those of the page a visitor was going to: a
  * signed-out visit to a page that needs sign-in lands on `/sign-in?redirect_url=<that URL>`
@@ -106,13 +103,16 @@ export function landingParams(search: string, origin: string): URLSearchParams {
 /**
  * A path with the given query params appended, for a server redirect that must keep them
  * (`/?ref=ABC` → `/sign-in?ref=ABC`). Takes Next's `searchParams` (repeated keys as arrays).
+ * With `keys`, only those params are kept.
  */
 export function pathWithParams(
   path: string,
   searchParams: Record<string, string | string[] | undefined>,
+  keys?: readonly string[],
 ): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(searchParams)) {
+    if (keys && !keys.includes(key)) continue
     for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) params.append(key, v)
   }
   const qs = params.toString()
@@ -120,30 +120,21 @@ export function pathWithParams(
 }
 
 /**
- * Saves the `var1`, `var2`, `area` and `ref` query params (pass `landingParams` to include those
- * in `redirect_url`); returns the keys it saved. `ref`
- * is stored with a timestamp (see `serializeRef`); a different code replaces the stored one.
- * Opening the same code again keeps its first capture time, so a new user who taps the invite
- * link again after signing up still counts as brought in by it.
+ * Saves the `ref` query param (pass `landingParams` to include one in `redirect_url`); returns
+ * true when there was one. The affiliate params (var1/var2/area) are saved by `captureTracking`
+ * (src/lib/tracking-params.ts, first click wins). `ref` is stored with a timestamp (see
+ * `serializeRef`); a different code replaces the stored one. Opening the same code again keeps its
+ * first capture time, so a new user who taps the invite link again after signing up still counts
+ * as brought in by it.
  */
-export function captureParams(
+export function captureRef(
   params: { get(key: string): string | null },
   storage: { getItem(key: string): string | null; setItem(key: string, value: string): void },
   now: number = Date.now(),
-): string[] {
-  const saved: string[] = []
-  for (const key of TRACKED_PARAMS) {
-    const value = params.get(key)
-    if (value) {
-      storage.setItem(key, value)
-      saved.push(key)
-    }
-  }
+): boolean {
   const ref = params.get(REF_PARAM)?.trim()
-  if (ref) {
-    const stored = parseStoredRef(storage.getItem(REF_STORAGE_KEY), now)
-    if (stored?.code !== ref) storage.setItem(REF_STORAGE_KEY, serializeRef(ref, now))
-    saved.push(REF_PARAM)
-  }
-  return saved
+  if (!ref) return false
+  const stored = parseStoredRef(storage.getItem(REF_STORAGE_KEY), now)
+  if (stored?.code !== ref) storage.setItem(REF_STORAGE_KEY, serializeRef(ref, now))
+  return true
 }
