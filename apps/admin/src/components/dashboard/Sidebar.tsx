@@ -1,11 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/nextjs";
 import { adminApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { isFeatureEnabled, type FeatureId } from "@/lib/features";
+import { FeatureLink } from "@/components/feature";
 import {
   LayoutDashboard,
   Users,
@@ -25,20 +26,20 @@ import {
   X,
 } from "lucide-react";
 
-const navigation = [
-  { name: "Dashboard", href: "/", icon: LayoutDashboard },
-  { name: "Users", href: "/users", icon: Users },
-  { name: "Emails", href: "/emails", icon: Mail },
-  { name: "Campaigns", href: "/campaigns", icon: Send },
-  { name: "Segments", href: "/segments", icon: PieChart },
-  { name: "Hot Games", href: "/hot-games", icon: Flame },
-  { name: "Notifications", href: "/notifications", icon: Bell },
-  { name: "Reports", href: "/reports", icon: FileBarChart },
-  { name: "Comments", href: "/comments", icon: MessageCircle },
-  { name: "Rewards", href: "/rewards", icon: Gift },
-  { name: "Support", href: "/support", icon: Headset },
-  { name: "System", href: "/system", icon: Activity },
-  { name: "Audit Log", href: "/audit-log", icon: ScrollText },
+const navigation: { name: string; href: string; icon: typeof LayoutDashboard; feature: FeatureId }[] = [
+  { name: "Dashboard", href: "/", icon: LayoutDashboard, feature: "dashboardStats" },
+  { name: "Users", href: "/users", icon: Users, feature: "users" },
+  { name: "Emails", href: "/emails", icon: Mail, feature: "emailLogs" },
+  { name: "Campaigns", href: "/campaigns", icon: Send, feature: "campaigns" },
+  { name: "Segments", href: "/segments", icon: PieChart, feature: "segments" },
+  { name: "Hot Games", href: "/hot-games", icon: Flame, feature: "hotGames" },
+  { name: "Notifications", href: "/notifications", icon: Bell, feature: "notifications" },
+  { name: "Reports", href: "/reports", icon: FileBarChart, feature: "reports" },
+  { name: "Comments", href: "/comments", icon: MessageCircle, feature: "comments" },
+  { name: "Rewards", href: "/rewards", icon: Gift, feature: "rewards" },
+  { name: "Support", href: "/support", icon: Headset, feature: "support" },
+  { name: "System", href: "/system", icon: Activity, feature: "system" },
+  { name: "Audit Log", href: "/audit-log", icon: ScrollText, feature: "auditLog" },
 ];
 
 function SidebarContent({
@@ -60,6 +61,7 @@ function SidebarContent({
       return res.data.open as number;
     },
     refetchInterval: 30000,
+    enabled: isFeatureEnabled("support"),
   });
 
   return (
@@ -89,8 +91,9 @@ function SidebarContent({
             (item.href !== "/" && pathname.startsWith(item.href));
 
           return (
-            <Link
+            <FeatureLink
               key={item.name}
+              feature={item.feature}
               href={item.href}
               onClick={onNavigate}
               className={cn(
@@ -107,7 +110,7 @@ function SidebarContent({
                   {supportCount}
                 </span>
               ) : null}
-            </Link>
+            </FeatureLink>
           );
         })}
       </nav>

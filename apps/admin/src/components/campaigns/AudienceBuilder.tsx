@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "@tanstack/react-query";
 import { adminApi } from "@/lib/api";
+import { isFeatureEnabled } from "@/lib/features";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -41,7 +42,7 @@ export function AudienceBuilder({ audienceType, audienceConfig, onChange }: Prop
       });
       return res.data;
     },
-    enabled: !!debouncedConfig.audienceType,
+    enabled: isFeatureEnabled("campaigns") && !!debouncedConfig.audienceType,
     staleTime: 5_000,
   });
 

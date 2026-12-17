@@ -1,12 +1,21 @@
 import axios from "axios";
+import { blockedFeatureForUrl, FeatureDisabledError } from "./features";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
 export const createApiClient = (token: string | null) => {
-  return axios.create({
+  const client = axios.create({
     baseURL: API_URL,
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
+  // A feature whose API isn't in apps/api is disabled (lib/features.ts): its
+  // requests never leave the browser.
+  client.interceptors.request.use((config) => {
+    const blocked = blockedFeatureForUrl(config.url ?? "");
+    if (blocked) throw new FeatureDisabledError(blocked);
+    return config;
+  });
+  return client;
 };
 
 export const adminApi = {

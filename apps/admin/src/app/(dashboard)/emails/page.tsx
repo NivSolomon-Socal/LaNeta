@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FeatureArea, FeatureLink } from "@/components/feature";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -205,7 +206,7 @@ export default function EmailsPage() {
         <TabsContent value="campaigns" className="mt-4">
           <div className="rounded-md border bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900 p-3 mb-4 text-sm text-blue-900 dark:text-blue-100">
             Looking to create a custom campaign with HTML and per-recipient variables?{" "}
-            <a href="/campaigns" className="font-medium underline">Open the Campaigns section →</a>
+            <FeatureLink feature="campaigns" href="/campaigns" tooltipSide="top" className="font-medium underline">Open the Campaigns section →</FeatureLink>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Promotion */}
@@ -215,6 +216,7 @@ export default function EmailsPage() {
                 <CardDescription>Send promotion to all active users with promotions enabled</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                <FeatureArea feature="emailSends" className="space-y-3">
                 <div><Label>Title</Label><Input value={promoForm.title} onChange={(e) => setPromoForm({ ...promoForm, title: e.target.value })} /></div>
                 <div><Label>Description</Label><Textarea value={promoForm.description} onChange={(e) => setPromoForm({ ...promoForm, description: e.target.value })} /></div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -236,6 +238,7 @@ export default function EmailsPage() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
+                </FeatureArea>
               </CardContent>
             </Card>
 
@@ -246,6 +249,7 @@ export default function EmailsPage() {
                 <CardDescription>Send a system message to ALL users</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                <FeatureArea feature="emailSends" className="space-y-3">
                 <div><Label>Title</Label><Input value={broadcastForm.title} onChange={(e) => setBroadcastForm({ ...broadcastForm, title: e.target.value })} /></div>
                 <div><Label>Message</Label><Textarea value={broadcastForm.message} onChange={(e) => setBroadcastForm({ ...broadcastForm, message: e.target.value })} /></div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -266,6 +270,7 @@ export default function EmailsPage() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
+                </FeatureArea>
               </CardContent>
             </Card>
 
@@ -276,6 +281,7 @@ export default function EmailsPage() {
                 <CardDescription>Send re-engagement emails to cooling users</CardDescription>
               </CardHeader>
               <CardContent>
+                <FeatureArea feature="emailSends" className="space-y-3">
                 <Dialog open={confirmAction === "reengage"} onOpenChange={(o) => !o && setConfirmAction(null)}>
                   <DialogTrigger asChild>
                     <Button variant="outline" onClick={() => setConfirmAction("reengage")}>
@@ -290,6 +296,7 @@ export default function EmailsPage() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
+                </FeatureArea>
               </CardContent>
             </Card>
 

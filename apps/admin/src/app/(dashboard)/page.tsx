@@ -14,6 +14,8 @@ import {
 } from "@/components/ui/table";
 import { Users, Wifi, Bell, UserPlus, CheckCircle } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
+import { isFeatureEnabled } from "@/lib/features";
+import { FeatureArea } from "@/components/feature";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -64,6 +66,7 @@ export default function DashboardPage() {
       return res.data.snapshots as DailyStatsSnapshot[];
     },
     refetchInterval: 300000,
+    enabled: isFeatureEnabled("statsTrends"),
   });
 
   const trendChartData = (trendsData || []).map((s) => ({
@@ -105,7 +108,9 @@ export default function DashboardPage() {
       </div>
 
       {/* Trend charts */}
-      {trendChartData.length > 0 && (
+      {/* While trends are disabled the section stays visible (empty, inert). */}
+      {(trendChartData.length > 0 || !isFeatureEnabled("statsTrends")) && (
+        <FeatureArea feature="statsTrends">
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">Trends</h2>
@@ -175,6 +180,7 @@ export default function DashboardPage() {
             </Card>
           </div>
         </div>
+        </FeatureArea>
       )}
 
       {/* Middle row */}
