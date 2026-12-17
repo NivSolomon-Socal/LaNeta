@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `comments-fixes` |
-| **PR** | none (no PR until `client` merges) |
+| **PR** | [#82](https://github.com/NivSolomon-Socal/LaNeta/pull/82) → `client` |
 | **Dates** | started 2026-12-16 |
-| **Last updated** | 2026-12-16 |
-| **Last logged commit** | `daaf1b2` Merge branch 'client' into comments-fixes |
-| **Tests** | client 60 (2026-12-16); api and core comment tests were added with gap 20 and not re-run for this entry |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `9e3b0ad` Client fixes: keep the replies preview cursor, serialize like calls |
+| **Tests** | client 103 (2026-12-17); api and core comment tests were added with gap 20 and not re-run for this entry |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -20,7 +20,7 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 
 1. After a failed page load, no automatic retry; the user retries with a button.
 2. Every held reply is shown, and likes and deletes on a reply reach the screen; loading more replies never skips or repeats one.
-3. A comment's heart starts right (`isLiked` from the API) and ends right (the server's answer wins over the optimistic flip).
+3. A comment's heart starts right (`isLiked` from the API) and ends right (the answer to the latest tap wins over the optimistic flips, even when the user taps quickly).
 4. A comment fetch that a sort or event change replaced never shows.
 5. The shared comment page takes team names the way the rest of the client does.
 
@@ -43,8 +43,8 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 ### Client (`src/components/organisms/comments/`)
 
 - **Load-more** (`load-more.ts`): `shouldLoadMore` is false after a failed load; `CommentSection` shows "Reintentar" (`loadMoreFailed`).
-- **Replies** (`comment-state.ts`): replies live in the parent's `replies`; `addLoadedReplies` and `mergeReplies` skip held ids; `repliesCursor` continues after the 3 previewed replies or the last loaded page, not after a live reply. `CommentItem` shows all of them and asks `CommentSection` (`onLoadReplies`) to load.
-- **Likes**: `flipLike` for the optimistic update, `setLiked` to follow the server's `{ liked }`; `updateComment` reaches replies.
+- **Replies** (`comment-state.ts`): replies live in the parent's `replies`; `addLoadedReplies` and `mergeReplies` skip held ids; "Ver más" continues after the last loaded page, or before any load after the preview's last reply as the server sent it (`previewCursor`, read once on `CommentItem`'s first render; `repliesCursor` picks between them), never after a live or own reply, and not moved by a deleted preview reply (deletes are soft, so its id still works as a cursor). `CommentItem` shows all of them and asks `CommentSection` (`onLoadReplies`) to load.
+- **Likes**: `flipLike` for the optimistic update, `setLiked` to follow the server's `{ liked }`; `updateComment` reaches replies. `createLikeQueue` sends the like calls for one comment one at a time in tap order, and only the latest tap's answer is applied, so answers arriving out of order can't leave the heart wrong.
 - **Outdated fetches** (`src/lib/latest-request.ts`, `createLatestGuard`): every `fetchComments` starts a request; its result, error and `loading` / `loadingMore` reset are ignored when a newer request exists, so a sort change wins over a slower earlier fetch and over a pending load-more. Same file, byte for byte, as in `sports-feed-fixes`.
 - **Shared page** (`app/comment/[id]/page.tsx`): teams from `teamsFromName(eventName)` when the market has none.
 
@@ -54,6 +54,19 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 - The latest-request guard is copied from `sports-feed-fixes` (identical content) so either branch can merge first (2026-12-16).
 
 ## Changelog
+
+### 2026-12-17: review fixes for "Ver más" cursor and quick like taps
+- **Why:** code review of #82 found two bugs. (1) Before any page loaded, the replies cursor was position 3 of the current list; after a preview reply was deleted and an own or live reply added, that slot held a newer reply, so the hidden replies never loaded and the button repeated an empty request. (2) Each like answer was applied as it arrived, so on a double tap the answer that arrived last decided the heart even if the server handled it first. **Asked by:** the user ("fix both on the branch").
+- **Changed:** `previewCursor` keeps the preview's last reply from the first render, and `repliesCursor(preview, loadedCursor)` uses it. `createLikeQueue` serializes like calls per comment, and `handleToggleLike` applies only the latest tap's answer.
+- **Commits:** `9e3b0ad` Client fixes: keep the replies preview cursor, serialize like calls
+- **Files:** `apps/client/src/components/organisms/comments/comment-state.ts`, `comment-state.test.ts`, `CommentItem.tsx`, `CommentSection.tsx`
+- **Tests:** client 103 passed (new cases for `previewCursor` / `repliesCursor` and `createLikeQueue`).
+- **Checked:** `tsc --noEmit` and `pnpm test` in `apps/client`. Not run in a browser.
+
+### 2026-12-17: latest `client` merged in (after #76)
+- **Why:** bring the branch up to date with its base after `onboarding-fixes` (#76) merged into `client`. **Asked by:** the user.
+- **Changed:** nothing in this branch's own behaviour.
+- **Commits:** `8e4c8f6` Merge client into comments-fixes (after #76)
 
 ### 2026-12-16: latest `client` merged in
 - **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
@@ -104,13 +117,16 @@ Commits (oldest first):
 - `cf010d7` 2026-12-16 comments-fixes: ignore outdated comment fetches after sort change (gap 19)
 - `c3e3430` 2026-12-16 comments-fixes: architecture - comment list fixes, isLiked in the comments API
 - `daaf1b2` 2026-12-16 Merge branch 'client' into comments-fixes
+- `2496044` 2026-12-16 comments-fixes: build log - client merged in
+- `8e4c8f6` 2026-12-17 Merge client into comments-fixes (after #76)
+- `9e3b0ad` 2026-12-17 Client fixes: keep the replies preview cursor, serialize like calls
 
 ## Verification
 
-`pnpm lint` (tsc) and `pnpm test` in `apps/client`: 60 tests pass (2026-12-16). The api and core comment tests need the test database and were not run for this entry. Not run in a browser.
+`tsc --noEmit` and `pnpm test` in `apps/client`: 103 tests pass (2026-12-17). The api and core comment tests need the test database and were not run for this entry. Not run in a browser.
 
 ## Open issues & follow-ups
 
-- No PR until `client` merges into `main`. Then merge `main` in (with approval), `/verify`, `/pr-check`, and ask before opening the PR.
+- PR #82 is open into `client`.
 - Deploy order: API before client is safe (the client treats a missing `isLiked` as false).
 - Overlap with `sports-feed-fixes`: both carry `latest-request.ts` and its test with identical content.
