@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendOnce, sendWithRetry, waitAtMost } from "./retry";
-import { isRetryableResendError, type EmailSender, type OutgoingEmail, type SendOptions, type SendResult } from "./sender";
+import { isRetryableResendError, resendFailure, retryAfterMsFrom, type EmailSender, type OutgoingEmail, type SendOptions, type SendResult } from "./sender";
 
 const email: OutgoingEmail = { from: "a@example.com", to: "b@example.com", subject: "Hi", html: "<p>Hi</p>" };
 
@@ -24,6 +24,23 @@ const noSleep = { sleep: vi.fn(async () => {}) };
 afterEach(() => {
   vi.restoreAllMocks();
   noSleep.sleep.mockClear();
+});
+
+describe("retry-after", () => {
+  it("retryAfterMsFrom reads Resend's retry-after seconds as ms", () => {
+    expect(retryAfterMsFrom({ "retry-after": "1" })).toBe(1_000);
+    expect(retryAfterMsFrom({ "retry-after": " 2.5 " })).toBe(2_500);
+    expect(retryAfterMsFrom({ "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" })).toBeUndefined();
+    expect(retryAfterMsFrom({ "retry-after": "-1" })).toBeUndefined();
+    expect(retryAfterMsFrom({})).toBeUndefined();
+    expect(retryAfterMsFrom(null)).toBeUndefined();
+  });
+
+  it("resendFailure carries retryAfterMs only when Resend sent one", () => {
+    const rateLimited = { message: "Too many requests", name: "rate_limit_exceeded", statusCode: 429 };
+    expect(resendFailure(rateLimited, { "retry-after": "1" })).toEqual({ ok: false, error: "Too many requests", retryable: true, statusCode: 429, retryAfterMs: 1_000 });
+    expect(resendFailure(rateLimited, null)).toEqual({ ok: false, error: "Too many requests", retryable: true, statusCode: 429 });
+  });
 });
 
 describe("isRetryableResendError", () => {

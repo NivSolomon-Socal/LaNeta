@@ -40,6 +40,8 @@ export interface ProcessEmailDeps {
   onCampaignResult?: (result: CampaignResult) => Promise<void>;
   /** For log lines. */
   jobId?: string;
+  /** Waits `ms` (default setTimeout); tests pass a fake so they don't wait for real. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export type ProcessEmailResult =
@@ -47,20 +49,38 @@ export type ProcessEmailResult =
   | { kind: "batch"; fallback: false; total: number; resendIds: (string | null)[] }
   | { kind: "batch"; fallback: true; total: number; sentCount: number };
 
+/** Pause after a 429 when Resend sent no usable `retry-after`: its limit is per second. */
+export const DEFAULT_RATE_LIMIT_PAUSE_MS = 1_000;
+/** Bounds on the pause, whatever `retry-after` says. */
+export const MIN_RATE_LIMIT_PAUSE_MS = 1_000;
+export const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
+/** Tries per email in the one-by-one fallback when Resend rate-limits it (first try included). */
+export const FALLBACK_RATE_LIMIT_TRIES = 4;
+
+/** How long to wait after a 429: Resend's `retry-after`, else 1 s, kept within 1–60 s. */
+export function rateLimitPauseMs(failure: Pick<SendFailure, "retryAfterMs">): number {
+  const ms = failure.retryAfterMs ?? DEFAULT_RATE_LIMIT_PAUSE_MS;
+  return Math.min(MAX_RATE_LIMIT_PAUSE_MS, Math.max(MIN_RATE_LIMIT_PAUSE_MS, ms));
+}
+
 /**
  * Resend answered 429 rate_limit_exceeded. The worker pauses the whole queue for
- * `retryAfterMs` and retries the job then, without counting an attempt.
- * (A 429 quota error is not retryable and fails the email like any other refusal.)
+ * `retryAfterMs` (Resend's `retry-after`, see rateLimitPauseMs) and retries the job then,
+ * without counting an attempt.
+ * (A 429 quota error is not retryable and fails the email like any other refusal:
+ * Resend doesn't lift it until the day or month ends.)
  */
 export class EmailRateLimitedError extends Error {
-  readonly retryAfterMs = 60_000;
-  constructor(message: string) {
+  readonly retryAfterMs: number;
+  constructor(message: string, retryAfterMs: number = DEFAULT_RATE_LIMIT_PAUSE_MS) {
     super(message);
     this.name = "EmailRateLimitedError";
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
 const isRateLimited = (failure: SendFailure) => failure.statusCode === 429 && failure.retryable === true;
+const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Batch idempotency key from the sorted EmailLog ids; hashed when longer than
@@ -91,7 +111,9 @@ export function buildBatchIdempotencyKey(emailLogIds: string[]): string {
  *   with the same idempotency key (Resend dedups it). Sending one by one here could send
  *   every email twice. Like a single email, the rows stay `queued` (with the error) until
  *   the last attempt, which marks them `failed`.
- * Individual failures in the one-by-one fallback never throw, like laneta-server.
+ * Individual failures in the one-by-one fallback never throw, like laneta-server. A rate-limit
+ * 429 there waits Resend's `retry-after` and tries the same email again (FALLBACK_RATE_LIMIT_TRIES
+ * in all) before it counts as failed.
  */
 export async function processEmailJob(data: EmailJobData, deps: ProcessEmailDeps = {}): Promise<ProcessEmailResult> {
   return isBatchEmailJob(data) ? processBatch(data.batch, deps) : processSingle(data, deps);
@@ -129,7 +151,7 @@ async function processSingle(item: EmailJobItem, deps: ProcessEmailDeps): Promis
     console.error(`[email-queue] job ${deps.jobId ?? "-"}: Resend refused email ${item.emailLogId} (status ${result.statusCode ?? "-"}): ${message}`);
     if (isRateLimited(result)) {
       await recordFailure(item, message, false, deps);
-      throw new EmailRateLimitedError(message);
+      throw new EmailRateLimitedError(message, rateLimitPauseMs(result));
     }
     if (!result.retryable) {
       await recordFailure(item, message, true, deps);
@@ -160,7 +182,7 @@ async function processBatch(batch: EmailJobItem[], deps: ProcessEmailDeps): Prom
   }
 
   if (!result.ok) {
-    if (isRateLimited(result)) throw new EmailRateLimitedError(result.error);
+    if (isRateLimited(result)) throw new EmailRateLimitedError(result.error, rateLimitPauseMs(result));
     if (result.retryable) {
       console.error(`[email-queue] job ${deps.jobId ?? "-"}: batch of ${batch.length} failed (status ${result.statusCode ?? "-"}): ${result.error}`);
       await recordBatchFailure(batch, result.error || "Resend API error", deps);
@@ -181,12 +203,23 @@ async function recordBatchFailure(batch: EmailJobItem[], message: string, deps: 
   for (const item of batch) await recordFailure(item, message, final, deps);
 }
 
-/** Each email once; a failure here is final for that email (the job itself succeeds). */
+/**
+ * Each email once; a failure here is final for that email (the job itself succeeds).
+ * These calls run inside one job, so the queue's limiter doesn't pace them: a rate-limit 429
+ * waits Resend's `retry-after` and retries that email, up to FALLBACK_RATE_LIMIT_TRIES tries.
+ */
 async function fallbackIndividualSends(batch: EmailJobItem[], sender: EmailSender, deps: ProcessEmailDeps): Promise<ProcessEmailResult> {
+  const sleep = deps.sleep ?? sleepFor;
   let sentCount = 0;
   for (const item of batch) {
     try {
-      const result = await sender.send(toOutgoing(item), { idempotencyKey: `email:${item.emailLogId}` });
+      const outgoing = toOutgoing(item);
+      const options = { idempotencyKey: `email:${item.emailLogId}` };
+      let result = await sender.send(outgoing, options);
+      for (let tries = 1; !result.ok && isRateLimited(result) && tries < FALLBACK_RATE_LIMIT_TRIES; tries++) {
+        await sleep(rateLimitPauseMs(result));
+        result = await sender.send(outgoing, options);
+      }
       if (!result.ok) {
         await recordFailure(item, result.error || "Resend API error", true, deps);
         continue;

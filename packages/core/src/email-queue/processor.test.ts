@@ -7,7 +7,15 @@ import type { BatchSendResult, EmailSender, OutgoingEmail, SendResult } from "..
 import { EmailSendError } from "../email/service";
 import { createUserFromClerk } from "../users";
 import type { EmailJobItem } from "./jobs";
-import { buildBatchIdempotencyKey, EmailRateLimitedError, processEmailJob, type CampaignResult } from "./processor";
+import {
+  buildBatchIdempotencyKey,
+  DEFAULT_RATE_LIMIT_PAUSE_MS,
+  EmailRateLimitedError,
+  FALLBACK_RATE_LIMIT_TRIES,
+  processEmailJob,
+  rateLimitPauseMs,
+  type CampaignResult,
+} from "./processor";
 
 const db = createPrismaClient(testDatabaseUrl());
 const createdClerkIds: string[] = [];
@@ -124,11 +132,11 @@ describe("single email job", () => {
 
   it("throws EmailRateLimitedError on a 429 rate limit, keeping the EmailLog queued even on the last attempt", async () => {
     const [item] = await queuedEmails(1);
-    const { sender } = fakeSender({ send: () => ({ ok: false, error: "Too many requests", statusCode: 429, retryable: true }) });
+    const { sender } = fakeSender({ send: () => ({ ok: false, error: "Too many requests", statusCode: 429, retryable: true, retryAfterMs: 2_000 }) });
 
     const error = await processEmailJob(item!, { db, sender, finalAttempt: true }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EmailRateLimitedError);
-    expect((error as EmailRateLimitedError).retryAfterMs).toBe(60_000);
+    expect((error as EmailRateLimitedError).retryAfterMs).toBe(2_000); // Resend's retry-after
     expect(await logOf(item!.emailLogId)).toMatchObject({ status: "queued", errorMessage: "Too many requests" });
   });
 
@@ -317,6 +325,59 @@ describe("batch email job", () => {
     expect((await logOf(items[0]!.emailLogId)).status).toBe("queued");
   });
 
+  it("fallback: a rate-limited email waits Resend's retry-after and is sent on the next try", async () => {
+    const items = await queuedEmails(2);
+    let throttled = 0;
+    const { sender, sends } = fakeSender({
+      sendBatch: () => ({ ok: false, error: "Invalid `to` field", statusCode: 422, retryable: false }),
+      send: (email) => {
+        if (email.subject === items[0]!.subject && throttled++ < 2) return { ok: false, error: "Too many requests", statusCode: 429, retryable: true, retryAfterMs: 3_000 };
+        return { ok: true, id: "re_ok" };
+      },
+    });
+    const waits: number[] = [];
+
+    const result = await processEmailJob({ batch: items }, { db, sender, sleep: async (ms) => void waits.push(ms) });
+
+    expect(result).toEqual({ kind: "batch", fallback: true, total: 2, sentCount: 2 });
+    expect(waits).toEqual([3_000, 3_000]);
+    expect(sends.filter((s) => s.idempotencyKey === `email:${items[0]!.emailLogId}`)).toHaveLength(3);
+    expect(await logOf(items[0]!.emailLogId)).toMatchObject({ status: "sent", resendMessageId: "re_ok" });
+  });
+
+  it("fallback: an email still rate-limited after FALLBACK_RATE_LIMIT_TRIES fails, the rest go out", async () => {
+    const items = await queuedEmails(2);
+    const { sender, sends } = fakeSender({
+      sendBatch: () => ({ ok: false, error: "Invalid `to` field", statusCode: 422, retryable: false }),
+      send: (email) =>
+        email.subject === items[0]!.subject ? { ok: false, error: "Too many requests", statusCode: 429, retryable: true } : { ok: true, id: "re_ok" },
+    });
+    const waits: number[] = [];
+
+    const result = await processEmailJob({ batch: items }, { db, sender, sleep: async (ms) => void waits.push(ms) });
+
+    expect(result).toEqual({ kind: "batch", fallback: true, total: 2, sentCount: 1 });
+    expect(waits).toEqual(Array(FALLBACK_RATE_LIMIT_TRIES - 1).fill(DEFAULT_RATE_LIMIT_PAUSE_MS)); // no retry-after: 1 s
+    expect(sends.filter((s) => s.idempotencyKey === `email:${items[0]!.emailLogId}`)).toHaveLength(FALLBACK_RATE_LIMIT_TRIES);
+    expect(await logOf(items[0]!.emailLogId)).toMatchObject({ status: "failed", errorMessage: "Too many requests" });
+    expect((await logOf(items[1]!.emailLogId)).status).toBe("sent");
+  });
+
+  it("fallback: a quota 429 isn't retried", async () => {
+    const items = await queuedEmails(1);
+    const { sender, sends } = fakeSender({
+      sendBatch: () => ({ ok: false, error: "Invalid `to` field", statusCode: 422, retryable: false }),
+      send: () => ({ ok: false, error: "Daily quota exceeded", statusCode: 429, retryable: false }),
+    });
+    const waits: number[] = [];
+
+    await processEmailJob({ batch: items }, { db, sender, sleep: async (ms) => void waits.push(ms) });
+
+    expect(waits).toEqual([]);
+    expect(sends).toHaveLength(1);
+    expect((await logOf(items[0]!.emailLogId)).status).toBe("failed");
+  });
+
   it("sends one by one when the sender has no batch API", async () => {
     const items = await queuedEmails(2);
     const { sender, sends } = fakeSender({ sendBatch: null });
@@ -329,6 +390,14 @@ describe("batch email job", () => {
 });
 
 describe("helpers", () => {
+  it("rateLimitPauseMs: Resend's retry-after, else 1 s, kept within 1–60 s", () => {
+    expect(rateLimitPauseMs({ retryAfterMs: 2_000 })).toBe(2_000);
+    expect(rateLimitPauseMs({})).toBe(1_000);
+    expect(rateLimitPauseMs({ retryAfterMs: 0 })).toBe(1_000);
+    expect(rateLimitPauseMs({ retryAfterMs: 3_600_000 })).toBe(60_000);
+    expect(new EmailRateLimitedError("x").retryAfterMs).toBe(1_000);
+  });
+
   it("hashes batch keys longer than 256 characters", () => {
     expect(buildBatchIdempotencyKey(["b", "a"])).toBe("batch:a,b");
     const long = buildBatchIdempotencyKey(Array.from({ length: 20 }, () => randomUUID()));
