@@ -7,7 +7,7 @@
 | **PR** | #77 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `1eb88ba` realtime-fixes: retry socket connections the server refused (gap 14) |
+| **Last logged commit** | `df01253` realtime-fixes: build log and architecture - retry refused connections, PR #77 |
 | **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17); other workspaces untouched, not run |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -62,7 +62,9 @@ Two gaps found in the client review, each checked in the code before the fix:
 ### 2026-12-17: retry refused connections (review of #77)
 - **Why:** review of #77 found that socket.io gives up for good when the worker refuses a connection (middleware error), so a failed `getToken()` on a reconnect (Clerk network error, laptop waking from sleep) left live updates off until a reload. The build log claimed socket.io retried it. **Asked by:** the user ("go ahead with 1-4" after the review).
 - **Changed:** before: a refused connection stayed closed. After: `retryRefusedConnections` reconnects it with a growing delay (1s … 30s) and a new token. Docs: PR #77 recorded, the wrong retry claim fixed, sign-out wording made exact (the list is hidden, the user's stored list stays in their own key).
-- **Commits:** `1eb88ba` realtime-fixes: retry socket connections the server refused (gap 14)
+- **Commits:**
+  - `1eb88ba` realtime-fixes: retry socket connections the server refused (gap 14)
+  - `df01253` realtime-fixes: build log and architecture - retry refused connections, PR #77
 - **Files:** `apps/client/src/lib/socket-auth.ts`, `apps/client/src/lib/socket-auth.test.ts`, `apps/client/src/contexts/SocketContext.tsx`
 - **Tests:** client 50 → 54 (`retryRefusedConnections`: growing capped delay, reset after connect, transport errors left to socket.io, one retry at a time and stop).
 - **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`. A one-off script against a real socket.io 4 server and client (same middleware shape as the worker): a first attempt with no token was refused and then retried and connected; after every issued token was invalidated and the transport dropped, the reconnect sent a new token and connected (tokens sent: none, `t1`, `t2`). Not committed. Still no browser check with Clerk.
@@ -95,6 +97,7 @@ Two gaps found in the client review, each checked in the code before the fix:
 Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 - `e85ca3a` 2026-12-16 Merge branch 'client' into realtime-fixes
 - `1eb88ba` 2026-12-17 realtime-fixes: retry socket connections the server refused (gap 14)
+- `df01253` 2026-12-17 realtime-fixes: build log and architecture - retry refused connections, PR #77
 
 
 ## Verification
