@@ -226,7 +226,13 @@ describe("getLatestPrices", () => {
     snapshotEventIds.push(eventId);
     return db.oddsSnapshot.create({ data: { eventId, marketType, capturedAt, selections } });
   };
-  const watched = (eventId: string, selectionName: string, sportCode = "FOOT") => ({ eventId, selectionName, sportCode });
+  // Followed a day before `now`, so the snapshots below count unless a test says otherwise.
+  const watched = (eventId: string, selectionName: string, sportCode = "FOOT", createdAt = new Date(now.getTime() - 24 * HOUR)) => ({
+    eventId,
+    selectionName,
+    sportCode,
+    createdAt,
+  });
 
   it("reads each selection's price from the newest snapshot of the sport's main market", async () => {
     const eventId = `evt-${randomUUID()}`;
@@ -256,6 +262,18 @@ describe("getLatestPrices", () => {
     expect(prices.get(latestPriceKey(none, "Home"))).toEqual({ currentOdds: null, snapshotAt: null });
     expect(prices.get(latestPriceKey(some, "Home"))).toEqual({ currentOdds: null, snapshotAt: now });
     expect(prices.get(latestPriceKey(some, "Over 2.5"))).toEqual({ currentOdds: null, snapshotAt: now });
+  });
+
+  it("a snapshot older than the item doesn't count: no move is shown from before following", async () => {
+    const eventId = `evt-${randomUUID()}`;
+    await snapshot(eventId, "MRES", new Date(now.getTime() - 20 * 60_000), [{ name: "Home", dec_prc: "2.00" }]);
+    const followedAfter = watched(eventId, "Home", "FOOT", new Date(now.getTime() - 5 * 60_000));
+    expect((await getLatestPrices([followedAfter], db)).get(latestPriceKey(eventId, "Home"))).toEqual({
+      currentOdds: null,
+      snapshotAt: null,
+    });
+    const followedBefore = watched(eventId, "Home", "FOOT", new Date(now.getTime() - 30 * 60_000));
+    expect((await getLatestPrices([followedBefore], db)).get(latestPriceKey(eventId, "Home"))?.currentOdds).toBe(2);
   });
 
   it("an empty list makes no query", async () => {

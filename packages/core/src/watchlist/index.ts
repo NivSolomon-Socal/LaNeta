@@ -2,6 +2,7 @@ export {
   ALREADY_STARTED_ERROR,
   validateAddToWatchlist,
   validateTargetOdds,
+  parseZonelessAsUtc,
   type AddWatchlistInput,
   type Validation,
 } from "./validation";

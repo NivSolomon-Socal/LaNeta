@@ -198,6 +198,7 @@ describe("GET /api/watchlist", () => {
     await testDb.watchlistItem.createMany({
       data: ["Home", "Away"].map((selectionName) => ({
         userId: user.id, eventId, eventName: "A vs B", sportCode: "FOOT", selectionName, initialOdds: 2, startTime: inHours(2),
+        createdAt: inHours(-1), // followed before the snapshot below
       })),
     });
     await testDb.oddsSnapshot.create({

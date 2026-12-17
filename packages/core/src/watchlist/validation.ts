@@ -6,6 +6,16 @@ export const CURRENT_ODDS_ERROR = "currentOdds must be a number greater than 1";
 export const TARGET_ODDS_ERROR = "targetOdds must be a number greater than 1";
 export const START_TIME_ERROR = "startTime must be a valid date";
 export const PATCH_TARGET_ODDS_ERROR = "targetOdds must be a number greater than 1 or null";
+/**
+ * `new Date()`, except that a date-time with no zone ("2026-12-16 02:00:00",
+ * "2026-12-16T02:00:00") is read as UTC: the odds feed sends its UTC times that way.
+ */
+export function parseZonelessAsUtc(value: string): Date {
+  const s = value.trim();
+  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/.exec(s);
+  return match ? new Date(`${match[1]}T${match[2]}Z`) : new Date(s);
+}
+
 export const ALREADY_STARTED_ERROR = "Event has already started";
 export const EVENT_ID_ERROR = "eventId must be a string or a whole number";
 
@@ -77,11 +87,13 @@ const addSchema = z.object(
     targetOdds: odds(TARGET_ODDS_ERROR)
       .nullish()
       .transform((t) => t ?? null),
-    // Anything `new Date()` accepts, as before: an ISO string or epoch milliseconds.
+    // Anything `new Date()` accepts, as before: an ISO string or epoch milliseconds. A date
+    // and time with no zone is the odds feed's UTC, so it is read as UTC rather than in the
+    // server's time zone.
     startTime: z
       .union([z.string(), z.number()], { error: START_TIME_ERROR })
       .transform((value, ctx) => {
-        const date = new Date(value);
+        const date = typeof value === "string" ? parseZonelessAsUtc(value) : new Date(value);
         const time = date.getTime();
         if (Number.isNaN(time) || time < MIN_START_TIME_MS || time > MAX_START_TIME_MS) {
           ctx.addIssue({ code: "custom", message: START_TIME_ERROR });

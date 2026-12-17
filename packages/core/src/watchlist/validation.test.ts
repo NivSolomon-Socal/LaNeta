@@ -7,6 +7,7 @@ import {
   MAX_SELECTION_NAME_LENGTH,
   MAX_SPORT_CODE_LENGTH,
   eventIdTooLong,
+  parseZonelessAsUtc,
   eventNameTooLong,
   selectionNameTooLong,
   sportCodeTooLong,
@@ -83,6 +84,16 @@ describe("validateAddToWatchlist", () => {
   it("startTime must be a valid date", () => {
     expect(errorOf({ ...valid, startTime: "not a date" })).toBe(START_TIME_ERROR);
     expect(errorOf({ ...valid, startTime: true })).toBe(START_TIME_ERROR);
+  });
+
+  it("a startTime with no zone is the feed's UTC, whatever the server's time zone", () => {
+    for (const startTime of ["2026-12-20T02:00:00", "2026-12-20 02:00:00", "2026-12-20T02:00"]) {
+      const result = validateAddToWatchlist({ ...valid, startTime });
+      expect(result.ok && result.data.startTime.toISOString()).toBe("2026-12-20T02:00:00.000Z");
+    }
+    // A zone given is kept.
+    expect(parseZonelessAsUtc("2026-12-20T02:00:00-06:00").toISOString()).toBe("2026-12-20T08:00:00.000Z");
+    expect(parseZonelessAsUtc("2026-12-20T02:00:00.000Z").toISOString()).toBe("2026-12-20T02:00:00.000Z");
   });
 
   it("rejects whitespace-only text as missing, and stores text untrimmed", () => {

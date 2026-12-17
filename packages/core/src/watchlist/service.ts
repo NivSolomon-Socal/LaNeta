@@ -144,10 +144,12 @@ export const latestPriceKey = priceKey;
  * The newest price of each watched selection, read from the odds-watchlist job's snapshots
  * (no feed call). The job snapshots each event's main market for its sport
  * (MARKET_TYPE_BY_SPORT), so selections of other markets get `currentOdds: null`.
+ * A snapshot taken before the item was created is not used: comparing the starting odds
+ * with a price read before them would show a move that didn't happen since following.
  * Returns a map keyed by `latestPriceKey(eventId, selectionName)`.
  */
 export async function getLatestPrices(
-  items: Pick<WatchlistItem, "eventId" | "sportCode" | "selectionName">[],
+  items: Pick<WatchlistItem, "eventId" | "sportCode" | "selectionName" | "createdAt">[],
   db: PrismaClient = prisma,
 ): Promise<Map<string, LatestPrice>> {
   const prices = new Map<string, LatestPrice>();
@@ -166,7 +168,8 @@ export async function getLatestPrices(
   const newest = new Map(snapshots.map((s) => [s.eventId, s]));
 
   for (const item of items) {
-    const snapshot = newest.get(item.eventId);
+    const latest = newest.get(item.eventId);
+    const snapshot = latest && latest.capturedAt >= item.createdAt ? latest : undefined;
     const selections = Array.isArray(snapshot?.selections) ? (snapshot.selections as unknown as OddsSelection[]) : [];
     const price = Number.parseFloat(selections.find((s) => s?.name === item.selectionName)?.dec_prc ?? "");
     prices.set(priceKey(item.eventId, item.selectionName), {
