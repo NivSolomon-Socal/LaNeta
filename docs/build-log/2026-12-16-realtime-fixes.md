@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `realtime-fixes` |
-| **PR** | none (no PR until `client` merges) |
+| **PR** | #77 → `client` |
 | **Dates** | started 2026-12-16 |
-| **Last updated** | 2026-12-16 |
-| **Last logged commit** | `e85ca3a` Merge branch 'client' into realtime-fixes |
-| **Tests** | client 44 → 50 (2026-12-16); other workspaces untouched, not run |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `1eb88ba` realtime-fixes: retry socket connections the server refused (gap 14) |
+| **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17); other workspaces untouched, not run |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -23,6 +23,7 @@ Two gaps found in the client review, each checked in the code before the fix:
 1. Each user's notifications are stored under their own key and never shown to, or saved under, another user.
 2. Signing out or changing user clears the list on screen.
 3. Every connection attempt, reconnects included, sends a fresh token.
+4. A connection the worker refused is retried, so live updates don't stop until a reload.
 
 ## Non-goals
 
@@ -45,15 +46,26 @@ Two gaps found in the client review, each checked in the code before the fix:
 - The save effect writes only when `owner` equals the current user.
 
 ### Socket auth (`src/lib/socket-auth.ts`)
-`buildSocketAuth(getToken, clerkId)` returns the function form of the socket.io `auth` option. It calls `getToken()` for each attempt and answers `{ token, clerkId }`; if `getToken()` fails it answers `{ clerkId }` and the worker refuses the connection, which socket.io retries. `connect()` no longer waits for a token before creating the socket.
+`buildSocketAuth(getToken, clerkId)` returns the function form of the socket.io `auth` option. It calls `getToken()` for each attempt and answers `{ token, clerkId }`; if `getToken()` fails it answers `{ clerkId }` and the worker refuses the connection. `connect()` no longer waits for a token before creating the socket.
+
+`retryRefusedConnections(socket)` covers refusals: socket.io reconnects by itself after a dropped transport, but never after the server refuses a connection (`socket.active` turns false). On such a `connect_error` it calls `socket.connect()` after 1s, 2s, 4s … up to 30s, one retry at a time; each attempt calls the `auth` function again, so it fetches a new token. A successful connect resets the delay; the provider stops it on cleanup (sign-out, user change, unmount).
 
 ## Calls made by Claude
 
 - The legacy key is deleted, not migrated to the first user who signs in, because there is no way to know whose notifications it holds (2026-12-16).
-- A failed token fetch sends the connection without a token instead of cancelling it, so socket.io's own retry handles it (2026-12-16).
+- A failed token fetch sends the connection without a token instead of cancelling it (2026-12-16); the refusal is retried by `retryRefusedConnections` (2026-12-17). The first version said socket.io retries it, which was wrong.
+- Refused connections are retried without limit, with the delay capped at 30s, because a signed-in user should always get live updates back; sign-out ends the retries (2026-12-17).
 - The provider and `connect()` have no unit test: no React test setup exists in the client; the two helpers are tested (2026-12-16).
 
 ## Changelog
+
+### 2026-12-17: retry refused connections (review of #77)
+- **Why:** review of #77 found that socket.io gives up for good when the worker refuses a connection (middleware error), so a failed `getToken()` on a reconnect (Clerk network error, laptop waking from sleep) left live updates off until a reload. The build log claimed socket.io retried it. **Asked by:** the user ("go ahead with 1-4" after the review).
+- **Changed:** before: a refused connection stayed closed. After: `retryRefusedConnections` reconnects it with a growing delay (1s … 30s) and a new token. Docs: PR #77 recorded, the wrong retry claim fixed, sign-out wording made exact (the list is hidden, the user's stored list stays in their own key).
+- **Commits:** `1eb88ba` realtime-fixes: retry socket connections the server refused (gap 14)
+- **Files:** `apps/client/src/lib/socket-auth.ts`, `apps/client/src/lib/socket-auth.test.ts`, `apps/client/src/contexts/SocketContext.tsx`
+- **Tests:** client 50 → 54 (`retryRefusedConnections`: growing capped delay, reset after connect, transport errors left to socket.io, one retry at a time and stop).
+- **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`. A one-off script against a real socket.io 4 server and client (same middleware shape as the worker): a first attempt with no token was refused and then retried and connected; after every issued token was invalidated and the transport dropped, the reconnect sent a new token and connected (tokens sent: none, `t1`, `t2`). Not committed. Still no browser check with Clerk.
 
 ### 2026-12-16: latest `client` merged in
 - **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
@@ -77,19 +89,21 @@ Two gaps found in the client review, each checked in the code before the fix:
 | Path | Role |
 |---|---|
 | `apps/client/src/lib/notification-storage.ts` | per-user key, load, save, legacy key removal |
-| `apps/client/src/lib/socket-auth.ts` | `buildSocketAuth` |
+| `apps/client/src/lib/socket-auth.ts` | `buildSocketAuth`, `retryRefusedConnections` |
 | `apps/client/src/contexts/SocketContext.tsx` | owner-tagged notification state, load/save effects, function-form `auth` |
 
 Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 - `e85ca3a` 2026-12-16 Merge branch 'client' into realtime-fixes
+- `1eb88ba` 2026-12-17 realtime-fixes: retry socket connections the server refused (gap 14)
 
 
 ## Verification
 
-Client: tsc clean, 50 tests pass (2026-12-16).
+Client: tsc clean, 54 tests pass (2026-12-17). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
 
 ## Open issues & follow-ups
 
-- Not checked in a browser: switching users on one browser, a reconnect after token expiry.
+- Not checked in a browser with Clerk: switching users on one browser; a reconnect after the token expired (block the network for over 60s, then restore it). The reconnect logic itself was checked against a real socket.io server.
+- Sign-out hides the list; the user's own stored list stays in `localStorage` under their key (readable in dev tools on that browser), by design.
 - Notifications saved by older builds under the shared key are lost (deleted on first load).
-- No PR until `client` merges into `main`.
+- PR #77 targets `client`.
