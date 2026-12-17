@@ -1,8 +1,10 @@
 import { DEFAULT_AMOUNT_TO_BET } from "./defaults";
+import { missingOnboardingFields } from "./missing-fields";
 import type { AuthUser } from "./select";
 
 // Response shape of GET /api/user/me: laneta-server's formatUserResponse plus
-// phoneNumber (new; additive, so existing frontends keep working).
+// phoneNumber and missingFields (new; additive, so existing frontends keep working).
+// missingFields: required onboarding fields without a value, as /onboarding?step= names.
 export function formatUserResponse(user: AuthUser) {
   const prefs = user.preferences;
   return {
@@ -28,6 +30,7 @@ export function formatUserResponse(user: AuthUser) {
     },
     subscription: user.subscription,
     onboardingCompleted: user.onboardingCompleted,
+    missingFields: missingOnboardingFields(user),
     clickId: user.clickId || null,
     network: user.network || null,
     createdAt: user.createdAt,
