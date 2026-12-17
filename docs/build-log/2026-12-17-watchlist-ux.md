@@ -91,6 +91,12 @@ The watchlist page showed only the odds at the moment a selection was followed. 
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (build-log index conflict)
+- **Why:** `client` moved on (#76, #77 and #87 merged into it) and PR #83 conflicted with it in the build-log index. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was `docs/build-log/README.md`, where both sides added rows; all rows are kept and this step's row was renumbered after `client`'s.
+- **Commits:** `87f700f` Merge client into this branch.
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client` after the merge.
+
 ### 2026-12-17: fixes from a code review of #83
 - **Why:** the user asked for a code review of PR #83, then asked to fix every finding; two more review passes over those fixes found further problems, fixed in the same commit. **Asked by:** the user (review findings), Claude (the follow-up passes).
 - **Changed:**
