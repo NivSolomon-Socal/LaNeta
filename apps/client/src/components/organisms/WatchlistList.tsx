@@ -30,6 +30,7 @@ import {
   targetStatus,
   timeUntil,
   updatedAgo,
+  upcomingCount,
 } from '@/lib/watchlist'
 
 /**
@@ -38,7 +39,13 @@ import {
  * that finished in the last 24 hours. Used by /watchlist and the profile's "Mis Cuotas" tab.
  */
 export function WatchlistList({ onExplore }: { onExplore: () => void }) {
-  const { items, finished, loading, loaded, limit, alertThreshold } = useWatchlist()
+  const { items, finished, loading, loaded, failed, limit, alertThreshold, refetch } = useWatchlist()
+
+  // The list never loaded: an error, not "0/10" and the empty state, which would be wrong.
+  // It stays up during retries (the button shows the retry) instead of flashing the skeleton.
+  if (!loaded && failed) {
+    return <LoadError retrying={loading} onRetry={() => void refetch()} />
+  }
 
   // Skeleton until the first answer: otherwise "0/10" and the empty state flash before the data.
   if (!loaded || (loading && items.length === 0 && finished.length === 0)) {
@@ -53,7 +60,7 @@ export function WatchlistList({ onExplore }: { onExplore: () => void }) {
 
   return (
     <div className="space-y-3">
-      <Summary count={items.length} limit={limit} alertThreshold={alertThreshold} />
+      <Summary count={upcomingCount(items)} limit={limit} alertThreshold={alertThreshold} />
 
       {items.length === 0 ? (
         <EmptyState onExplore={onExplore} />
@@ -95,6 +102,24 @@ function Summary({ count, limit, alertThreshold }: { count: number; limit: numbe
           si estás conectado, si no por email.
         </span>
       </p>
+    </div>
+  )
+}
+
+function LoadError({ retrying, onRetry }: { retrying: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col items-center justify-center py-14 text-center">
+      <h2 className="text-lg font-bold text-text-primary mb-2">No pudimos cargar tus cuotas</h2>
+      <p className="text-sm text-text-secondary max-w-xs mb-6 leading-relaxed">
+        Revisa tu conexión e inténtalo de nuevo.
+      </p>
+      <button
+        onClick={onRetry}
+        disabled={retrying}
+        className="px-5 py-2.5 bg-accent-primary text-white rounded-xl text-sm font-semibold hover:bg-accent-primary-hover active:scale-[0.98] transition-all disabled:opacity-60 disabled:pointer-events-none"
+      >
+        {retrying ? 'Reintentando…' : 'Reintentar'}
+      </button>
     </div>
   )
 }

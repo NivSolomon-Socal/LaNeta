@@ -7,6 +7,19 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+// The real price lookup, unless a test makes it fail.
+const latestPricesFailure = vi.fn<() => Error | null>(() => null);
+vi.mock("@laneta/core/watchlist", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@laneta/core/watchlist")>();
+  return {
+    ...actual,
+    getLatestPrices: (...args: Parameters<typeof actual.getLatestPrices>) => {
+      const error = latestPricesFailure();
+      return error ? Promise.reject(error) : actual.getLatestPrices(...args);
+    },
+  };
+});
+
 const { GET, POST } = await import("./route");
 
 const HOUR = 60 * 60 * 1000;
@@ -33,6 +46,7 @@ const signInAs = (clerkId: string) => verifyToken.mockResolvedValue({ sub: clerk
 beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
   verifyToken.mockReset();
+  latestPricesFailure.mockReset().mockReturnValue(null);
 });
 afterEach(cleanupTestUsers);
 afterAll(() => testDb.$disconnect());
@@ -222,6 +236,28 @@ describe("GET /api/watchlist", () => {
       expect(byName.Away).toMatchObject({ currentOdds: null, snapshotAt: capturedAt.toISOString() });
     } finally {
       await testDb.oddsSnapshot.deleteMany({ where: { eventId } });
+    }
+  });
+
+  it("a failed price lookup still returns the list, without prices", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    await testDb.watchlistItem.create({
+      data: {
+        userId: user.id, eventId: `evt-${crypto.randomUUID()}`, eventName: "A vs B", sportCode: "FOOT",
+        selectionName: "Home", initialOdds: 2, startTime: inHours(2),
+      },
+    });
+    latestPricesFailure.mockReturnValue(new Error("bad snapshot"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await GET(request("GET"), routeCtx);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.items).toHaveLength(1);
+      expect(body.items[0]).toMatchObject({ selectionName: "Home", currentOdds: null, snapshotAt: null });
+    } finally {
+      errorLog.mockRestore();
     }
   });
 });

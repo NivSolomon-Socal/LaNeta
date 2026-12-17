@@ -21,7 +21,8 @@ export const dynamic = "force-dynamic";
  * background (a failure is only logged).
  *
  * Added (old clients ignore it): each item carries `currentOdds` and `snapshotAt`, the
- * newest price the odds-watchlist job saw (null before its first snapshot), and the body
+ * newest price the odds-watchlist job saw (null before its first snapshot, or when the
+ * prices can't be read: that doesn't fail the request), and the body
  * carries `limit` (most upcoming items) and `alertThreshold` (the move, in decimal odds,
  * that sends an alert), so the client doesn't copy those values.
  *
@@ -39,7 +40,13 @@ export const GET = withAuth(
           console.error("[watchlist] failed to clean up expired items:", (error as Error).message),
         );
       }
-      const prices = await getLatestPrices(items);
+      // Prices are an extra: if they can't be read, the list still loads, without them.
+      let prices: Awaited<ReturnType<typeof getLatestPrices>> = new Map();
+      try {
+        prices = await getLatestPrices(items);
+      } catch (error) {
+        console.error(`[watchlist] latest prices failed for user ${auth.user.id}:`, error);
+      }
       const withPrices = items.map((item) => ({
         ...item,
         ...(prices.get(latestPriceKey(item.eventId, item.selectionName)) ?? { currentOdds: null, snapshotAt: null }),

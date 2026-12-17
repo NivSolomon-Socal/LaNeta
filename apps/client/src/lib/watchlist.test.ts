@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatPercent,
   groupByEvent,
+  upcomingCount,
   oddsMovement,
   parseTargetOdds,
   passedTargetNotice,
@@ -149,5 +150,18 @@ describe('passedTargetNotice', () => {
   it('price exactly on the target, and no current price (uses the starting one)', () => {
     expect(passedTargetNotice(2, 2.2, 2.2)).toMatch(/ya está en 2.20: te avisaremos cuando vuelva a cruzarla/)
     expect(passedTargetNotice(2, null, 2)).toMatch(/ya está en 2.00/)
+  })
+})
+
+describe('upcomingCount', () => {
+  const now = new Date('2026-12-17T12:00:00Z')
+  it('counts only events that have not started, as the server does', () => {
+    const items = [
+      { startTime: '2026-12-17T11:55:00Z' }, // kicked off 5 minutes ago
+      { startTime: '2026-12-17T12:00:00Z' }, // starts now: not upcoming (server uses startTime > now)
+      { startTime: '2026-12-17T14:00:00Z' },
+      { startTime: new Date('2026-12-18T00:00:00Z') },
+    ]
+    expect(upcomingCount(items, now)).toBe(2)
   })
 })

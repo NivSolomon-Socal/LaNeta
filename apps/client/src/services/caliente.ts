@@ -10,6 +10,7 @@ import type {
 } from '@/types/caliente'
 import type { Event, Team, League, MarketOdds, OddsValue, SportType } from '@/types'
 import { hotGameToEvent, type NeutralGame } from '@/lib/sports-format'
+import { parseFeedTime } from '@/lib/feed-time'
 
 // Use local API proxy to avoid CORS issues
 // The API routes in /app/api/ proxy requests to the Caliente server
@@ -182,7 +183,7 @@ function transformEventWithOdds(
       league,
       homeTeam,
       awayTeam,
-      startTime: new Date(ev.start_time),
+      startTime: parseFeedTime(ev.start_time),
       status,
       markets,
       isFeatured: false,
@@ -346,7 +347,7 @@ function transformCalienteEvent(
       league,
       homeTeam,
       awayTeam,
-      startTime: new Date(ev.start_time),
+      startTime: parseFeedTime(ev.start_time),
       status,
       markets,
       isFeatured: false,

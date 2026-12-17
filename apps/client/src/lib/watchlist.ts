@@ -22,6 +22,13 @@ export function groupByEvent<T extends { eventId: string }>(items: T[]): [string
   return [...groups]
 }
 
+/**
+ * Items whose event hasn't started: what the server counts against the limit
+ * (`startTime > now`). A list fetched a while ago can hold events that started since.
+ */
+export const upcomingCount = (items: { startTime: string | Date }[], now = new Date()) =>
+  items.filter(item => new Date(item.startTime).getTime() > now.getTime()).length
+
 export interface OddsMovement {
   direction: 'up' | 'down' | 'flat'
   /** Current minus initial, in decimal odds, rounded to 2 decimals. */
