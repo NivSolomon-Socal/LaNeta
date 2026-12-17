@@ -296,6 +296,39 @@ describe("listEventComments", () => {
   });
 });
 
+describe("isLiked for the viewer", () => {
+  it("marks the viewer's likes on comments, their replies and paged replies; false for others and anonymous", async () => {
+    const author = await newUser();
+    const fan = await newUser();
+    const other = await newUser();
+    const top = await post(author.id, "top");
+    const plain = await post(author.id, "plain");
+    const reply = await post(author.id, "reply", { parentId: top.id });
+    await toggleLike(top.id, fan.id, db);
+    await toggleLike(reply.id, fan.id, db);
+    await toggleLike(plain.id, other.id, db);
+
+    const flags = (r: Awaited<ReturnType<typeof listEventComments>>) =>
+      Object.fromEntries(r.comments.map((c) => [c.content, [c.isLiked, c.replies.map((x) => x.isLiked)]]));
+    const asFan = await listEventComments(eventId, { ...page, sort: "newest", viewerId: fan.id }, db);
+    expect(flags(asFan)).toEqual({ top: [true, [true]], plain: [false, []] });
+    expect(flags(await listEventComments(eventId, { ...page, sort: "newest", viewerId: other.id }, db))).toEqual({
+      top: [false, [false]],
+      plain: [true, []],
+    });
+    expect(flags(await listEventComments(eventId, { ...page, sort: "newest" }, db))).toEqual({
+      top: [false, [false]],
+      plain: [false, []],
+    });
+
+    expect((await listReplies(top.id, { ...page, viewerId: fan.id }, db))?.replies.map((r) => r.isLiked)).toEqual([true]);
+    expect((await listReplies(top.id, page, db))?.replies.map((r) => r.isLiked)).toEqual([false]);
+
+    await toggleLike(top.id, fan.id, db); // unlike
+    expect(flags(await listEventComments(eventId, { ...page, sort: "newest", viewerId: fan.id }, db)).top?.[0]).toBe(false);
+  });
+});
+
 describe("getComment / listReplies", () => {
   it("returns an active comment with up to 5 active replies, and null once flagged or removed", async () => {
     const user = await newUser();

@@ -140,3 +140,15 @@ export function withRole(
 export function withApiKey(handler: RouteHandler): RouteHandler {
   return async (req, ctx) => (hasValidApiKey(req) ? handler(req, ctx) : jsonError(401, "Unauthorized"));
 }
+
+/**
+ * For public routes that personalise their answer: the database id of the
+ * signed-in, active user, or null for anyone else (no token, a bad token, no
+ * row, a deleted account). Never fails the request.
+ */
+export async function optionalUserId(req: Request): Promise<string | null> {
+  const clerkId = await verifyBearer(req);
+  if (!clerkId || clerkId === MISCONFIGURED) return null;
+  const user = await findAuthUserByClerkId(clerkId);
+  return user && user.status === "ACTIVE" ? user.id : null;
+}

@@ -26,7 +26,7 @@ export interface Comment {
   replies?: Comment[]
   createdAt: string
   updatedAt: string
-  // Client-side
+  // Whether the signed-in user liked it (sent with a session; absent on new comments)
   isLiked?: boolean
 }
 

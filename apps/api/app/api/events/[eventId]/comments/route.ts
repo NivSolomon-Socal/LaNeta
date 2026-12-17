@@ -1,10 +1,12 @@
 import { listEventComments, parsePageQuery, parseSort } from "@laneta/core/comments";
+import { optionalUserId } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/events/:eventId/comments?cursor&limit&sort — public.
+ * GET /api/events/:eventId/comments?cursor&limit&sort — public; with a session,
+ * each comment and reply also says `isLiked` (false without one).
  * Active top-level comments for an event, newest first (sort=top: most liked
  * first), each with its first 3 active replies. Cursor pagination: up to 50 a
  * page, 20 by default. Same response as laneta-server:
@@ -22,7 +24,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ eventId: string
   if (!page.ok) return jsonError(400, page.error);
 
   try {
-    const data = await listEventComments(eventId, { ...page.data, sort: parseSort(params) });
+    const data = await listEventComments(eventId, { ...page.data, sort: parseSort(params), viewerId: await optionalUserId(req) });
     return Response.json({ success: true, data });
   } catch (error) {
     console.error(`[comments] list failed for event ${eventId}:`, error);

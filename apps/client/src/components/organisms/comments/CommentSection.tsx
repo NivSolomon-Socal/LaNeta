@@ -6,6 +6,7 @@ import { useUser } from '@/contexts/UserContext'
 import { MessageCircle } from 'lucide-react'
 import {
   getEventComments,
+  getCommentReplies,
   createComment,
   toggleLike,
   deleteComment as apiDeleteComment,
@@ -14,6 +15,9 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
+import { addLoadedReplies, commentsViewer, createLikeQueue, flipLike, setLiked, updateComment } from './comment-state'
+import { shouldLoadMore } from './load-more'
+import { createLatestGuard } from '@/lib/latest-request'
 
 interface CommentSectionProps {
   eventId: string
@@ -30,7 +34,8 @@ export function CommentSection({
   eventLeague,
   eventDate,
 }: CommentSectionProps) {
-  const { isSignedIn, getToken } = useAuth()
+  const { isLoaded, isSignedIn, getToken } = useAuth()
+  const viewer = commentsViewer({ isLoaded, isSignedIn })
   const { user } = useUser()
   const [comments, setComments] = useState<Comment[]>([])
   const [sort, setSort] = useState<SortMode>('newest')
@@ -39,18 +44,24 @@ export function CommentSection({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false)
   const loadMoreRef = useRef<HTMLDivElement>(null)
+  const fetchGuard = useRef(createLatestGuard())
+  const likeQueue = useRef(createLikeQueue())
 
   // ── Fetch comments ──
   const fetchComments = useCallback(
     async (cursor?: string) => {
+      const isCurrent = fetchGuard.current.start()
       try {
         if (cursor) setLoadingMore(true)
         else setLoading(true)
         setError('')
+        setLoadMoreFailed(false)
 
-        const token = isSignedIn ? await getToken() : null
+        const token = viewer === 'signed-in' ? await getToken() : null
         const data = await getEventComments(eventId, { cursor, sort, limit: 20 }, token)
+        if (!isCurrent()) return // a newer sort/event request replaced this one
 
         if (cursor) {
           setComments((prev) => [...prev, ...data.comments])
@@ -60,20 +71,24 @@ export function CommentSection({
         setHasMore(data.hasMore)
         setNextCursor(data.nextCursor)
       } catch (err: any) {
+        if (!isCurrent()) return
         console.error('Failed to load comments:', err)
         setError('Error al cargar comentarios')
+        if (cursor) setLoadMoreFailed(true)
       } finally {
-        setLoading(false)
-        setLoadingMore(false)
+        if (isCurrent()) {
+          setLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
-    [eventId, sort, isSignedIn, getToken]
+    [eventId, sort, viewer, getToken]
   )
 
-  // Initial fetch + re-fetch on sort change
+  // Initial fetch + re-fetch on sort change, once auth has loaded (see commentsViewer)
   useEffect(() => {
-    fetchComments()
-  }, [fetchComments])
+    if (viewer !== 'wait') fetchComments()
+  }, [viewer, fetchComments])
 
   // Intersection observer for infinite scroll
   useEffect(() => {
@@ -82,7 +97,11 @@ export function CommentSection({
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !loadingMore && nextCursor) {
+        if (
+          entries[0].isIntersecting &&
+          nextCursor &&
+          shouldLoadMore({ hasMore, loadingMore, nextCursor, loadMoreFailed })
+        ) {
           fetchComments(nextCursor)
         }
       },
@@ -91,7 +110,7 @@ export function CommentSection({
 
     observer.observe(el)
     return () => observer.disconnect()
-  }, [hasMore, loadingMore, nextCursor, fetchComments])
+  }, [hasMore, loadingMore, nextCursor, loadMoreFailed, fetchComments])
 
   // ── Socket.io real-time ──
   useCommentSocket(eventId, {
@@ -222,37 +241,30 @@ export function CommentSection({
     [eventId, eventName, eventLeague, eventDate, getToken]
   )
 
+  // "Ver más": the replies go into the parent's list, where likes and deletes find them.
+  const handleLoadReplies = useCallback(
+    async (parentId: string, cursor?: string): Promise<string | null> => {
+      const token = isSignedIn ? await getToken() : null
+      const data = await getCommentReplies(parentId, cursor, token)
+      setComments((prev) => addLoadedReplies(prev, parentId, data.replies))
+      return data.replies.at(-1)?.id ?? null
+    },
+    [isSignedIn, getToken]
+  )
+
   const handleToggleLike = useCallback(
     async (commentId: string) => {
       const token = await getToken()
       if (!token) return
 
       // Optimistic
-      setComments((prev) =>
-        prev.map((c) => {
-          if (c.id === commentId) {
-            return {
-              ...c,
-              isLiked: !c.isLiked,
-              likesCount: c.likesCount + (c.isLiked ? -1 : 1),
-            }
-          }
-          if (c.replies?.some((r) => r.id === commentId)) {
-            return {
-              ...c,
-              replies: c.replies.map((r) =>
-                r.id === commentId
-                  ? { ...r, isLiked: !r.isLiked, likesCount: r.likesCount + (r.isLiked ? -1 : 1) }
-                  : r
-              ),
-            }
-          }
-          return c
-        })
-      )
+      setComments((prev) => updateComment(prev, commentId, flipLike))
 
       try {
-        await toggleLike(commentId, token)
+        // Calls go out one at a time in tap order; only the latest tap's answer
+        // wins over the guesses above (an earlier one is already outdated).
+        const { value, isLatest } = await likeQueue.current.run(commentId, () => toggleLike(commentId, token))
+        if (isLatest) setComments((prev) => setLiked(prev, commentId, value.liked))
       } catch {
         fetchComments()
       }
@@ -367,6 +379,7 @@ export function CommentSection({
               comment={comment}
               currentUserId={user?.id}
               onReply={handleSubmitReply}
+              onLoadReplies={handleLoadReplies}
               onLike={handleToggleLike}
               onDelete={handleDeleteComment}
             />
@@ -379,6 +392,14 @@ export function CommentSection({
         <div ref={loadMoreRef} className="flex justify-center py-4">
           {loadingMore && (
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-green-500" />
+          )}
+          {loadMoreFailed && nextCursor && (
+            <button
+              onClick={() => fetchComments(nextCursor)}
+              className="text-xs font-semibold text-green-500 hover:underline"
+            >
+              Reintentar
+            </button>
           )}
         </div>
       )}
