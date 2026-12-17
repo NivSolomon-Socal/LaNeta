@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
-import { REF_STORAGE_KEY, readStoredRef } from '@/lib/capture-params'
+import { REF_STORAGE_KEY, isRefRejected, readStoredRef, refAppliesToAccount } from '@/lib/capture-params'
 import { REWARDS_UNAVAILABLE_TEXT, isTemporaryFailure, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
 
 interface RewardsAvailability {
@@ -66,12 +66,20 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
     }
   }, [user, getToken, status, attempt])
 
-  // A referral code captured from any landing page (localStorage 'ref', kept 30 days), applied once rewards works.
-  // Kept in localStorage until it succeeds, so it's applied later if the API isn't there yet.
+  // A referral code captured from any landing page (localStorage 'ref', kept 30 days), applied once rewards works,
+  // and only to an account created after the code was captured (a new user the link brought in).
+  // Kept until the API accepts or rejects it, so it's applied later if the API isn't there yet.
   useEffect(() => {
     if (!user || status !== 'available') return
-    const code = readStoredRef(localStorage)
-    if (!code) return
+    const stored = readStoredRef(localStorage)
+    if (!stored) return
+    const applies = refAppliesToAccount(stored.savedAt, user.createdAt)
+    if (applies === false) {
+      localStorage.removeItem(REF_STORAGE_KEY)
+      return
+    }
+    if (applies === null) return
+    const { code } = stored
     ;(async () => {
       try {
         const token = await getToken()
@@ -82,7 +90,7 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
           body: JSON.stringify({ code }),
         })
         const data = await res.json().catch(() => ({}))
-        if (res.ok && data.success) localStorage.removeItem(REF_STORAGE_KEY)
+        if ((res.ok && data.success) || isRefRejected(res.status)) localStorage.removeItem(REF_STORAGE_KEY)
       } catch {
         // Kept for the next session.
       }

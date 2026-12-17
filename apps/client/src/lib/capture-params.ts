@@ -9,19 +9,24 @@ export function serializeRef(code: string, now: number): string {
   return JSON.stringify({ code, savedAt: now })
 }
 
+/** A saved referral code: the code and when it was captured (ms since epoch). */
+export interface StoredRef {
+  code: string
+  savedAt: number
+}
+
 /**
- * The referral code in a stored value, or null when there is none or it is older than 30 days.
- * A plain string (saved before the timestamp existed) counts as a code with no known age and
- * is kept, so a code captured by the previous version is not lost. Anything else unreadable → null.
+ * The referral code in a stored value, or null when there is none, it is older than 30 days, or
+ * it is unreadable. A value with no timestamp counts as unreadable: nothing ever stored one (the
+ * old client never saved `ref`), and without one it can't be shown to predate the sign-up.
  */
-export function parseStoredRef(raw: string | null, now: number): string | null {
+export function parseStoredRef(raw: string | null, now: number): StoredRef | null {
   if (!raw) return null
-  if (!raw.startsWith('{')) return raw
   try {
     const { code, savedAt } = JSON.parse(raw) as { code?: unknown; savedAt?: unknown }
     if (typeof code !== 'string' || !code || typeof savedAt !== 'number') return null
     if (now - savedAt > REF_TTL_MS) return null
-    return code
+    return { code, savedAt }
   } catch {
     return null
   }
@@ -31,11 +36,41 @@ export function parseStoredRef(raw: string | null, now: number): string | null {
 export function readStoredRef(
   storage: { getItem(key: string): string | null; removeItem(key: string): void },
   now: number = Date.now(),
-): string | null {
+): StoredRef | null {
   const raw = storage.getItem(REF_STORAGE_KEY)
-  const code = parseStoredRef(raw, now)
-  if (raw && !code) storage.removeItem(REF_STORAGE_KEY)
-  return code
+  const ref = parseStoredRef(raw, now)
+  if (raw && !ref) storage.removeItem(REF_STORAGE_KEY)
+  return ref
+}
+
+/** Slack for a browser clock that runs ahead of the server's. */
+export const REF_SIGNUP_GRACE_MS = 10 * 60 * 1000
+
+/**
+ * Whether a referral code may be applied to this account: only when it was captured before the
+ * account was created (within `REF_SIGNUP_GRACE_MS` for clock skew), i.e. the invite link brought
+ * a new user. The legacy API (`processReferralSignup`) doesn't check that the user is new, so an
+ * existing user opening someone's link would otherwise earn that person referral points.
+ * Null when the account's creation time is unknown: decide nothing, keep the code.
+ */
+export function refAppliesToAccount(
+  savedAt: number,
+  accountCreatedAt: string | number | null | undefined,
+  graceMs: number = REF_SIGNUP_GRACE_MS,
+): boolean | null {
+  if (accountCreatedAt == null || accountCreatedAt === '') return null
+  const created = typeof accountCreatedAt === 'number' ? accountCreatedAt : Date.parse(accountCreatedAt)
+  if (!Number.isFinite(created)) return null
+  return savedAt <= created + graceMs
+}
+
+/**
+ * Whether the API's answer to apply-referral means the code will never work for this user, so it
+ * is dropped instead of being sent on every app load: a 4xx other than 401/403 (signed out, token
+ * not ready) and 429 (rate limit). 400 is an unknown or own code in the legacy API.
+ */
+export function isRefRejected(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 429
 }
 
 /**
