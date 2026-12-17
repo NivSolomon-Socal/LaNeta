@@ -110,14 +110,14 @@ export default function LandingPage() {
       </section>
 
       {/* Calculator */}
-      <section id="features" className="scroll-mt-28 py-20 md:py-28">
+      <section id="features" className="scroll-mt-32 py-20 md:py-28">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <Calculator />
         </div>
       </section>
 
       {/* How It Works Section */}
-      <section id="how-it-works" className="scroll-mt-28 py-20 md:py-28 bg-bg-secondary/30">
+      <section id="how-it-works" className="scroll-mt-32 py-20 md:py-28 bg-bg-secondary/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
             <Badge variant="default" size="md" className="mb-4">

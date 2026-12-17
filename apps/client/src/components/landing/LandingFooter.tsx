@@ -27,7 +27,7 @@ export function LandingFooter() {
               </span>
             </Link>
             <p className="text-text-secondary text-sm leading-relaxed">
-              El comparador de cuotas deportivas #1 de México. Encuentra las mejores
+              El comparador de cuotas deportivas de México. Encuentra las mejores
               cuotas de los principales proveedores en un solo lugar.
             </p>
 
