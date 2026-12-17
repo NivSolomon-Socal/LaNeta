@@ -76,8 +76,52 @@ export function isRefRejected(status: number): boolean {
   return REF_REJECTED_STATUSES.has(status)
 }
 
+/** Plain query params saved as is: the ad/affiliate tracking values and the market area. */
+export const TRACKED_PARAMS = ['var1', 'var2', 'area'] as const
+
 /**
- * Saves the `area` and `ref` query params of the current URL; returns the keys it saved. `ref`
+ * The query params of a landing URL, including those of the page a visitor was going to: a
+ * signed-out visit to a page that needs sign-in lands on `/sign-in?redirect_url=<that URL>`
+ * (Clerk), so `/dashboard?ref=ABC` arrives as `/sign-in?redirect_url=…%3Fref%3DABC`. A param on
+ * the URL itself wins over the same one in `redirect_url`. Its host isn't checked: behind a proxy
+ * Clerk may build it with an internal host, and anyone can put `?ref=` on a link directly anyway.
+ * `origin` only resolves a relative `redirect_url`.
+ */
+export function landingParams(search: string, origin: string): URLSearchParams {
+  const params = new URLSearchParams(search)
+  const redirectUrl = params.get('redirect_url')
+  if (!redirectUrl) return params
+  let target: URL
+  try {
+    target = new URL(redirectUrl, origin)
+  } catch {
+    return params
+  }
+  const merged = new URLSearchParams(target.search)
+  merged.delete('redirect_url')
+  for (const [key, value] of params) merged.set(key, value)
+  return merged
+}
+
+/**
+ * A path with the given query params appended, for a server redirect that must keep them
+ * (`/?ref=ABC` → `/sign-in?ref=ABC`). Takes Next's `searchParams` (repeated keys as arrays).
+ */
+export function pathWithParams(
+  path: string,
+  searchParams: Record<string, string | string[] | undefined>,
+): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(searchParams)) {
+    for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) params.append(key, v)
+  }
+  const qs = params.toString()
+  return qs ? `${path}?${qs}` : path
+}
+
+/**
+ * Saves the `var1`, `var2`, `area` and `ref` query params (pass `landingParams` to include those
+ * in `redirect_url`); returns the keys it saved. `ref`
  * is stored with a timestamp (see `serializeRef`); a different code replaces the stored one.
  * Opening the same code again keeps its first capture time, so a new user who taps the invite
  * link again after signing up still counts as brought in by it.
@@ -88,10 +132,12 @@ export function captureParams(
   now: number = Date.now(),
 ): string[] {
   const saved: string[] = []
-  const area = params.get('area')
-  if (area) {
-    storage.setItem('area', area)
-    saved.push('area')
+  for (const key of TRACKED_PARAMS) {
+    const value = params.get(key)
+    if (value) {
+      storage.setItem(key, value)
+      saved.push(key)
+    }
   }
   const ref = params.get(REF_PARAM)?.trim()
   if (ref) {

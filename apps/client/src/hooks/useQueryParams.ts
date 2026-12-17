@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useCallback } from 'react';
-
-const TRACKED_PARAMS = ['var1', 'var2', 'area'] as const;
+import { TRACKED_PARAMS, landingParams } from '@/lib/capture-params';
 
 /**
  * Captures var1 & var2 from URL query params on mount, persists them in localStorage,
@@ -20,8 +19,8 @@ export function useQueryParams() {
       }
     }
 
-    // Check current URL params and persist if present
-    const urlParams = new URLSearchParams(window.location.search);
+    // Check current URL params (and those in Clerk's redirect_url, see landingParams) and persist if present
+    const urlParams = landingParams(window.location.search, window.location.origin);
     for (const key of TRACKED_PARAMS) {
       const value = urlParams.get(key);
       if (value) {

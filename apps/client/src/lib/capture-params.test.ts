@@ -4,7 +4,9 @@ import {
   REF_TTL_MS,
   captureParams,
   isRefRejected,
+  landingParams,
   parseStoredRef,
+  pathWithParams,
   readStoredRef,
   refAppliesToAccount,
   serializeRef,
@@ -122,5 +124,68 @@ describe('isRefRejected', () => {
   })
   it('keeps it on a missing route, auth, rate limit, other 4xx, server errors and success', () => {
     for (const s of [200, 401, 403, 404, 405, 410, 429, 500, 502]) expect(isRefRejected(s)).toBe(false)
+  })
+})
+
+const ORIGIN = 'https://app.laneta.mx'
+
+describe('captureParams tracking params', () => {
+  it('saves var1, var2 and area as is', () => {
+    const s = fakeStorage()
+    expect(captureParams(new URLSearchParams('var1=fb&var2=camp7&area=mx'), s, NOW)).toEqual(['var1', 'var2', 'area'])
+    expect(s.data).toEqual({ var1: 'fb', var2: 'camp7', area: 'mx' })
+  })
+})
+
+describe('landingParams', () => {
+  it('returns the URL params as they are when there is no redirect_url', () => {
+    expect(landingParams('?ref=ABC&var1=x', ORIGIN).toString()).toBe('ref=ABC&var1=x')
+  })
+
+  it('reads the params of the page a signed-out visitor was sent away from (Clerk redirect_url)', () => {
+    const redirect = encodeURIComponent(`${ORIGIN}/dashboard?ref=ABC&var1=fb&var2=camp7&area=mx`)
+    const p = landingParams(`?redirect_url=${redirect}`, ORIGIN)
+    expect(p.get('ref')).toBe('ABC')
+    expect(p.get('var1')).toBe('fb')
+    expect(p.get('var2')).toBe('camp7')
+    expect(p.get('area')).toBe('mx')
+  })
+
+  it('accepts a relative redirect_url', () => {
+    expect(landingParams(`?redirect_url=${encodeURIComponent('/event/1?ref=ABC')}`, ORIGIN).get('ref')).toBe('ABC')
+  })
+
+  it('a param on the URL itself wins over the one in redirect_url', () => {
+    const redirect = encodeURIComponent(`${ORIGIN}/dashboard?ref=OLD`)
+    expect(landingParams(`?ref=NEW&redirect_url=${redirect}`, ORIGIN).get('ref')).toBe('NEW')
+  })
+
+  it('reads a redirect_url on another host (Clerk may build it with an internal host behind a proxy)', () => {
+    const redirect = encodeURIComponent('http://10.0.0.5:8080/dashboard?ref=ABC')
+    expect(landingParams(`?redirect_url=${redirect}`, ORIGIN).get('ref')).toBe('ABC')
+  })
+
+  it('ignores an unreadable redirect_url', () => {
+    expect(landingParams('?redirect_url=http%3A%2F%2F%5B&var1=x', ORIGIN).get('var1')).toBe('x')
+  })
+
+  it('end to end: a protected page link saves the code on sign-in', () => {
+    const s = fakeStorage()
+    const redirect = encodeURIComponent(`${ORIGIN}/futbol?ref=ABC&var1=fb`)
+    captureParams(landingParams(`?redirect_url=${redirect}`, ORIGIN), s, NOW)
+    expect(readStoredRef(s, NOW)?.code).toBe('ABC')
+    expect(s.data.var1).toBe('fb')
+  })
+})
+
+describe('pathWithParams', () => {
+  it('keeps every query param on the redirect', () => {
+    expect(pathWithParams('/sign-in', { ref: 'ABC', var1: 'fb', var2: 'c 7' })).toBe('/sign-in?ref=ABC&var1=fb&var2=c+7')
+  })
+  it('keeps repeated params and skips undefined', () => {
+    expect(pathWithParams('/sign-in', { a: ['1', '2'], b: undefined })).toBe('/sign-in?a=1&a=2')
+  })
+  it('is the bare path with no params', () => {
+    expect(pathWithParams('/sign-in', {})).toBe('/sign-in')
   })
 })
