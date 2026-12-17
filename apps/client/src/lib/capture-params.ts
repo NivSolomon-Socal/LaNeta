@@ -64,22 +64,27 @@ export function refAppliesToAccount(
   return savedAt <= created + graceMs
 }
 
+/** Answers to apply-referral that mean the code itself was refused (400 is an unknown or own code in the legacy API). */
+const REF_REJECTED_STATUSES = new Set([400, 409, 422])
+
 /**
  * Whether the API's answer to apply-referral means the code will never work for this user, so it
- * is dropped instead of being sent on every app load: a 4xx other than 401/403 (signed out, token
- * not ready) and 429 (rate limit). 400 is an unknown or own code in the legacy API.
+ * is dropped instead of being sent on every app load: only 400, 409 and 422. Anything else keeps
+ * it, including 404, which means the route isn't ported yet (the rewards proxy passes it through).
  */
 export function isRefRejected(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 429
+  return REF_REJECTED_STATUSES.has(status)
 }
 
 /**
  * Saves the `area` and `ref` query params of the current URL; returns the keys it saved. `ref`
- * is stored with a timestamp (see `serializeRef`); a newer link replaces an older code.
+ * is stored with a timestamp (see `serializeRef`); a different code replaces the stored one.
+ * Opening the same code again keeps its first capture time, so a new user who taps the invite
+ * link again after signing up still counts as brought in by it.
  */
 export function captureParams(
   params: { get(key: string): string | null },
-  storage: { setItem(key: string, value: string): void },
+  storage: { getItem(key: string): string | null; setItem(key: string, value: string): void },
   now: number = Date.now(),
 ): string[] {
   const saved: string[] = []
@@ -90,7 +95,8 @@ export function captureParams(
   }
   const ref = params.get(REF_PARAM)?.trim()
   if (ref) {
-    storage.setItem(REF_STORAGE_KEY, serializeRef(ref, now))
+    const stored = parseStoredRef(storage.getItem(REF_STORAGE_KEY), now)
+    if (stored?.code !== ref) storage.setItem(REF_STORAGE_KEY, serializeRef(ref, now))
     saved.push(REF_PARAM)
   }
   return saved

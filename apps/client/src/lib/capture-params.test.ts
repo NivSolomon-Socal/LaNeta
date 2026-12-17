@@ -42,6 +42,20 @@ describe('captureParams', () => {
     captureParams(new URLSearchParams('ref=NEW'), s, NOW + 1000)
     expect(readStoredRef(s, NOW + 1000)?.code).toBe('NEW')
   })
+
+  it('opening the same code again keeps its first capture time', () => {
+    const s = fakeStorage()
+    captureParams(new URLSearchParams('ref=ABC'), s, NOW)
+    captureParams(new URLSearchParams('ref=ABC'), s, NOW + 3 * 24 * 60 * 60 * 1000)
+    expect(JSON.parse(s.data.ref!)).toEqual({ code: 'ABC', savedAt: NOW })
+  })
+
+  it('the same code captured after the stored one expired gets a new time', () => {
+    const s = fakeStorage()
+    captureParams(new URLSearchParams('ref=ABC'), s, NOW)
+    captureParams(new URLSearchParams('ref=ABC'), s, NOW + REF_TTL_MS + 1)
+    expect(JSON.parse(s.data.ref!)).toEqual({ code: 'ABC', savedAt: NOW + REF_TTL_MS + 1 })
+  })
 })
 
 describe('parseStoredRef', () => {
@@ -103,10 +117,10 @@ describe('refAppliesToAccount', () => {
 })
 
 describe('isRefRejected', () => {
-  it('drops the code on a 4xx that will not change (unknown or own code)', () => {
-    for (const s of [400, 404, 409, 422]) expect(isRefRejected(s)).toBe(true)
+  it('drops the code only when the code itself was refused (unknown or own code)', () => {
+    for (const s of [400, 409, 422]) expect(isRefRejected(s)).toBe(true)
   })
-  it('keeps it on auth, rate limit, server errors and success', () => {
-    for (const s of [200, 401, 403, 429, 500, 502]) expect(isRefRejected(s)).toBe(false)
+  it('keeps it on a missing route, auth, rate limit, other 4xx, server errors and success', () => {
+    for (const s of [200, 401, 403, 404, 405, 410, 429, 500, 502]) expect(isRefRejected(s)).toBe(false)
   })
 })
