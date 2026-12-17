@@ -7,8 +7,8 @@
 | **PR** | none |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `837659e` landing-pages: marketing home page at / (calculator, how it works, CTAs), signed-in users go to /dashboard |
-| **Tests** | client 54 passed (+10 in `betting-math.test.ts`), `tsc --noEmit` clean, `next build` passes (2026-12-17) |
+| **Last logged commit** | `ccd7492` landing-pages: anchor offset on phones, no "#1" claim in the footer, tests for the signed-in redirect |
+| **Tests** | client 59 passed (+10 in `betting-math.test.ts`, +5 in `proxy.test.ts`), `tsc --noEmit` clean, `next build` passes (2026-12-17) |
 | **Depends on** | the player app (`client`, #75) |
 | **Stacked on** | `client` (#75). The user asked for the branch to be cut from `client`; per CLAUDE.md the PR cannot be opened until #75 is merged and `main` is merged in |
 
@@ -72,6 +72,15 @@ Nav (sign-in, sign-up, section links; a second row of section links on small scr
 
 ## Changelog
 
+### 2026-12-17: browser test, fixes
+- **Why:** the PR description listed the page in a browser, phone widths and the signed-in redirect as not checked. The user asked for them to be tested.
+- **Asked by:** the user.
+- **Changed:** the section anchors landed 9px under the two-row mobile nav, so `scroll-mt-28` became `scroll-mt-32`. The footer still said "comparador de cuotas deportivas #1 de México", one of the claims the branch removed, so "#1" is gone.
+- **Commits:** `ccd7492` landing-pages: anchor offset on phones, no "#1" claim in the footer, tests for the signed-in redirect
+- **Files:** `apps/client/src/app/(landing)/page.tsx`, `src/components/landing/LandingFooter.tsx`, `src/proxy.test.ts` (new).
+- **Tests:** client 54 → 59 (`proxy.test.ts`: signed-out sees `/`, signed-in goes to `/dashboard`, query string kept, no redirect on `/sign-up` and `/sign-in`, private pages still protected).
+- **Checked:** Playwright (Chromium) against the dev server at 1280x800, 390x844 touch and 390x844 reduced motion: 59 checks, all pass after the fixes. They cover status 200, one `<h1>`, no `<button>` in a link, no horizontal overflow, removed claims, calculator valid and invalid input, anchor position, ball animation (spins, stops under reduced motion), CTA links with `var1`/`var2`/`area`, params used on a later visit, and the first-visit popup. The Clerk redirect itself is tested with a stand-in for Clerk, not a real session. Microsoft Clarity throws `a[c] is not a function` on this page and on `/sign-in`; it comes from the root layout, not this branch.
+
 ### 2026-12-17: landing page built on `client`
 - **Why:** the user asked to see the old landing pages, then to build them as a local branch cut from `client`, then to fix a code review's findings (bugs 1-8, then the nested buttons).
 - **Asked by:** the user. Review findings fixed from two `/code-review` runs.
@@ -95,11 +104,14 @@ Nav (sign-in, sign-up, section links; a second row of section links on small scr
 | `apps/client/src/proxy.ts` | Redirect signed-in visitors from `/` to `/dashboard` |
 
 - Same stack as `client`: Next 16, React 19, `@clerk/nextjs` 7. The old site was on Next 14 and Clerk 6.
-- Commits, oldest first (`git log --no-merges client..HEAD`): `837659e` 2026-12-17 landing-pages: marketing home page at / (calculator, how it works, CTAs), signed-in users go to /dashboard
+- Commits, oldest first (`git log --no-merges client..HEAD`):
+  - `837659e` 2026-12-17 landing-pages: marketing home page at / (calculator, how it works, CTAs), signed-in users go to /dashboard
+  - `b450233` 2026-12-17 landing-pages: build log
+  - `ccd7492` 2026-12-17 landing-pages: anchor offset on phones, no "#1" claim in the footer, tests for the signed-in redirect
 
 ## Verification
 
-`tsc --noEmit` clean, `vitest run` 54 passed, `next build` passes (2026-12-17). Not run: the redirect for a signed-in user, the page in a browser, mobile widths.
+`tsc --noEmit` clean, `vitest run` 59 passed, `next build` passes, 59 browser checks pass (2026-12-17). Not run: the redirect with a real Clerk session.
 
 ## Open issues & follow-ups
 
