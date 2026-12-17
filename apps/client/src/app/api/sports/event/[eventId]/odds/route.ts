@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { apiProxyHeaders } from '@/lib/api-proxy'
 
 const CALIENTE_API_URL = process.env.NEXT_PUBLIC_CALIENTE_API_URL || 'http://localhost:3002'
 
@@ -29,7 +30,7 @@ export async function GET(
     const response = await fetch(
       `${CALIENTE_API_URL}/api/sports/event/${eventId}/odds?mktSort=${encodeURIComponent(mktSort)}`,
       {
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...apiProxyHeaders(request) },
         cache: 'no-store',
       }
     )

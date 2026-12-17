@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (local, not pushed, no PR) |
+| **Status** | 🟡 PR open |
 | **Branch** | `remove-clarity` |
-| **PR** | none |
+| **PR** | [#87](https://github.com/NivSolomon-Socal/LaNeta/pull/87) → `client` |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
 | **Last logged commit** | `d6577a2` remove-clarity: remove the inline Microsoft Clarity script from the root layout |
@@ -47,6 +47,12 @@ One line deleted: the `<Script id="clarity" ...>` in the root layout. Nothing el
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (#76, #77), PR #87 opened
+- **Why:** `client` moved on (#76 onboarding fixes and #77 realtime fixes merged into it), and #87 conflicted with it. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was the build-log index, where both sides added a row; both are kept and this step is row 40, now "PR open, #87".
+- **Commits:** merge of `origin/client` into `remove-clarity`.
+- **Checked:** `tsc --noEmit`, `vitest run` and `next build` after the merge.
+
 ### 2026-12-17: Clarity script removed
 - **Why:** the user decided to stop using Clarity and use PostHog later. **Asked by:** the user.
 - **Changed:** the root layout no longer injects Clarity, so it loads only through GTM until the tag is removed there. The double-load error no longer appears.
@@ -61,7 +67,7 @@ One line deleted: the `<Script id="clarity" ...>` in the root layout. Nothing el
 |---|---|
 | `apps/client/src/app/layout.tsx` | Root layout; the Clarity `<Script>` is removed |
 
-- Commits, oldest first (`git log --no-merges client..HEAD`): `d6577a2` 2026-12-17 remove-clarity: remove the inline Microsoft Clarity script from the root layout
+- Commits, oldest first (`git log --no-merges client..HEAD`), plus one merge of `client`: `d6577a2` 2026-12-17 remove-clarity: remove the inline Microsoft Clarity script from the root layout
 
 ## Verification
 
@@ -72,4 +78,4 @@ One line deleted: the `<Script id="clarity" ...>` in the root layout. Nothing el
 - **Remove the Clarity tag in the GTM container `GTM-TVWDXGG2`.** Until then Clarity still loads on every page.
 - Stacked on `client` (#75): no PR until #75 is merged and `main` is merged in.
 - `docs/ux/ux-improvements.md` item B12 can be marked fixed on the `docs` branch.
-- Not pushed.
+
