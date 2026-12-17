@@ -12,6 +12,10 @@ import { BrandSelector } from '@/components/molecules/BrandSelector'
 import { cn } from '@/lib/utils'
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, countryOfTypedNumber, phoneErrorToSpanish, toE164 } from '@/lib/phone'
 import { CountryPhonePicker } from '@/components/molecules/CountryPhonePicker'
+import {
+  ONBOARDING_STEPS, isValidBudget, missingSteps, onboardingMode, prefillFromUser, resolveStep, safeNext,
+  type OnboardingStep,
+} from '@/lib/onboarding'
 import type { CountryCode } from 'libphonenumber-js/max'
 import {
   Target, Flame, Diamond, Rocket, Coffee, Zap, Trophy, Coins, Timer, Bell,
@@ -32,11 +36,13 @@ const TIME_STEPS = [
   { value: '12 hours', minutes: 720, label: '12H+', tag: 'Pro', icon: Trophy, iconColor: '#F59E0B' },
 ]
 
-const STEPS = [
-  { number: 1, title: 'Presupuesto', icon: Coins, iconColor: '#F59E0B', accent: '#FF6B35', cta: 'VAMOS' },
-  { number: 2, title: 'Cuentas', icon: Building2, iconColor: '#818CF8', accent: '#818CF8', cta: 'SIGUIENTE' },
-  { number: 3, title: 'Tiempo', icon: Timer, iconColor: '#CF3E81', accent: '#CF3E81', cta: 'CASI LISTO' },
-  { number: 4, title: 'Alertas', icon: Bell, iconColor: '#2DD4A0', accent: '#2DD4A0', cta: 'COMENZAR' },
+// One per /onboarding?step=<id>, in the order of ONBOARDING_STEPS (@/lib/onboarding).
+const STEPS: { number: number; id: OnboardingStep; title: string; icon: typeof Coins; iconColor: string; accent: string; cta: string }[] = [
+  { number: 1, id: 'budget', title: 'Presupuesto', icon: Coins, iconColor: '#F59E0B', accent: '#FF6B35', cta: 'VAMOS' },
+  { number: 2, id: 'accounts', title: 'Cuentas', icon: Building2, iconColor: '#818CF8', accent: '#818CF8', cta: 'SIGUIENTE' },
+  { number: 3, id: 'time', title: 'Tiempo', icon: Timer, iconColor: '#CF3E81', accent: '#CF3E81', cta: 'SIGUIENTE' },
+  { number: 4, id: 'phone', title: 'Teléfono', icon: Phone, iconColor: '#38BDF8', accent: '#38BDF8', cta: 'CASI LISTO' },
+  { number: 5, id: 'alerts', title: 'Alertas', icon: Bell, iconColor: '#2DD4A0', accent: '#2DD4A0', cta: 'COMENZAR' },
 ]
 
 declare global {
@@ -52,19 +58,36 @@ function GtmSignupEvent() {
     if (searchParams.get('gtm_signup') === '1') {
       window.dataLayer = window.dataLayer || []
       window.dataLayer.push({ event: 'sign_up' })
-      window.history.replaceState({}, '', '/onboarding')
+      // Drop only gtm_signup: step and next stay in the URL.
+      const url = new URL(window.location.href)
+      url.searchParams.delete('gtm_signup')
+      window.history.replaceState(null, '', `${url.pathname}${url.search}`)
     }
   }, [searchParams])
 
   return null
 }
 
+// useSearchParams (the ?step= in the URL) needs a Suspense boundary.
 export default function OnboardingPage() {
+  return (
+    <Suspense fallback={null}>
+      <OnboardingFlow />
+    </Suspense>
+  )
+}
+
+function OnboardingFlow() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { getToken } = useAuth()
-  const { user, refetch } = useUser()
+  const { user, loading, refetch } = useUser()
   const { pageReady } = useNavigationLoader()
-  const [step, setStep] = useState(1)
+  // new / full (prefilled) / single (one missing step) / done: see onboardingMode.
+  const mode = user ? onboardingMode(user) : 'new'
+  const missing = user ? missingSteps(user) : []
+  const next = safeNext(searchParams.get('next'))
+  const [prefilled, setPrefilled] = useState(false)
   const [direction, setDirection] = useState<'forward' | 'back'>('forward')
   const [amountToBet, setAmountToBet] = useState('')
   const [customAmount, setCustomAmount] = useState(false)
@@ -106,6 +129,25 @@ export default function OnboardingPage() {
     }
   }, [])
 
+  // Full flow for a user who onboarded before: start from the answers they gave then.
+  useEffect(() => {
+    if (loading || prefilled) return
+    if (user && mode === 'full') {
+      const p = prefillFromUser(user, { budgetPresets: BUDGET_PRESETS.map((b) => b.value), timeOptions: TIME_STEPS })
+      setAmountToBet(p.amountToBet)
+      setCustomAmount(p.customAmount)
+      setExistingAccounts(p.existingAccounts)
+      setTimeToSpend(p.timeToSpend)
+      setAlerts(p.alerts)
+      setSportsAlerts(p.sportsAlerts)
+      setWeeklyDigest(p.weeklyDigest)
+      setPromotions(p.promotions)
+      setPhoneCountry(p.phoneCountry)
+      setPhoneInput(p.phoneInput)
+    }
+    setPrefilled(true)
+  }, [loading, prefilled, user, mode])
+
   // Animated counter for budget display
   useEffect(() => {
     const target = parseFloat(amountToBet) || 0
@@ -136,30 +178,62 @@ export default function OnboardingPage() {
   const phoneE164 = toE164(phoneInput, phoneCountry)
   const showPhoneError = phoneTouched && phoneInput.trim() !== '' && !phoneE164
 
+  // The step comes from the URL (?step=<id>), corrected when it can't be shown yet
+  // (an earlier required answer is missing) or, in single mode, to the one missing step.
+  const requestedStep = searchParams.get('step')
+  const stepId = resolveStep(requestedStep, mode === 'done' ? 'new' : mode, missing, {
+    budget: isValidBudget(amountToBet),
+    phone: phoneE164 !== null,
+  })
+  const step = ONBOARDING_STEPS.indexOf(stepId) + 1
+  const ready = !loading && prefilled
+
+  /** This page's URL for `id`, keeping the other params (next, gtm_signup). */
+  const urlFor = useCallback(
+    (id: OnboardingStep) => {
+      const params = new URLSearchParams(searchParams.toString())
+      params.set('step', id)
+      return `/onboarding?${params.toString()}`
+    },
+    [searchParams]
+  )
+
+  // Keep the URL on the step actually shown (a missing, unknown or too-early ?step=).
+  useEffect(() => {
+    if (ready && mode !== 'done' && requestedStep !== stepId) router.replace(urlFor(stepId), { scroll: false })
+  }, [ready, mode, requestedStep, stepId, router, urlFor])
+
   const goNext = useCallback(() => {
-    if (step === 1) {
-      const amount = parseFloat(amountToBet)
-      if (isNaN(amount) || amount < 0 || amount > 1000000) {
+    if (stepId === 'budget') {
+      if (!isValidBudget(amountToBet)) {
         setErrors(['Ingresa un monto válido (máximo $1,000,000)'])
         return
       }
-      setErrors([])
     }
+    if (stepId === 'phone' && !phoneE164) {
+      setPhoneTouched(true)
+      setErrors([phoneInput.trim() ? 'Ingresa un número de teléfono válido' : 'Ingresa tu número de teléfono'])
+      return
+    }
+    setErrors([])
     // Celebration burst before transition
     setStepComplete(true)
     setTimeout(() => {
       setStepComplete(false)
       setDirection('forward')
-      setStep((s) => Math.min(s + 1, 4))
+      router.push(urlFor(ONBOARDING_STEPS[Math.min(step, ONBOARDING_STEPS.length - 1)]), { scroll: false })
     }, 400)
-  }, [step, amountToBet])
+  }, [stepId, step, amountToBet, phoneE164, phoneInput, router, urlFor])
 
   const goBack = useCallback(() => {
     setDirection('back')
-    setStep((s) => Math.max(s - 1, 1))
-  }, [])
+    setErrors([])
+    router.push(urlFor(ONBOARDING_STEPS[Math.max(step - 2, 0)]), { scroll: false })
+  }, [step, router, urlFor])
 
-  if (user?.onboardingCompleted) {
+  if (loading || !prefilled) return null
+
+  if (mode === 'done' && !showSuccess) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#050505]">
         <div className="text-center">
@@ -183,13 +257,13 @@ export default function OnboardingPage() {
     setIsSubmitting(true)
 
     const amount = parseFloat(amountToBet)
-    if (isNaN(amount) || amount < 0 || amount > 1000000) {
+    if (mode !== 'single' && !isValidBudget(amountToBet)) {
       setErrors(['Ingresa un monto válido (máximo $1,000,000)'])
       setIsSubmitting(false)
       return
     }
 
-    if (!phoneE164) {
+    if ((mode !== 'single' || stepId === 'phone') && !phoneE164) {
       setPhoneTouched(true)
       setErrors([phoneInput.trim() ? 'Ingresa un número de teléfono válido' : 'Ingresa tu número de teléfono'])
       setIsSubmitting(false)
@@ -206,27 +280,48 @@ export default function OnboardingPage() {
 
       const timeToSpendMinutes = TIME_STEPS.find((t) => t.value === timeToSpend)?.minutes || 180
 
-      const response = await fetch('/api/user/onboarding', {
-        method: 'POST',
+      const emailPreferences = { sportsAlerts, weeklyDigest, promotions }
+      // New users finish onboarding (POST). Users who onboarded before save only what
+      // they answer here through the profile update (PATCH /me), which keeps the rest.
+      let request: { method: 'POST' | 'PATCH'; url: string; body: Record<string, unknown> }
+      if (mode === 'new') {
+        request = {
+          method: 'POST',
+          url: '/api/user/onboarding',
+          body: {
+            amountToBet: amount,
+            timeToSpendMinutes,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            coordinates,
+            alerts,
+            existingAccounts,
+            phoneNumber: phoneE164,
+            phoneCountry,
+            emailPreferences,
+          },
+        }
+      } else if (mode === 'single') {
+        const fields: Partial<Record<OnboardingStep, Record<string, unknown>>> = {
+          time: { timeToSpendMinutes },
+          phone: { phoneNumber: phoneE164, phoneCountry },
+          alerts: { alerts, emailPreferences },
+        }
+        request = { method: 'PATCH', url: '/api/user/me', body: fields[stepId] ?? {} }
+      } else {
+        request = {
+          method: 'PATCH',
+          url: '/api/user/me',
+          body: { amountToBet: amount, timeToSpendMinutes, alerts, existingAccounts, phoneNumber: phoneE164, phoneCountry, emailPreferences },
+        }
+      }
+
+      const response = await fetch(request.url, {
+        method: request.method,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          amountToBet: amount,
-          timeToSpendMinutes,
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          coordinates,
-          alerts,
-          existingAccounts,
-          phoneNumber: phoneE164,
-          phoneCountry,
-          emailPreferences: {
-            sportsAlerts,
-            weeklyDigest,
-            promotions,
-          },
-        }),
+        body: JSON.stringify(request.body),
       })
 
       const data = await response.json()
@@ -235,8 +330,8 @@ export default function OnboardingPage() {
         setShowSuccess(true)
         setTimeout(async () => {
           await refetch()
-          router.push('/dashboard')
-        }, 2000)
+          router.replace(next ?? '/dashboard')
+        }, mode === 'single' ? 1000 : 2000)
       } else {
         setErrors((data.details || [data.error || 'Error al completar']).map(phoneErrorToSpanish))
       }
@@ -263,7 +358,7 @@ export default function OnboardingPage() {
         />
         <div
           className="absolute bottom-[-15%] right-[-10%] w-[45%] h-[45%] rounded-full blur-[140px] animate-drift-2 transition-colors duration-1000"
-          style={{ backgroundColor: `${STEPS[step === 4 ? 0 : step].accent}10` }}
+          style={{ backgroundColor: `${STEPS[step === STEPS.length ? 0 : step].accent}10` }}
         />
       </div>
 
@@ -336,7 +431,8 @@ export default function OnboardingPage() {
             <p className="text-[#71717A] text-sm">Configura tu perfil en 30 segundos</p>
           </div>
 
-          {/* XP-style Level Bar */}
+          {/* XP-style Level Bar (not in single mode: only one step to fill) */}
+          {mode !== 'single' && (
           <div className="mb-8">
             <div className="flex items-center justify-between mb-3">
               {STEPS.map((s) => (
@@ -345,7 +441,8 @@ export default function OnboardingPage() {
                   onClick={() => {
                     if (s.number < step) {
                       setDirection('back')
-                      setStep(s.number)
+                      setErrors([])
+                      router.push(urlFor(s.id), { scroll: false })
                     }
                   }}
                   className={cn(
@@ -370,8 +467,9 @@ export default function OnboardingPage() {
                   </span>
                   <span
                     className={cn(
-                      'text-xs font-bold uppercase tracking-wider transition-colors duration-300 hidden xs:inline',
-                      s.number === step ? 'text-white' : 'text-[#52525B]'
+                      // Only the current step's name: with 5 steps, every name doesn't fit the card.
+                      'text-xs font-bold uppercase tracking-wider transition-colors duration-300',
+                      s.number === step ? 'hidden xs:inline text-white' : 'hidden'
                     )}
                   >
                     {s.title}
@@ -385,7 +483,7 @@ export default function OnboardingPage() {
               <div
                 className="h-full rounded-full transition-all duration-700 ease-out relative"
                 style={{
-                  width: `${((step - 1) / 3) * 100}%`,
+                  width: `${((step - 1) / (STEPS.length - 1)) * 100}%`,
                   background: `linear-gradient(90deg, #FF6B35, ${currentStep.accent})`,
                   boxShadow: `0 0 16px ${currentStep.accent}60`,
                 }}
@@ -401,17 +499,18 @@ export default function OnboardingPage() {
               </div>
             </div>
             <div className="flex justify-between mt-1.5">
-              <span className="text-[10px] text-[#52525B] font-mono">NIVEL {step}/4</span>
+              <span className="text-[10px] text-[#52525B] font-mono">NIVEL {step}/{STEPS.length}</span>
               <span className="text-[10px] font-mono transition-colors duration-300" style={{ color: currentStep.accent }}>
-                {step === 1 ? '0%' : step === 2 ? '25%' : step === 3 ? '50%' : '75%'} completado
+                {Math.round(((step - 1) / STEPS.length) * 100)}% completado
               </span>
             </div>
           </div>
+          )}
 
           {/* Step content card */}
           <div className="bg-white/[0.03] backdrop-blur-xl border border-white/[0.08] rounded-2xl p-6 sm:p-8 shadow-[0_8px_40px_rgba(0,0,0,0.3)]">
             {/* Step 1: Budget */}
-            {step === 1 && (
+            {stepId === 'budget' && (
               <div
                 key="step1"
                 className={cn(direction === 'forward' ? 'animate-step-in-right' : 'animate-step-in-left')}
@@ -509,7 +608,7 @@ export default function OnboardingPage() {
             )}
 
             {/* Step 2: Existing Accounts */}
-            {step === 2 && (
+            {stepId === 'accounts' && (
               <div
                 key="step2"
                 className={cn(direction === 'forward' ? 'animate-step-in-right' : 'animate-step-in-left')}
@@ -536,7 +635,7 @@ export default function OnboardingPage() {
             )}
 
             {/* Step 3: Time - Slider */}
-            {step === 3 && (
+            {stepId === 'time' && (
               <div
                 key="step3"
                 className={cn(direction === 'forward' ? 'animate-step-in-right' : 'animate-step-in-left')}
@@ -612,20 +711,20 @@ export default function OnboardingPage() {
               </div>
             )}
 
-            {/* Step 4: Alerts */}
-            {step === 4 && (
+            {/* Step 4: Phone number (required) */}
+            {stepId === 'phone' && (
               <div
-                key="step4"
+                key="step-phone"
                 className={cn(direction === 'forward' ? 'animate-step-in-right' : 'animate-step-in-left')}
               >
                 <div className="text-center mb-6">
-                  <span
-                    className={cn('mb-2 block transition-transform', bellShake && 'animate-[wiggle_0.4s_ease-in-out]')}
-                  >
-                    <Bell className="w-10 h-10 mx-auto text-emerald-400" />
-                  </span>
-                  <h2 className="text-xl font-bold text-white mb-1 font-display">¿Activar alertas?</h2>
-                  <p className="text-sm text-[#71717A]">Te avisamos cuando encuentres la mejor cuota</p>
+                  <span className="mb-2 block"><Phone className="w-10 h-10 mx-auto text-sky-400" /></span>
+                  <h2 className="text-xl font-bold text-white mb-1 font-display">
+                    {mode === 'single' ? 'Completa tu perfil' : 'Tu número de teléfono'}
+                  </h2>
+                  <p className="text-sm text-[#71717A]">
+                    {mode === 'single' ? 'Solo falta tu número de teléfono para continuar' : 'Lo necesitamos para tu cuenta'}
+                  </p>
                 </div>
 
                 {/* Phone number (required) */}
@@ -671,6 +770,34 @@ export default function OnboardingPage() {
                         : 'Lo usamos para tu cuenta. Puedes escribirlo con o sin código de país.'}
                     </span>
                   </p>
+                </div>
+
+                {errors.length > 0 && (
+                  <div className="mt-4 p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-xl">
+                    {errors.map((error, index) => (
+                      <p key={index} className="text-sm text-[#EF4444] font-medium">
+                        {error}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Step 5: Alerts */}
+            {stepId === 'alerts' && (
+              <div
+                key="step-alerts"
+                className={cn(direction === 'forward' ? 'animate-step-in-right' : 'animate-step-in-left')}
+              >
+                <div className="text-center mb-6">
+                  <span
+                    className={cn('mb-2 block transition-transform', bellShake && 'animate-[wiggle_0.4s_ease-in-out]')}
+                  >
+                    <Bell className="w-10 h-10 mx-auto text-emerald-400" />
+                  </span>
+                  <h2 className="text-xl font-bold text-white mb-1 font-display">¿Activar alertas?</h2>
+                  <p className="text-sm text-[#71717A]">Te avisamos cuando encuentres la mejor cuota</p>
                 </div>
 
                 {/* Big animated toggle */}
@@ -769,7 +896,7 @@ export default function OnboardingPage() {
 
           {/* Navigation buttons */}
           <div className="flex gap-3 mt-6">
-            {step > 1 && (
+            {step > 1 && mode !== 'single' && (
               <button
                 type="button"
                 onClick={goBack}
@@ -779,7 +906,7 @@ export default function OnboardingPage() {
               </button>
             )}
 
-            {step < 4 ? (
+            {step < STEPS.length && mode !== 'single' ? (
               <button
                 type="button"
                 onClick={goNext}
@@ -802,13 +929,13 @@ export default function OnboardingPage() {
                 type="button"
                 onClick={handleSubmit}
                 isLoading={isSubmitting}
-                disabled={!phoneE164}
+                disabled={(mode !== 'single' || stepId === 'phone') && !phoneE164}
                 className="flex-1 !py-3.5 !text-sm !font-bold !tracking-wide !rounded-xl !shadow-[0_0_25px_rgba(45,212,160,0.3)] active:!scale-[0.95]"
                 style={{
                   background: 'linear-gradient(90deg, #2DD4A0, #22B88A)',
                 }}
               >
-                {currentStep.cta}
+                {mode === 'single' ? 'GUARDAR' : currentStep.cta}
               </Button>
             )}
           </div>

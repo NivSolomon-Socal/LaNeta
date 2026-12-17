@@ -39,5 +39,5 @@ export const PATCH = withAuth(
       return jsonError(500, "Failed to save tracking");
     }
   },
-  { allowMissingUser: true },
+  { allowMissingUser: true, allowIncomplete: true },
 );

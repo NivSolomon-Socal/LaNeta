@@ -54,7 +54,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("200: saves everything, normalizes the phone, returns the user", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const res = await POST(post(validBody), routeCtx);
@@ -82,7 +82,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("200 without amountToBet: stores and returns the default (100)", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const { amountToBet: _omitted, ...body } = validBody;
@@ -94,7 +94,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("200 with an unusable browser time zone ('Etc/Unknown'): keeps the default", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const res = await POST(post({ ...validBody, timeZone: "Etc/Unknown" }), routeCtx);
@@ -104,7 +104,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("400 'Onboarding already completed' on a second submission", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     await POST(post(validBody), routeCtx);
@@ -117,7 +117,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("400 with details when the phone number is missing or invalid", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
     const { phoneNumber: _omit, ...withoutPhone } = validBody;
 
@@ -138,7 +138,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("200 for a non-Mexican number typed locally with phoneCountry", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const res = await POST(post({ ...validBody, phoneNumber: "612 34 56 78", phoneCountry: "ES" }), routeCtx);
@@ -149,7 +149,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("400 for an unknown phoneCountry", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const res = await POST(post({ ...validBody, phoneNumber: "612 34 56 78", phoneCountry: "XX" }), routeCtx);
@@ -162,7 +162,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("400 when the body isn't JSON", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
     const res = await POST(post("{not json"), routeCtx);
     expect(res.status).toBe(400);
@@ -170,7 +170,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("400 (not 500) for decimal minutes, which the Int column can't store", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const res = await POST(post({ ...validBody, timeToSpendMinutes: 90.5 }), routeCtx);
@@ -180,7 +180,7 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("400 when the body is a JSON array", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
     const res = await POST(post([validBody]), routeCtx);
     expect(await res.json()).toEqual({
@@ -191,13 +191,13 @@ describe("POST /api/user/onboarding", () => {
   });
 
   it("403 for a banned user", async () => {
-    const user = await createTestUser({ isBanned: true });
+    const user = await createTestUser({ isBanned: true, onboarded: false });
     signInAs(user.clerkId);
     expect((await POST(post(validBody), routeCtx)).status).toBe(403);
   });
 
   it("only one of several simultaneous submissions succeeds", async () => {
-    const user = await createTestUser();
+    const user = await createTestUser({ onboarded: false });
     signInAs(user.clerkId);
 
     const statuses = (await Promise.all(Array.from({ length: 5 }, () => POST(post(validBody), routeCtx)))).map(

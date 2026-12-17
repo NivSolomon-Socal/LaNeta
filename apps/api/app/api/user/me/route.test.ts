@@ -106,6 +106,22 @@ describe("GET /api/user/me", () => {
     expect(getUser).not.toHaveBeenCalled();
   });
 
+  it("answers a user without a phone number (not blocked) and lists it in missingFields", async () => {
+    const user = await createTestUser({ phoneNumber: null });
+    signInAs(user.clerkId);
+
+    const res = await GET(meRequest(), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user).toMatchObject({ onboardingCompleted: true, phoneNumber: null, missingFields: ["phone"] });
+  });
+
+  it("returns an empty missingFields for a user with every required field", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    expect((await (await GET(meRequest(), routeCtx)).json()).user.missingFields).toEqual([]);
+  });
+
   it("creates the user from Clerk when the webhook hasn't arrived", async () => {
     const clerkId = newClerkId();
     signInAs(clerkId);
@@ -300,6 +316,15 @@ describe("PATCH /api/user/me", () => {
     const res = await PATCH(patchRequest({ alerts: false }), routeCtx);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ success: false, error: "User not found" });
+  });
+
+  it("lets an onboarded user without a phone number add one, which clears missingFields", async () => {
+    const user = await createTestUser({ phoneNumber: null });
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest({ phoneNumber: "55 1234 5678", phoneCountry: "MX" }), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user).toMatchObject({ phoneNumber: "+525512345678", missingFields: [] });
   });
 
   it("updates preferences without calling Clerk", async () => {
