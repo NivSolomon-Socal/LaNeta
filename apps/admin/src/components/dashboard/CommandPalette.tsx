@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
-  LayoutDashboard, Users, Mail, PieChart, Flame, Bell, Activity, ScrollText, FileBarChart, Headset, Search, MessageCircle,
+  LayoutDashboard, Users, Mail, PieChart, Flame, Bell, Activity, ScrollText, FileBarChart, Headset, Search, MessageCircle, FileText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { featureReason, isFeatureEnabled, type FeatureId } from "@/lib/features";
@@ -18,6 +18,7 @@ const pages = [
   { name: "Dashboard", href: "/", icon: LayoutDashboard, feature: "dashboardStats" as FeatureId },
   { name: "Users", href: "/users", icon: Users, feature: "users" as FeatureId },
   { name: "Emails", href: "/emails", icon: Mail, feature: "emailLogs" as FeatureId },
+  { name: "Email Templates", href: "/campaigns/templates", icon: FileText, feature: "emailTemplates" as FeatureId },
   { name: "Segments", href: "/segments", icon: PieChart, feature: "segments" as FeatureId },
   { name: "Hot Games", href: "/hot-games", icon: Flame, feature: "hotGames" as FeatureId },
   { name: "Notifications", href: "/notifications", icon: Bell, feature: "notifications" as FeatureId },
@@ -104,13 +105,14 @@ export default function CommandPalette() {
   }, [filteredPages.length, users.length]);
 
   const navigate = useCallback((item: (typeof allItems)[0]) => {
-    setOpen(false);
     if (item.type === "page") {
       const page = item.data as (typeof pages)[0];
-      // A disabled feature's page stays listed but can't be opened.
+      // A disabled feature's page stays listed but can't be opened (Enter does nothing).
       if (!isFeatureEnabled(page.feature)) return;
-      router.push((item.data as (typeof pages)[0]).href);
+      setOpen(false);
+      router.push(page.href);
     } else {
+      setOpen(false);
       router.push(`/users/${(item.data as SearchUser).id}`);
     }
   }, [router]);
