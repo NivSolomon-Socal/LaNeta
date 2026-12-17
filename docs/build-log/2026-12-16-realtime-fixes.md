@@ -59,6 +59,10 @@ Two gaps found in the client review, each checked in the code before the fix:
 
 ## Changelog
 
+### 2026-12-17: notifications and reconnect checked in the browser (no code change)
+- **Why:** the two manual checks left before merging #77. **Asked by:** the user ("help me test the notification checks too", "can you check it by yourself?").
+- **Checked:** one Chrome profile against the local client, API and worker with Clerk dev (users signed in with sign-in tickets, onboarding marked done in the local database). (1) User A got a broadcast: bell badge 1, stored under `laneta_notifications:<A>`. After sign-out, user B on the same browser: empty bell, B's key empty, A's list kept under A's key, the old shared key gone. (2) With B signed in, the worker was stopped for 70s (longer than the 60s Clerk token) and restarted, page not reloaded: one new socket connection, B shown online again, and the next broadcast reached B's bell. 9/9 checks passed.
+
 ### 2026-12-17: affiliate params kept on links to the app root, 1-year cookies
 - **Why:** `/` redirected on the server to `/sign-in` without the query string, so `var1` (network), `var2` (click id) and `area` on a link like `/?var1=…&var2=…` were dropped before `QueryParamCapture` could save them in the browser: the user was never attributed. The old client had the same bug. **Asked by:** the user ("fix the problem: affiliate attribution is lost on links to the app root … tests … save the cookies for a year").
 - **Changed:** before: params only in `localStorage`, saved in the browser after the page loaded; the root redirect dropped them. After: the root redirect keeps `var1`/`var2`/`area` (`withTrackingParams`); `src/proxy.ts` saves any of them found in a request URL as first-party cookies `laneta_var1|var2|area` (1 year, `Path=/`, `SameSite=Lax`, `Secure` over https) before any redirect; `useQueryParams` also writes the 1-year cookie; `useTrackingParams` and the `/api/user/tracking` call in `UserContext` read `localStorage`, then the cookie. There were no cookies before, so "a year" is the lifetime of the new cookies; `localStorage` has no expiry.
@@ -120,11 +124,10 @@ Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 
 ## Verification
 
-Client: tsc clean, 112 tests pass (2026-12-17, after the affiliate fix). Affiliate fix checked in Chrome with Clerk, sign-up and sign-in (2026-12-17, see Changelog). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
+Client: tsc clean, 112 tests pass (2026-12-17, after the affiliate fix). Affiliate fix checked in Chrome with Clerk, sign-up and sign-in; notifications per user and reconnect after a 70s drop checked in Chrome (2026-12-17, see Changelog). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
 
 ## Open issues & follow-ups
 
-- Not checked in a browser with Clerk: switching users on one browser; a reconnect after the token expired (block the network for over 60s, then restore it). The reconnect logic itself was checked against a real socket.io server.
 - Sign-out hides the list; the user's own stored list stays in `localStorage` under their key (readable in dev tools on that browser), by design.
 - Notifications saved by older builds under the shared key are lost (deleted on first load).
 - PR #77 targets `client`.
