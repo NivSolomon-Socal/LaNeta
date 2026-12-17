@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiProxyHeaders } from '@/lib/api-proxy'
+import { proxyBody, proxyStatus } from '@/lib/proxy-body'
 
 const API_URL = process.env.NEXT_PUBLIC_CALIENTE_API_URL || 'http://localhost:3002'
 
@@ -27,8 +28,7 @@ export async function proxyGet(request: NextRequest, path: string) {
       cache: 'no-store',
     })
 
-    const data = await response.json()
-    return NextResponse.json(data, { status: response.status })
+    return relay(response)
   } catch (error) {
     console.error(`Error proxying GET ${path}:`, error)
     return NextResponse.json({ success: false, error: 'Server error' }, { status: 500 })
@@ -49,10 +49,16 @@ export async function proxyPost(request: NextRequest, path: string) {
       body: JSON.stringify(body),
     })
 
-    const data = await response.json()
-    return NextResponse.json(data, { status: response.status })
+    return relay(response)
   } catch (error) {
     console.error(`Error proxying POST ${path}:`, error)
     return NextResponse.json({ success: false, error: 'Server error' }, { status: 500 })
   }
+}
+
+// Keeps the upstream status even when its body isn't JSON (see proxyBody), so the rewards probe
+// sees a missing API route as 404 rather than the 500 a failed JSON parse used to produce.
+async function relay(response: Response) {
+  const text = await response.text()
+  return NextResponse.json(proxyBody(response.status, text), { status: proxyStatus(response.status, text) })
 }

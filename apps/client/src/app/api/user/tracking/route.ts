@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 import { NextRequest, NextResponse } from 'next/server'
 import { apiProxyHeaders } from '@/lib/api-proxy'
+import { trackingFromCookies } from '@/lib/attribution'
 
 const API_URL = process.env.NEXT_PUBLIC_CALIENTE_API_URL || 'http://localhost:3002'
 
@@ -14,6 +15,11 @@ async function getTokenFromRequest(request: NextRequest): Promise<string | null>
   return await getToken()
 }
 
+/**
+ * Saves the visitor's affiliate attribution on their account. The values come from the
+ * request's cookies, set by the proxy (src/lib/attribution.ts), not from the browser; any body
+ * is ignored. The cookies are kept: outbound links still use them.
+ */
 export async function PATCH(request: NextRequest) {
   try {
     const token = await getTokenFromRequest(request)
@@ -25,7 +31,10 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    const body = await request.json()
+    const { var1, var2, area } = trackingFromCookies(request.cookies)
+    if (!var1 && !var2 && !area) {
+      return NextResponse.json({ success: true, message: 'No tracking to save' })
+    }
 
     const response = await fetch(`${API_URL}/api/user/tracking`, {
       method: 'PATCH',
@@ -34,7 +43,7 @@ export async function PATCH(request: NextRequest) {
         'Content-Type': 'application/json',
         ...apiProxyHeaders(request),
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ network: var1, clickId: var2, area }),
     })
 
     const data = await response.json()

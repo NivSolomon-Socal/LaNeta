@@ -1,9 +1,10 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
-import { REWARDS_UNAVAILABLE_TEXT, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
+import { hasPendingRef } from '@/lib/attribution'
+import { REWARDS_UNAVAILABLE_TEXT, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
 
 interface RewardsAvailability {
   status: RewardsStatus
@@ -28,17 +29,25 @@ const RewardsAvailabilityContext = createContext<RewardsAvailability>({
 export function RewardsAvailabilityProvider({ children }: { children: ReactNode }) {
   const { user } = useUser()
   const { getToken } = useAuth()
-  const [status, setStatus] = useState<RewardsStatus>('checking')
+  // The decided status; `failing` marks a temporary failure while it is still being probed,
+  // shown as 'error'. Kept apart so marking the failure doesn't start a new probe at once.
+  const [decided, setDecided] = useState<Exclude<RewardsStatus, 'error'>>('checking')
+  const [failing, setFailing] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const status: RewardsStatus = decided === 'checking' && failing ? 'error' : decided
+  const userId = user?.id
+  const referralInFlight = useRef(false)
 
   useEffect(() => {
-    if (!user || status !== 'checking') return
+    if (!userId || decided !== 'checking') return
     // An "unavailable" answer is remembered for a few minutes, so reloads don't call the
     // missing API again; it is checked again after that, so it turns on soon after the API exists.
     if (isRecentlyUnavailable()) {
-      setStatus('unavailable')
+      setDecided('unavailable')
       return
     }
     let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     ;(async () => {
       let httpStatus: number | undefined
       try {
@@ -51,35 +60,42 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
       }
       const next = rewardsStatusFromResponse(httpStatus)
       if (next === 'unavailable') rememberUnavailable()
-      if (!cancelled && next) setStatus(next)
+      if (cancelled || !next) return
+      // A temporary failure (rate limit, server or network error) is not "unavailable": show an
+      // error and probe again.
+      if (next === 'error') {
+        setFailing(true)
+        retryTimer = setTimeout(() => setAttempt((n) => n + 1), REWARDS_RETRY_MS)
+        return
+      }
+      setFailing(false)
+      setDecided(next)
     })()
     return () => {
       cancelled = true
+      clearTimeout(retryTimer)
     }
-  }, [user, getToken, status])
+  }, [userId, getToken, decided, attempt])
 
-  // A referral code saved at signup (localStorage 'ref'), applied once rewards works.
-  // Kept in localStorage until it succeeds, so it's applied later if the API isn't there yet.
+  // An invite code saved by the proxy (cookie `laneta_ref`, 30 days) is applied once rewards works.
+  // The browser only asks: the client's apply-referral route reads the cookie, keeps it to accounts
+  // created after it was saved, sends it to the API and clears it once accepted or refused.
+  // One request at a time: the legacy API counts each accepted request as a sign-up.
   useEffect(() => {
-    if (!user || status !== 'available') return
-    const code = localStorage.getItem('ref')
-    if (!code) return
+    if (!userId || decided !== 'available' || referralInFlight.current || !hasPendingRef()) return
+    referralInFlight.current = true
     ;(async () => {
       try {
         const token = await getToken()
         if (!token) return
-        const res = await fetch('/api/rewards/apply-referral', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ code }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (res.ok && data.success) localStorage.removeItem('ref')
+        await fetch('/api/rewards/apply-referral', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
       } catch {
         // Kept for the next session.
+      } finally {
+        referralInFlight.current = false
       }
     })()
-  }, [user, status, getToken])
+  }, [userId, decided, getToken])
 
   return (
     <RewardsAvailabilityContext.Provider

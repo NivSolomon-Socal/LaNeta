@@ -1,12 +1,15 @@
 import { redirect } from 'next/navigation'
-import { withTrackingParams } from '@/lib/tracking-params'
+import { ATTRIBUTION_PARAMS, pathWithParams } from '@/lib/attribution'
 
-// Keep the affiliate params (var1/var2/area) on the redirect: links to the app root
-// would otherwise lose the attribution before the browser can save it.
+/**
+ * Sends `/` to sign-in keeping the attribution params (var1/var2/area, ref); the others are
+ * dropped. The proxy has already saved them as cookies on this request; keeping them on the URL
+ * also covers a browser that refused the cookies.
+ */
 export default async function Home({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  redirect(withTrackingParams('/sign-in', await searchParams))
+  redirect(pathWithParams('/sign-in', await searchParams, ATTRIBUTION_PARAMS))
 }

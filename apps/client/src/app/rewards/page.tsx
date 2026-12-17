@@ -33,6 +33,7 @@ import { toast } from 'sonner'
 import { useRewards, type RewardTask, type Station } from '@/hooks/useRewards'
 import { useRewardsAvailability } from '@/contexts/RewardsAvailabilityContext'
 import { REWARDS_WRITE_TASK_TYPES } from '@/lib/rewards-fallback'
+import { visibleMissions } from '@/lib/rewards-missions'
 
 const LA_NETA_ORGANIC_URL = process.env.NEXT_PUBLIC_LA_NETA_ORGANIC_URL
 // ── Task meta (mission cards inherit icon / color / routing from here) ──
@@ -183,7 +184,7 @@ function MissionCard({
 }
 
 function MissionsSection({
-  tasks,
+  tasks: allTasks,
   onTaskAction,
   submitting,
   isBlocked,
@@ -196,6 +197,7 @@ function MissionsSection({
   isBlocked: (task: RewardTask) => boolean
   blockedText: string
 }) {
+  const tasks = visibleMissions(allTasks)
   if (!tasks.length) return null
   return (
     <section className="mb-10">
@@ -597,7 +599,7 @@ export default function RewardsPage() {
     progress, tasks, referral, loading, error, refetch,
     claimStation, claimSocialFollow, claimTelegramJoin,
   } = useRewards()
-  const { available: rewardsAvailable, unavailableText: rewardsUnavailableText } = useRewardsAvailability()
+  const { available: rewardsAvailable, status: rewardsStatus, unavailableText: rewardsUnavailableText } = useRewardsAvailability()
 
   const [copiedRef, setCopiedRef] = useState(false)
   const [showSocialModal, setShowSocialModal] = useState(false)
@@ -707,6 +709,24 @@ export default function RewardsPage() {
   const totalPoints = progress?.totalPoints || 0
   const stations = progress?.stations || []
   const nextStation = progress?.nextStation
+
+  // The rewards API had a temporary failure; the availability context probes it again every 30 s
+  // and the page fills in once it answers.
+  if (!loading && rewardsStatus === 'error') {
+    return (
+      <div className="min-h-screen bg-bg-primary pb-bottom-nav">
+        <Header />
+        <main className="max-w-2xl mx-auto px-4 py-16 flex flex-col items-center justify-center gap-3 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-accent-primary/20 flex items-center justify-center">
+            <Gift className="w-6 h-6 text-accent-primary" />
+          </div>
+          <p className="text-sm font-semibold text-text-primary">No pudimos cargar tus recompensas</p>
+          <p className="text-xs text-text-muted">Lo intentaremos de nuevo en unos segundos.</p>
+        </main>
+        <BottomNav />
+      </div>
+    )
+  }
 
   if (loading) {
     return (

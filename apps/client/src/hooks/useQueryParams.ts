@@ -1,21 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useCallback } from 'react';
-import { TRACKED_PARAMS, captureTracking, pickTrackingParams, readStoredTracking } from '@/lib/tracking-params';
+import { TRACKED_PARAMS, readStoredTracking } from '@/lib/attribution';
 
 /**
- * Captures var1, var2 & area from URL query params on mount, persists them in localStorage
- * and a 1-year cookie (src/lib/tracking-params.ts; first click wins, var1 + var2 kept as one set),
- * and provides appendQueryParams to append stored values to any URL.
+ * Provides appendQueryParams, which appends the stored var1, var2 & area (the 1-year cookies the
+ * proxy saves, src/lib/attribution.ts) to any URL, and keeps PostHog's ph_did handoff.
  */
 export function useQueryParams() {
   const storedParams = useRef<Record<string, string>>({});
 
-  // On mount: apply the URL's params to the stored set (first click wins) and keep
-  // localStorage and the cookies in step with the result.
+  // On mount: read the stored set (the proxy already saved this page's params).
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    storedParams.current = captureTracking(pickTrackingParams(urlParams));
+    storedParams.current = readStoredTracking();
 
     // PostHog cross-domain handoff: capture ph_did from URL into sessionStorage
     // so PostHogContext can pick it up even if a redirect strips the query string.

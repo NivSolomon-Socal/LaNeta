@@ -2,11 +2,11 @@
 
 import { useCallback } from 'react';
 import { useUser } from '@/contexts/UserContext';
-import { getStoredTrackingParam } from '@/lib/tracking-params';
+import { getStoredTrackingParam } from '@/lib/attribution';
 
 /**
  * Appends var1 (network), var2 (clickId), and area (referredBy) to affiliate URLs.
- * Reads from user DB record first, falls back to localStorage, then the 1-year cookie.
+ * Reads from the user's DB record first, else the 1-year cookies the proxy saved (src/lib/attribution.ts).
  * area is optional — incoming links don't always carry it.
  */
 export function useTrackingParams() {

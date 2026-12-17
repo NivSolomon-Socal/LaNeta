@@ -6,7 +6,7 @@ import { useRouter, usePathname } from 'next/navigation'
 import posthog from 'posthog-js'
 import { isNeverRedirectPath, isOnboardingIncompleteBody, onboardingRedirect } from '@/lib/onboarding'
 import { isTransientFailure, meRetryDelayMs } from '@/lib/user-retry'
-import { getStoredTrackingParam } from '@/lib/tracking-params'
+import { readStoredTracking } from '@/lib/attribution'
 
 export interface User {
   id: string
@@ -145,29 +145,20 @@ export function UserProvider({ children }: UserProviderProps) {
           })
         }
 
-        // Send tracking params (localStorage, else the 1-year cookie) if not already saved
+        // Affiliate attribution saved by the proxy and not on the account yet: the client's
+        // tracking route reads the cookies and saves them (the browser sends no values).
         if (!data.user.clickId && !data.user.network) {
-          const var1 = getStoredTrackingParam('var1')
-          const var2 = getStoredTrackingParam('var2')
-          const area = getStoredTrackingParam('area') // referral code
-          if (var1 || var2 || area) {
+          const stored = readStoredTracking()
+          if (stored.var1 || stored.var2 || stored.area) {
             fetch('/api/user/tracking', {
               method: 'PATCH',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              body: JSON.stringify({
-                network: var1 || undefined,
-                clickId: var2 || undefined,
-                area: area || undefined,
-              }),
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
             }).catch(() => {})
           }
         }
 
-        // A referral code saved at signup (localStorage 'ref') is applied by
-        // RewardsAvailabilityProvider, once the rewards API is available.
+        // An invite code (cookie `laneta_ref`) is applied by RewardsAvailabilityProvider,
+        // once the rewards API is available.
 
         // Onboarding not done or a required field missing: the redirect effect below
         // sends the player on once the user is set.

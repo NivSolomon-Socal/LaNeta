@@ -1,7 +1,7 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
 import { NextResponse } from 'next/server'
 import { PUBLIC_ROUTES } from '@/lib/public-routes'
-import { setTrackingCookies } from '@/lib/tracking-params'
+import { saveAttribution } from '@/lib/attribution'
 
 const isPublicRoute = createRouteMatcher(PUBLIC_ROUTES)
 
@@ -9,10 +9,11 @@ export default clerkMiddleware(async (auth, req) => {
   if (!isPublicRoute(req)) {
     await auth.protect()
   }
-  // Save affiliate params as 1-year cookies before any page redirect can drop them
-  // (first click wins: a partner already in the request's cookies is kept).
+  // Save the link's attribution (var1/var2/area, ref) as cookies before any page or redirect can
+  // drop it; rules in src/lib/attribution.ts. A signed-out visit to a protected page was already
+  // redirected above: its params are saved on the sign-in request, from redirect_url.
   const res = NextResponse.next()
-  setTrackingCookies(req.nextUrl, res.cookies, req.cookies)
+  saveAttribution(req.nextUrl, res.cookies, req.cookies)
   return res
 })
 
