@@ -2,7 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
-import { ODDS_ALERTS_NEEDS_MASTER_HINT, isOddsAlertsDisabled } from '@/lib/alert-preferences'
+import { SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
@@ -255,12 +255,12 @@ export default function ProfilePage() {
     setEditingProviders(false)
   }
 
-  const handleToggleMasterAlerts = async (value: boolean) => {
+  const handleToggleEmailAlerts = async (value: boolean) => {
     setAlerts(value)
     if (!await savePreferences({ alerts: value })) setAlerts(!value)
   }
 
-  const handleToggleAlerts = async (value: boolean) => {
+  const handleToggleOddsAlerts = async (value: boolean) => {
     setOddsAlerts(value)
     if (!await savePreferences({ oddsAlerts: value })) setOddsAlerts(!value)
   }
@@ -930,23 +930,23 @@ export default function ProfilePage() {
           <div className="bg-bg-secondary rounded-2xl border border-border overflow-hidden">
             <div className="px-4 divide-y divide-border">
               <ToggleSwitch
-                checked={alerts}
-                onChange={handleToggleMasterAlerts}
-                label="Alertas"
-                description="Activa o desactiva todas tus alertas"
+                checked={oddsAlerts}
+                onChange={handleToggleOddsAlerts}
+                label="Alertas de cuotas"
+                description="Notificaciones de mejores cuotas en tiempo real"
               />
               <ToggleSwitch
-                checked={oddsAlerts}
-                onChange={handleToggleAlerts}
-                label="Alertas de cuotas"
-                description={isOddsAlertsDisabled(alerts) ? ODDS_ALERTS_NEEDS_MASTER_HINT : 'Notificaciones de mejores cuotas en tiempo real'}
-                disabled={isOddsAlertsDisabled(alerts)}
+                checked={alerts}
+                onChange={handleToggleEmailAlerts}
+                label="Alertas por correo"
+                description="Correos de juegos calientes y novedades de La Neta"
               />
               <ToggleSwitch
                 checked={sportsAlerts}
                 onChange={handleToggleSportsAlerts}
                 label="Alertas deportivas"
-                description="Actualizaciones de tus deportes favoritos"
+                description={isSportsAlertsDisabled(alerts) ? SPORTS_ALERTS_NEEDS_EMAIL_HINT : 'Actualizaciones de tus deportes favoritos'}
+                disabled={isSportsAlertsDisabled(alerts)}
               />
               <ToggleSwitch
                 checked={weeklyDigest}

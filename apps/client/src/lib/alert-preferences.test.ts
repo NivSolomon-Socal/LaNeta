@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { isOddsAlertsDisabled, oddsAlertsActive } from '@/lib/alert-preferences'
+import { isSportsAlertsDisabled, sportsAlertsActive } from '@/lib/alert-preferences'
 
 describe('alert preferences', () => {
-  it('disables the odds switch while the master switch is off', () => {
-    expect(isOddsAlertsDisabled(false)).toBe(true)
-    expect(isOddsAlertsDisabled(true)).toBe(false)
+  it('disables the sports switch while email alerts are off', () => {
+    expect(isSportsAlertsDisabled(false)).toBe(true)
+    expect(isSportsAlertsDisabled(true)).toBe(false)
   })
-  it('odds alerts are active only when both switches are on (as on the server)', () => {
-    expect(oddsAlertsActive({ alerts: true, oddsAlerts: true })).toBe(true)
-    expect(oddsAlertsActive({ alerts: false, oddsAlerts: true })).toBe(false)
-    expect(oddsAlertsActive({ alerts: true, oddsAlerts: false })).toBe(false)
-    expect(oddsAlertsActive({})).toBe(true)
+  it('hot-game emails go out only when alerts and sportsAlerts are both on (as on the server)', () => {
+    expect(sportsAlertsActive({ alerts: true, sportsAlerts: true })).toBe(true)
+    expect(sportsAlertsActive({ alerts: false, sportsAlerts: true })).toBe(false)
+    expect(sportsAlertsActive({ alerts: true, sportsAlerts: false })).toBe(false)
+    expect(sportsAlertsActive({})).toBe(false)
   })
 })
