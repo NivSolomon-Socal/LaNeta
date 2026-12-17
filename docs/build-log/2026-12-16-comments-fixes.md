@@ -56,6 +56,12 @@ The comment list in the client had several defects (gaps 17 to 23): a failed pag
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (build-log index conflict)
+- **Why:** `client` moved on (#76, #77 and #87 merged into it) and PR #82 conflicted with it in the build-log index. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was `docs/build-log/README.md`, where both sides added rows; all rows are kept and this step's row was renumbered after `client`'s.
+- **Commits:** `82b824b` Merge client into this branch.
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client` after the merge.
+
 ### 2026-12-17: wait for Clerk before the first comments fetch
 - **Why:** a browser run of #82 showed that after a reload every heart started unliked for about a second: the first fetch went out before Clerk loaded, without a token, and only a refetch brought `isLiked`. A tap in that moment acted on the wrong state. **Asked by:** the user ("fix it and push").
 - **Changed:** `commentsViewer({ isLoaded, isSignedIn })` returns `wait` / `anonymous` / `signed-in`; the initial fetch waits until auth has loaded.
