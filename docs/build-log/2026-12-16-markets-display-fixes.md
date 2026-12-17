@@ -49,6 +49,12 @@ Server rule: core `extractSelections` takes the first market with selections who
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (build-log index conflict)
+- **Why:** `client` moved on (#76, #77 and #87 merged into it) and PR #80 conflicted with it in the build-log index. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was `docs/build-log/README.md`, where both sides added rows; all rows are kept and this step's row was renumbered after `client`'s.
+- **Commits:** `18bef70` Merge client into this branch.
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client` after the merge.
+
 ### 2026-12-17: second review of #80 (hero = main market, main mark needs selections, line labels, noindex)
 - **Why:** a second review of #80 found: the sports service marked the first main-type market even without selections while the odds watchlist skips to the next with selections (no follow button then); the hero (`markets[0]`, labelled "Mercado Principal") could differ from the followable market; `marketLabel`'s substring check dropped lines ("Total 12.5" has "2.5") or doubled them ("Handicap 4.5" + "+4.5"); the retry page answered 200 and was indexable. The `/code-review` of the fix found ordinals ("1ª") and "2.50" vs "2.5" still mislabelled, and that `generateMetadata` fetched without `search`, so its noindex could disagree with the page. **Asked by:** the user ("yes fix them. test and check your changes. then make code-review").
 - **Changed:** `toNeutralMarkets` (packages/sports): main mark only on a main-type market with selections. Hero: `markets[0]` → `heroMarketOf(markets)` (main market, else first). `marketLabel`: substring → same value among the numbers in the name. Error metadata: robots noindex; `generateMetadata` takes `searchParams`.
