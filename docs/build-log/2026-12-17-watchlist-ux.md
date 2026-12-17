@@ -7,7 +7,7 @@
 | **PR** | [#83](https://github.com/NivSolomon-Socal/LaNeta/pull/83) → `client` |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `f7550fe` watchlist-ux: fixes from code review of the watchlist changes |
+| **Last logged commit** | `7a572c9` watchlist-ux: architecture - watchlist first-load retry, reset per user, upcoming-only limit, optional prices, UTC Caliente kickoffs |
 | **Tests** | api 533, core 718 (5 skipped), client 125, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
 | **Depends on** | `client` (#75): `apps/client` exists only there |
 | **Stacked on** | `client` (#75) |
@@ -99,7 +99,9 @@ The watchlist page showed only the odds at the moment a selection was followed. 
   3. The limit check and the `n/10` count included events that had started since the last fetch, so the client refused a selection the server would accept. Now both count upcoming events only (`upcomingCount`).
   4. A failed price lookup turned `GET /api/watchlist` into a 500. Now the items come back without prices.
   5. The Caliente event transforms (dashboard featured events) still read zone-less `start_time` as local time, so a follow from them saved a kickoff 6 h late in Mexico. Now `parseFeedTime` (the feed answers `"timezone": "UTC"`, checked in the saved fixture `packages/core/src/odds-watchlist/fixtures/event-odds-mres.json`).
-- **Commits:** `f7550fe` watchlist-ux: fixes from code review of the watchlist changes
+- **Commits:**
+  - `f7550fe` watchlist-ux: fixes from code review of the watchlist changes
+  - `7a572c9` watchlist-ux: architecture - watchlist first-load retry, reset per user, upcoming-only limit, optional prices, UTC Caliente kickoffs
 - **Files:** `apps/client/src/contexts/WatchlistContext.tsx`, `apps/client/src/components/organisms/WatchlistList.tsx` (error panel, upcoming count), `apps/client/src/app/watchlist/page.tsx`, `apps/client/src/lib/watchlist.ts` (`upcomingCount`), `apps/client/src/services/caliente.ts`, `apps/api/app/api/watchlist/route.ts`, `apps/api/app/api/watchlist/route.test.ts`.
 - **Tests:** client 124 → 125 (`upcomingCount`); api 532 → 533 (a failed price lookup still answers 200 with null prices). The context changes have no unit tests: the client has no React test setup (`environment: "node"`).
 - **Checked:** type-check (client, api), all tests, client production build. No browser check of the retry, sign-out and error-panel behaviour.
@@ -192,6 +194,8 @@ The watchlist page showed only the odds at the moment a selection was followed. 
   - `d785968` 2026-12-17 watchlist-ux: build log - fixes from the watchlist scan
   - `0eec26a` 2026-12-17 merge: Merge client into watchlist-ux (after #76)
   - `f7550fe` 2026-12-17 watchlist-ux: fixes from code review of the watchlist changes
+  - `d6d08a9` 2026-12-17 watchlist-ux: build log - fixes from the code review of #83
+  - `7a572c9` 2026-12-17 watchlist-ux: architecture - watchlist first-load retry, reset per user, upcoming-only limit, optional prices, UTC Caliente kickoffs
 
 ## Verification
 
