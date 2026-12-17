@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (local, not pushed, no PR) |
+| **Status** | 🟡 PR open |
 | **Branch** | `landing-pages` |
-| **PR** | none |
+| **PR** | [#84](https://github.com/NivSolomon-Socal/LaNeta/pull/84) → `client` |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `ccd7492` landing-pages: anchor offset on phones, no "#1" claim in the footer, tests for the signed-in redirect |
-| **Tests** | client 59 passed (+10 in `betting-math.test.ts`, +5 in `proxy.test.ts`), `tsc --noEmit` clean, `next build` passes (2026-12-17) |
+| **Last logged commit** | `cc684c2` Merge client into landing-pages |
+| **Tests** | client 139 passed (14 files; of these `betting-math.test.ts` 10 and `proxy.test.ts` 9 are this branch's), `tsc --noEmit` clean, `next build` passes (2026-12-17) |
 | **Depends on** | the player app (`client`, #75) |
 | **Stacked on** | `client` (#75). The user asked for the branch to be cut from `client`; per CLAUDE.md the PR cannot be opened until #75 is merged and `main` is merged in |
 
@@ -72,6 +72,17 @@ Nav (sign-in, sign-up, section links; a second row of section links on small scr
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (#76, #77), PR #84 opened
+- **Why:** `client` moved on (#76 and #77 merged into it) and #84 conflicted with it. #77 moved affiliate attribution to 1-year cookies set in `proxy.ts` (first click wins). **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:**
+  - `src/app/page.tsx`: #77 had changed the old `/` redirect to keep the affiliate params. This branch replaces that redirect with the landing page, so the file stays deleted, and its test `page.test.ts` (it tested that redirect) is removed.
+  - `src/proxy.ts`: both changes kept. The proxy saves the affiliate cookies on every request, and the signed-in redirect from `/` to `/dashboard` now sets them on the redirect response too, so a signed-in click on an affiliate link is still recorded.
+  - Sign-up and sign-in links: no change needed. `useQueryParams`, which `CtaLink` uses, already reads #77's cookie tracking, and the server guard added earlier merged in cleanly.
+  - `docs/build-log/README.md`: both sides added a row; both kept, this step is row 40.
+- **Commits:** `cc684c2` Merge client into landing-pages
+- **Tests:** `proxy.test.ts` 5 → 9: stand-in for Clerk now returns the proxy's real responses, plus tests that cookies are set for a signed-out visitor on `/`, also on the signed-in redirect, and that a stored partner is not replaced (first click wins). `page.test.ts` removed (3 tests of a redirect that no longer exists).
+- **Checked:** `tsc --noEmit`, `vitest run` (139), `next build`, and the 59 browser checks plus 2 new ones (affiliate cookies are set; a second partner link is ignored): 61 of 61 pass.
+
 ### 2026-12-17: browser test, fixes
 - **Why:** the PR description listed the page in a browser, phone widths and the signed-in redirect as not checked. The user asked for them to be tested.
 - **Asked by:** the user.
@@ -111,12 +122,11 @@ Nav (sign-in, sign-up, section links; a second row of section links on small scr
 
 ## Verification
 
-`tsc --noEmit` clean, `vitest run` 59 passed, `next build` passes, 59 browser checks pass (2026-12-17). Not run: the redirect with a real Clerk session.
+`tsc --noEmit` clean, `vitest run` 139 passed, `next build` passes, 61 browser checks pass (2026-12-17). Not run: the redirect with a real Clerk session.
 
 ## Open issues & follow-ups
 
-- Stacked on `client` (#75): no PR until #75 is merged and `main` is merged in (CLAUDE.md, `/pr-check` part D).
+- Stacked on `client` (#75): no merge into `main` until #75 is merged and `main` is merged in (CLAUDE.md, `/pr-check` part D).
 - The home page and its "how it works" copy are new text, written by Claude. The user should read it before a PR.
 - No privacy or cookie page exists for the analytics stack (GTM, Clarity, PostHog). Only terms and privacy pages exist.
 - `docs/architecture/current-architecture.md` and the `MIGRATION.md` row (`todo`) are not updated yet.
-- Not pushed.
