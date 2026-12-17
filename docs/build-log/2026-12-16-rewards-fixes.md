@@ -7,8 +7,8 @@
 | **PR** | #78 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `50046fa` rewards-fixes: architecture - proxy keeps API status, referral only for new accounts |
-| **Tests** | client 56 → 68 (2026-12-17, other workspaces untouched); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last logged commit** | `d7420a4` rewards-fixes: architecture - Clerk sign-up time, one referral request, error status |
+| **Tests** | 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -51,6 +51,24 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 - `src/lib/rewards-missions.ts`: Caliente missions without a label are filtered out of the grid.
 
 ## Changelog
+
+### 2026-12-17: second review of #78 (repeat link, duplicate request, 404 drop, re-linked accounts, endless spinner)
+- **Why:** a code review of #78 found:
+  1. Opening the same invite link again rewrote `savedAt`, so a new user who tapped it after signing up looked like an older account and lost the referral.
+  2. The apply-referral effect reran on every `user` refetch (e.g. after onboarding) while the POST was in flight; the legacy `processReferralSignup` would count the sign-up twice.
+  3. A 404 from apply-referral (route not ported yet) deleted the code, though the rest of the branch treats 404 as "missing route".
+  4. The capture time was compared with the DB row's `createdAt`, which an older row re-linked to a new Clerk sign-up (`linkOrCreateUserFromClerk`) keeps, so that person lost the referral.
+  5. A 429/5xx/network error left the status "checking" and other 4xx answers left it there for good; `useRewards` kept `loading`, so `/rewards` showed a spinner forever.
+  **Asked by:** the user ("fix all five and push to #78").
+- **Changed:** before → after: (1) the same code keeps its first capture time; a different code replaces it; (2) one apply-referral request at a time, effect keyed on the user id; (3) only 400/409/422 drop the code; (4) compared with the Clerk account's `createdAt`; (5) temporary failures are a new `error` status (probed every 30 s, `/rewards` shows "No pudimos cargar tus recompensas"), other 4xx answers mean unavailable.
+- **Commits:**
+  - `bcfbede` rewards-fixes: keep a referral code's first capture time; drop it only on 400/409/422 (gap 4)
+  - `2471a2e` rewards-fixes: send one apply-referral at a time; compare with the Clerk sign-up time (gap 4)
+  - `0d7ee01` rewards-fixes: show an error on /rewards while the API fails, not an endless spinner (gap 15)
+  - `d7420a4` rewards-fixes: architecture - Clerk sign-up time, one referral request, error status
+- **Files:** `apps/client/src/lib/capture-params.ts`, `.../capture-params.test.ts`, `src/contexts/RewardsAvailabilityContext.tsx`, `src/lib/rewards-availability.ts`, `.../rewards-availability.test.ts`, `src/hooks/useRewards.ts`, `src/app/rewards/page.tsx`, `docs/architecture/current-architecture.md`
+- **Tests:** client 108 → 110 (same code keeps its time, expired code re-captured); `isRefRejected` and status-mapping tests updated for the new rules.
+- **Checked:** `pnpm lint` and `pnpm test` across all workspaces; `apps/client` production build. No browser check.
 
 ### 2026-12-17: review of #78 (proxy status, referral for new accounts only, rejected codes, retry rule)
 - **Why:** review of #78 found:
@@ -121,8 +139,16 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `6b754ee` 2026-12-17 rewards-fixes: keep the API's status in the rewards proxy; retry only 429/5xx/network (gap 15)
 - `4b331e4` 2026-12-17 rewards-fixes: apply a referral code only to an account created after it was captured; drop rejected codes (gap 4)
 - `50046fa` 2026-12-17 rewards-fixes: architecture - proxy keeps API status, referral only for new accounts
+- `143feb9` 2026-12-17 rewards-fixes: build log - review fixes, PR #78
+- `422d8bc` 2026-12-17 Merge client into rewards-fixes (after #76)
+- `bcfbede` 2026-12-17 rewards-fixes: keep a referral code's first capture time; drop it only on 400/409/422 (gap 4)
+- `2471a2e` 2026-12-17 rewards-fixes: send one apply-referral at a time; compare with the Clerk sign-up time (gap 4)
+- `0d7ee01` 2026-12-17 rewards-fixes: show an error on /rewards while the API fails, not an endless spinner (gap 15)
+- `d7420a4` 2026-12-17 rewards-fixes: architecture - Clerk sign-up time, one referral request, error status
 
 ## Verification
+
+2026-12-17 (second review): `pnpm lint` and `pnpm test` pass in all workspaces (client 110, core 712 with 5 skipped, api 531); `apps/client` builds.
 
 2026-12-17: client tsc clean, 68 tests pass; `apps/api` (`next dev`) answers the missing `/api/rewards/progress` with `404 text/html`, which the proxy now passes on as 404. Other workspaces untouched.
 
@@ -132,5 +158,5 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 
 - Whether the external organic site (`NEXT_PUBLIC_LA_NETA_ORGANIC_URL`) forwards `?ref=` to `/sign-up` is unverified: it is outside the repos. A test click through the real link is needed; the global capture makes the app side independent of the landing page, but not of the site dropping the parameter.
 - The new-account check runs in the browser; when the rewards API is ported, `apply-referral` should also refuse users created before the referral (the legacy `processReferralSignup` doesn't), so the rule doesn't depend on the client.
-- Not checked in a browser: the probe showing "unavailable" with the real proxy, a referral link opened before sign-up vs. by an existing user.
+- Not checked in a browser: the probe showing "unavailable" with the real proxy, the `/rewards` error state, a referral link opened before sign-up vs. by an existing user.
 - `QueryParamCapture` reads `window.location.search` on first mount only; a client-side navigation to a `?ref=` URL is not captured (`CaptureRefCode` covers sign-in/up).
