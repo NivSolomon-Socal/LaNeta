@@ -1,4 +1,4 @@
-# Rewards fixes: referral code captured on every page, feedback and availability fixes, missions grid
+# Rewards fixes: one attribution system (referral code and affiliate params saved by the proxy), feedback and availability fixes, missions grid
 
 | | |
 |---|---|
@@ -7,8 +7,8 @@
 | **PR** | #78 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `3a83e9d` rewards-fixes: architecture - landing params kept through the sign-in redirect |
-| **Tests** | 2026-12-17 (landing params): client 121, all workspaces lint and test clean; 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last logged commit** | `876c437` rewards-fixes: one attribution system - the proxy saves ref, var1, var2 and area as cookies, server routes send them |
+| **Tests** | 2026-12-17 (one attribution system): client 158, client build clean; 2026-12-17 (landing params): client 121, all workspaces lint and test clean; 2026-12-17 (second review): client 110, core 712 (5 skipped), api 531, all workspaces lint and test clean; client 56 → 68 (2026-12-17, first review); 2026-12-16: client 56, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -37,12 +37,14 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 
 ## Design
 
-### Referral capture (`apps/client/src/lib/capture-params.ts`)
-- `captureParams(params, storage, now?)` saves `area` as is and `ref` as `{"code","savedAt"}` JSON under `localStorage["ref"]` (`REF_STORAGE_KEY`); a newer link replaces an older code; an empty or blank `ref` saves nothing.
-- `parseStoredRef(raw, now)`: `{ code, savedAt }` while `now - savedAt <= 30 days` (`REF_TTL_MS`); null when older, unreadable, incomplete or without a timestamp (a plain string: nothing ever stored one, and without a timestamp it can't be shown to predate the sign-up).
-- `readStoredRef(storage, now?)` reads it and removes an expired or unreadable value.
-- **Where it runs:** the root layout already mounts `QueryParamCapture`; it now also calls `captureParams(window.location.search)` on mount, so any landing page stores `ref`. `CaptureRefCode` on `/sign-in` and `/sign-up` stays, for Clerk redirects that drop the query. `useQueryParams.appendQueryParams` tracks only `var1`, `var2`, `area`, so `ref` is not forwarded.
-- **Reader:** `RewardsAvailabilityProvider` applies `readStoredRef(localStorage)` through `POST /api/rewards/apply-referral` once rewards is available, only when `refAppliesToAccount(savedAt, user.createdAt)`: the code was captured before the account was created, with 10 minutes of slack (`REF_SIGNUP_GRACE_MS`) for a browser clock ahead of the server. An older account drops the code; an unknown creation time keeps it and sends nothing. The key is removed on success and on a 4xx other than 401/403/429 (`isRefRejected`: an unknown or own code), so a rejected code isn't re-sent on every app load.
+### Attribution (`apps/client/src/lib/attribution.ts`)
+One module for who brought a visitor: the player's invite code `ref` (rewards) and the affiliate params `var1`/`var2`/`area` (from #77). It replaced `capture-params.ts` (this branch) and `tracking-params.ts` (#77) on 2026-12-17; see the Changelog.
+- **Saved by the proxy, not the browser:** `saveAttribution` in `src/proxy.ts` writes first-party cookies on the first request that carries the values, before any page, redirect or script can lose them. It reads Clerk's `redirect_url` too (`landingParams`): `auth.protect()` redirects a signed-out visit to a protected page before a cookie can be set, so its params are saved on the `/sign-in` request.
+- **Affiliates:** `laneta_var1|var2|area`, 1 year, first click wins (`resolveTracking`, same rule as the API's `saveTracking`). Kept after sign-up: outbound bookmaker links read them (`useTrackingParams`). The client's `PATCH /api/user/tracking` route reads them from the request's cookies; the browser sends no values.
+- **Invite code:** `laneta_ref` = `{code, savedAt}`, 30 days (`REF_TTL_MS`; `Max-Age` is what's left). A different code replaces it; the same code keeps its first `savedAt` (`resolveRef`), so a new user who taps the link again after signing up still counts as brought in by it. `parseStoredRef` ignores an older, unreadable or timestamp-less value.
+- **Applying the code:** once rewards answers, `RewardsAvailabilityProvider` POSTs `/api/rewards/apply-referral` with no body when a code is waiting (`hasPendingRef`), one request at a time. The client's route decides (`refDecision`): only for a Clerk account created after the code was saved (`currentUser().createdAt`, 10 minutes of slack, `REF_SIGNUP_GRACE_MS`; not the DB row's `createdAt`, which a re-linked older row keeps). It clears the cookie when the API accepts the code, refuses it (400/409/422, `isRefRejected`) or the account is older; a 404 (route not ported) or a Clerk failure keeps it.
+- **Older builds:** values saved in `localStorage` (`var1`, `var2`, `area`, `ref`) are moved into the cookies once by the same rules and deleted (`migrateLegacyStorage`).
+- `/` redirects to `/sign-in` keeping `ATTRIBUTION_PARAMS` and dropping the rest (`pathWithParams`).
 
 ### Other fixes
 - `src/lib/rewards-availability.ts`: 404 → `unavailable`; 401/403 → still checking; 429, 5xx and network errors → retry after 30 s (`isTemporaryFailure`); other 4xx → still checking, not retried.
@@ -51,6 +53,14 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 - `src/lib/rewards-missions.ts`: Caliente missions without a label are filtered out of the grid.
 
 ## Changelog
+
+### 2026-12-17: one attribution system: the proxy saves `ref`, `var1`, `var2`, `area`; server routes send them
+- **Why:** after #77 merged, two systems handled link values (`capture-params.ts` here, `tracking-params.ts` from #77), with different storage and with capture in the browser, where values could be lost before the page's script ran and the referral new-account check could be skipped. **Asked by:** the user (the "ideal solution" plan, "do it in #78 in a new commit"); decisions: first click wins for affiliates, affiliate cookies kept after sign-up.
+- **Changed:** before → after: capture in the browser (`QueryParamCapture`, `CaptureRefCode`, `useQueryParams`) into localStorage + cookies → the proxy saves all four as cookies, also from `redirect_url`; `ref` in `localStorage["ref"]` → cookie `laneta_ref`; the browser sent the values to `/api/user/tracking` and `/api/rewards/apply-referral` → the client's routes read the cookies (browser bodies ignored); the new-account check for a referral in the browser → in the apply-referral route, with Clerk's `currentUser()`; `ref` cleared by the route's response. Old localStorage values are migrated once. `CaptureRefCode.tsx`, `capture-params.ts`, `tracking-params.ts` and their tests removed.
+- **Commits:** `876c437` rewards-fixes: one attribution system - the proxy saves ref, var1, var2 and area as cookies, server routes send them
+- **Files:** `apps/client/src/lib/attribution.ts` (+ test), `src/app/api/attribution-routes.test.ts`, `src/proxy.ts`, `src/app/api/user/tracking/route.ts`, `src/app/api/rewards/apply-referral/route.ts`, `src/app/page.tsx`, sign-in/sign-up pages, `QueryParamCapture.tsx`, `RewardsAvailabilityContext.tsx`, `UserContext.tsx`, `useQueryParams.ts`, `useTrackingParams.ts`, `docs/architecture/current-architecture.md`
+- **Tests:** client 161 → 158: the old capture tests replaced by `attribution.test.ts` (every old rule case kept, plus proxy saving of `ref` and from `redirect_url`, `resolveRef`, `refDecision`, migration) and route tests for apply-referral (accepted, refused, 404, older account, Clerk down, no code) and tracking (cookies sent, body ignored).
+- **Checked:** `tsc --noEmit`, `vitest run`, `next build` in `apps/client`. Against `next dev` with curl: `/?ref=…&var1=…&var2=…&area=…&utm_source=x` sets the 4 cookies (1 year, 30 days for `ref`) and redirects to `/sign-in` without `utm_source`; a signed-out `/futbol?ref=…` redirects to `/sign-in?redirect_url=…`, and that request sets the cookies; a second partner's link with a stored partner and the same `ref` sets nothing; `apply-referral` signed out redirects to sign-in. Not checked: a signed-in referral end to end (no rewards API on `client`), the localStorage migration in a real browser.
 
 ### 2026-12-17: `client` merged in after `realtime-fixes` (#77)
 - **Why:** #77 merged into `client` with its own affiliate-param capture (`src/lib/tracking-params.ts`: first click wins, var1 + var2 kept as one set, 1-year cookies set by the proxy), which conflicted with this branch's capture of the same params in `capture-params.ts`. **Asked by:** the user ("update the branches checked out from client after #77 and resolve conflicts").
@@ -137,8 +147,8 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 
 | Path | Role |
 |---|---|
-| `apps/client/src/lib/capture-params.ts` | Referral/area capture, 30-day expiry, reader |
-| `apps/client/src/components/atoms/QueryParamCapture.tsx` | Root-layout capture on every page |
+| `apps/client/src/lib/attribution.ts` | All attribution rules: proxy saving, cookies, invite-code decision, localStorage migration (replaced `capture-params.ts` and #77's `tracking-params.ts`) |
+| `apps/client/src/components/atoms/QueryParamCapture.tsx` | Root layout: moves older builds' localStorage values into the cookies |
 | `apps/client/src/contexts/RewardsAvailabilityContext.tsx` | Availability probe, applies the saved code |
 | `apps/client/src/lib/rewards-availability.ts` | Probe status mapping and retry |
 | `apps/client/src/lib/rewards-missions.ts` | Mission filtering |
@@ -180,7 +190,7 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 ## Open issues & follow-ups
 
 - Whether the external organic site (`NEXT_PUBLIC_LA_NETA_ORGANIC_URL`) forwards `?ref=` to `/sign-up` is unverified: it is outside the repos. A test click through the real link is needed; the global capture makes the app side independent of the landing page, but not of the site dropping the parameter.
-- The new-account check runs in the browser; when the rewards API is ported, `apply-referral` should also refuse users created before the referral (the legacy `processReferralSignup` doesn't), so the rule doesn't depend on the client.
+- The new-account check runs in the client's server route (no longer in the browser), but not in the API: anyone calling the API's `apply-referral` directly skips it. When the rewards API is ported (#63/#64), `apply-referral` should refuse users created before the referral (the legacy `processReferralSignup` doesn't).
 - Not checked in a browser: the probe showing "unavailable" with the real proxy, the `/rewards` error state, a referral link opened before sign-up vs. by an existing user.
-- `QueryParamCapture` reads `window.location.search` on first mount only; a client-side navigation to a `?ref=` URL is not captured (`CaptureRefCode` covers sign-in/up, including params inside `redirect_url`).
+- A client-side navigation to a `?ref=` URL goes through the proxy as an RSC request, so it should be saved too; not checked in a browser.
 - Not checked on Railway: the `redirect_url` Clerk builds behind the proxy (any host is accepted, so only its query string matters).
