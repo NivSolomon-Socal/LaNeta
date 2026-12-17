@@ -303,6 +303,8 @@ export default function EventMarketsClient({
           return (
             // WatchButton is a sibling of the selection <button>, not a child:
             // a <button> inside a <button> is invalid HTML and breaks hydration.
+            // It sits bottom right, beside the short centred "87% · 1.15" line, so it
+            // doesn't cover the name or the price (it is always shown on touch screens).
             <div key={selection.seln_id} className="group/sel relative">
               <button
                 onClick={() => handleSelectionClick(market.mkt_id, selection)}
@@ -357,7 +359,7 @@ export default function EventMarketsClient({
                   )}
                 </div>
               </button>
-              <div className="absolute top-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150">
+              <div className="absolute bottom-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150 [@media(hover:none)]:opacity-100 focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100">
                 <WatchButton
                   eventId={event.ev_id}
                   eventName={event.name}

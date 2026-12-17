@@ -94,7 +94,7 @@ export function OddsCell({
   return (
     <div className="group/odds relative inline-block">
       {cell}
-      <div className="absolute -top-1.5 -left-1.5 z-10 opacity-0 group-hover/odds:opacity-100 transition-opacity duration-150">
+      <div className="absolute -top-1.5 -left-1.5 z-10 opacity-0 group-hover/odds:opacity-100 transition-opacity duration-150 [@media(hover:none)]:opacity-100 focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100">
         <WatchButton
           {...watchProps}
           currentOdds={odds.value}

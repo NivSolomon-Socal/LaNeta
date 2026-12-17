@@ -17,8 +17,6 @@ import {
   Mail,
   ChevronRight,
   Eye,
-  Trash2,
-  ExternalLink,
   Gift,
   Star,
   Lock,
@@ -37,8 +35,8 @@ import {
   Trophy,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import Link from 'next/link'
 import { useWatchlist } from '@/contexts/WatchlistContext'
+import { WatchlistList } from '@/components/organisms/WatchlistList'
 import { BrandSelector } from '@/components/molecules/BrandSelector'
 import { BETTING_BRANDS, brandById } from '@/lib/bettingBrands'
 
@@ -61,7 +59,7 @@ export default function ProfilePage() {
   const { getToken } = useAuth()
   const { user, refetch } = useUser()
   const { navigateTo, pageReady } = useNavigationLoader()
-  const { items: watchlistItems, finished: watchlistFinished, loading: watchlistLoading, removeWatch, refetch: refetchWatchlist } = useWatchlist()
+  const { items: watchlistItems, refetch: refetchWatchlist } = useWatchlist()
 
   // Tab state
   const [activeTab, setActiveTab] = useState<'profile' | 'watchlist'>('profile')
@@ -962,262 +960,11 @@ export default function ProfilePage() {
         )}
 
         {activeTab === 'watchlist' && (
-          <WatchlistTab
-            items={watchlistItems}
-            finished={watchlistFinished}
-            loading={watchlistLoading}
-            removeWatch={removeWatch}
-            navigateTo={navigateTo}
-          />
+          <WatchlistList onExplore={() => navigateTo('/futbol')} />
         )}
       </main>
 
       <BottomNav liveCount={0} />
-    </div>
-  )
-}
-
-const SPORT_ICONS: Record<string, string> = {
-  FOOT: '\u26BD',
-  BASK: '\uD83C\uDFC0',
-  BASE: '\u26BE',
-  TENN: '\uD83C\uDFBE',
-  AMFO: '\uD83C\uDFC8',
-  BOXI: '\uD83E\uDD4A',
-}
-
-function getTimeUntil(date: Date): string {
-  const now = new Date()
-  const diff = date.getTime() - now.getTime()
-  if (diff <= 0) return 'En curso'
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24))
-  const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))
-  if (days > 0) return `${days}d ${hours}h`
-  const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
-  if (hours > 0) return `${hours}h ${mins}m`
-  return `${mins}m`
-}
-
-type WatchlistItemType = { id: string; eventId: string; eventName: string; sportCode: string; selectionName: string; initialOdds: number; targetOdds: number | null; startTime: string }
-
-function WatchlistTab({
-  items,
-  finished,
-  loading,
-  removeWatch,
-  navigateTo,
-}: {
-  items: WatchlistItemType[]
-  finished: WatchlistItemType[]
-  loading: boolean
-  removeWatch: (eventId: string, selectionName: string) => Promise<void>
-  navigateTo: (href: string) => void
-}) {
-  // Group items by event
-  const groupedByEvent = items.reduce<Record<string, typeof items>>((acc, item) => {
-    if (!acc[item.eventId]) acc[item.eventId] = []
-    acc[item.eventId].push(item)
-    return acc
-  }, {})
-
-  if (!loading && items.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-center">
-        <div className="relative w-20 h-20 mb-6">
-          <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-accent-primary/20 to-accent-primary/5 border border-accent-primary/20" />
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Eye className="w-9 h-9 text-accent-primary/40" />
-          </div>
-        </div>
-        <h2 className="text-lg font-bold text-text-primary mb-2">
-          Sin cuotas en seguimiento
-        </h2>
-        <p className="text-sm text-text-tertiary max-w-xs mb-6 leading-relaxed">
-          Toca el icono <Eye className="w-3.5 h-3.5 inline-block mx-0.5 text-text-secondary -mt-0.5" /> en cualquier cuota para recibir alertas cuando se mueva.
-        </p>
-        <button
-          onClick={() => navigateTo('/futbol')}
-          className="px-5 py-2.5 bg-gradient-to-r from-accent-primary to-accent-primary-hover text-white rounded-xl text-sm font-semibold shadow-lg shadow-accent-primary/20 hover:shadow-accent-primary/30 hover:scale-[1.02] active:scale-[0.98] transition-all"
-        >
-          Explorar eventos
-        </button>
-      </div>
-    )
-  }
-
-  if (loading && items.length === 0) {
-    return (
-      <div className="space-y-3">
-        {[1, 2, 3].map(i => (
-          <div key={i} className="h-28 bg-bg-secondary rounded-2xl animate-pulse border border-border" />
-        ))}
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-3">
-      {Object.entries(groupedByEvent).map(([eventId, eventItems]) => {
-        const firstItem = eventItems[0]
-        const sportIcon = SPORT_ICONS[firstItem.sportCode] || '\u26BD'
-        const startDate = new Date(firstItem.startTime)
-        const timeUntil = getTimeUntil(startDate)
-        const isUpcoming = startDate > new Date()
-
-        return (
-          <div
-            key={eventId}
-            className="relative bg-bg-secondary rounded-2xl border border-border overflow-hidden group"
-          >
-            {/* Top accent */}
-            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-accent-primary via-accent-primary-hover to-accent-success opacity-60" />
-
-            {/* Event header */}
-            <Link href={`/event/${eventId}`} className="block">
-              <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-bg-tertiary flex items-center justify-center shrink-0">
-                    <span className="text-base">{sportIcon}</span>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-semibold text-text-primary truncate group-hover:text-accent-primary transition-colors">
-                      {firstItem.eventName}
-                    </p>
-                    <p className="text-[11px] text-text-tertiary mt-0.5">
-                      {startDate.toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' })}
-                      {' \u00B7 '}
-                      {startDate.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
-                    </p>
-                  </div>
-                </div>
-                <div className={cn(
-                  'shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider',
-                  isUpcoming
-                    ? 'bg-accent-success/10 text-accent-success border border-accent-success/20'
-                    : 'bg-accent-danger/10 text-accent-danger border border-accent-danger/20'
-                )}>
-                  {timeUntil}
-                </div>
-              </div>
-            </Link>
-
-            {/* Selections */}
-            <div className="px-3 pb-3 space-y-1.5">
-              {eventItems.map(item => {
-                const probability = item.initialOdds > 0 ? (100 / item.initialOdds).toFixed(0) : '0'
-
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center gap-2.5 px-3 py-2.5 bg-bg-tertiary/60 rounded-xl border border-border/40 hover:border-border transition-colors"
-                  >
-                    {/* Selection info */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-semibold text-text-primary truncate">
-                          {item.selectionName}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        {/* Odds badge */}
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-bg-elevated text-[11px] font-mono font-bold text-accent-primary border border-accent-primary/15">
-                          x{item.initialOdds.toFixed(2)}
-                        </span>
-                        {/* Probability */}
-                        <span className="text-[11px] text-text-tertiary">
-                          {probability}%
-                        </span>
-                        {/* Target */}
-                        {item.targetOdds && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-success/10 text-[10px] font-bold text-accent-success border border-accent-success/15">
-                            \uD83C\uDFAF {item.targetOdds.toFixed(2)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Remove button */}
-                    <button
-                      onClick={() => removeWatch(item.eventId, item.selectionName)}
-                      className="p-2 -mr-1 rounded-lg text-text-tertiary/50 hover:text-red-400 hover:bg-red-500/10 transition-all active:scale-90 shrink-0"
-                      title="Eliminar"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )
-      })}
-
-      {/* Finished events */}
-      {finished.length > 0 && (
-        <>
-          <div className="flex items-center gap-3 mt-6 mb-3">
-            <div className="h-px flex-1 bg-border" />
-            <span className="text-[11px] font-semibold text-text-tertiary uppercase tracking-widest">
-              Finalizados
-            </span>
-            <div className="h-px flex-1 bg-border" />
-          </div>
-
-          {(() => {
-            const groupedFinished = finished.reduce<Record<string, WatchlistItemType[]>>((acc, item) => {
-              if (!acc[item.eventId]) acc[item.eventId] = []
-              acc[item.eventId].push(item)
-              return acc
-            }, {})
-
-            return Object.entries(groupedFinished).map(([eventId, eventItems]) => {
-              const firstItem = eventItems[0]
-              const sportIcon = SPORT_ICONS[firstItem.sportCode] || '\u26BD'
-
-              return (
-                <div
-                  key={eventId}
-                  className="relative bg-bg-secondary/50 rounded-2xl border border-border/50 overflow-hidden opacity-60"
-                >
-                  {/* Event header */}
-                  <div className="px-4 pt-3 pb-2 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-7 h-7 rounded-lg bg-bg-tertiary/50 flex items-center justify-center shrink-0">
-                        <span className="text-sm">{sportIcon}</span>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-text-secondary truncate">
-                          {firstItem.eventName}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-bg-tertiary text-text-tertiary border border-border/30">
-                      Finalizado
-                    </span>
-                  </div>
-
-                  {/* Selections */}
-                  <div className="px-3 pb-3 space-y-1">
-                    {eventItems.map(item => (
-                      <div
-                        key={item.id}
-                        className="flex items-center gap-2.5 px-3 py-2 bg-bg-tertiary/30 rounded-lg"
-                      >
-                        <p className="text-xs text-text-tertiary truncate flex-1">
-                          {item.selectionName}
-                        </p>
-                        <span className="text-[11px] font-mono text-text-tertiary">
-                          x{item.initialOdds.toFixed(2)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })
-          })()}
-        </>
-      )}
     </div>
   )
 }
