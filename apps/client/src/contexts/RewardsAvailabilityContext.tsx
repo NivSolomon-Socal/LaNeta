@@ -1,9 +1,9 @@
 'use client'
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useAuth, useUser as useClerkUser } from '@clerk/nextjs'
+import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
-import { REF_STORAGE_KEY, isRefRejected, readStoredRef, refAppliesToAccount } from '@/lib/capture-params'
+import { hasPendingRef } from '@/lib/attribution'
 import { REWARDS_UNAVAILABLE_TEXT, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
 
 interface RewardsAvailability {
@@ -28,7 +28,6 @@ const RewardsAvailabilityContext = createContext<RewardsAvailability>({
  */
 export function RewardsAvailabilityProvider({ children }: { children: ReactNode }) {
   const { user } = useUser()
-  const { user: clerkUser } = useClerkUser()
   const { getToken } = useAuth()
   // The decided status; `failing` marks a temporary failure while it is still being probed,
   // shown as 'error'. Kept apart so marking the failure doesn't start a new probe at once.
@@ -37,9 +36,6 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
   const [attempt, setAttempt] = useState(0)
   const status: RewardsStatus = decided === 'checking' && failing ? 'error' : decided
   const userId = user?.id
-  // When the person's Clerk account was made. Not the DB row's createdAt: a new Clerk sign-up
-  // can be linked to an older row for the same email (linkOrCreateUserFromClerk), which keeps it.
-  const signedUpAt = clerkUser?.createdAt?.getTime() ?? null
   const referralInFlight = useRef(false)
 
   useEffect(() => {
@@ -81,40 +77,25 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
     }
   }, [userId, getToken, decided, attempt])
 
-  // A referral code captured from any landing page (localStorage 'ref', kept 30 days), applied once rewards works,
-  // and only to a Clerk account created after the code was captured (a new user the link brought in).
-  // Kept until the API accepts or rejects it, so it's applied later if the API isn't there yet.
+  // An invite code saved by the proxy (cookie `laneta_ref`, 30 days) is applied once rewards works.
+  // The browser only asks: the client's apply-referral route reads the cookie, keeps it to accounts
+  // created after it was saved, sends it to the API and clears it once accepted or refused.
   // One request at a time: the legacy API counts each accepted request as a sign-up.
   useEffect(() => {
-    if (!userId || decided !== 'available' || referralInFlight.current) return
-    const stored = readStoredRef(localStorage)
-    if (!stored) return
-    const applies = refAppliesToAccount(stored.savedAt, signedUpAt)
-    if (applies === false) {
-      localStorage.removeItem(REF_STORAGE_KEY)
-      return
-    }
-    if (applies === null) return
-    const { code } = stored
+    if (!userId || decided !== 'available' || referralInFlight.current || !hasPendingRef()) return
     referralInFlight.current = true
     ;(async () => {
       try {
         const token = await getToken()
         if (!token) return
-        const res = await fetch('/api/rewards/apply-referral', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ code }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if ((res.ok && data.success) || isRefRejected(res.status)) localStorage.removeItem(REF_STORAGE_KEY)
+        await fetch('/api/rewards/apply-referral', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
       } catch {
         // Kept for the next session.
       } finally {
         referralInFlight.current = false
       }
     })()
-  }, [userId, signedUpAt, decided, getToken])
+  }, [userId, decided, getToken])
 
   return (
     <RewardsAvailabilityContext.Provider

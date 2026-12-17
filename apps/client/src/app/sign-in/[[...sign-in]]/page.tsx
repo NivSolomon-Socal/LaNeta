@@ -1,15 +1,12 @@
 import { SignIn } from '@clerk/nextjs'
 import Link from 'next/link'
 import { BarChart3, Star, Bell, Zap } from 'lucide-react'
-import { CaptureRefCode } from '@/components/atoms/CaptureRefCode'
-import { Suspense } from 'react'
 
 export const dynamic = 'force-dynamic'
 
 export default function SignInPage() {
   return (
     <div className="min-h-screen bg-[#050505] relative overflow-hidden">
-      <Suspense><CaptureRefCode /></Suspense>
       {/* Animated gradient mesh background */}
       <div className="absolute inset-0 pointer-events-none">
         <div className="absolute top-[-15%] right-[-10%] w-[55%] h-[55%] bg-[#FF6B35]/[0.1] rounded-full blur-[140px] animate-drift-2" />

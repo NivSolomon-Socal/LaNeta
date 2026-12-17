@@ -2,17 +2,16 @@
 
 import { useEffect } from 'react';
 import { useQueryParams } from '@/hooks/useQueryParams';
-import { captureRef, landingParams } from '@/lib/capture-params';
+import { migrateLegacyStorage } from '@/lib/attribution';
 
 /**
- * Mounted in the root layout: any landing page stores var1/var2/area (useQueryParams, first click
- * wins) and the referral code `ref` (with a timestamp), including those carried in Clerk's
- * `redirect_url` when a signed-out visit was sent to sign-in. `ref` is never added to outbound URLs.
+ * Mounted in the root layout. Attribution (var1/var2/area, ref) is saved by the proxy as cookies
+ * (src/lib/attribution.ts); here, values older builds left in localStorage are moved into them once.
  */
 export function QueryParamCapture() {
   useQueryParams();
   useEffect(() => {
-    captureRef(landingParams(window.location.search, window.location.origin), localStorage);
+    migrateLegacyStorage();
   }, []);
   return null;
 }
