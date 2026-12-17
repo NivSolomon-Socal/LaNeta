@@ -40,12 +40,21 @@ The profile's "Alertas de cuotas" switch wrote `alerts` in laneta-client-main, w
 ### API
 `PATCH /api/user/me` accepts and returns `oddsAlerts` (validation, `updateProfile`, `/me` select and format) next to `alerts`.
 
+### Onboarding
+`POST /api/user/onboarding` accepts an optional `oddsAlerts` next to the required `alerts`. The alerts step's big switch is "Alertas de cuotas" (`oddsAlerts`); below it, always shown: "Alertas por correo" (`alerts`), "Alertas deportivas" (greyed with the same hint while email alerts are off), weekly digest, promotions.
+
 ### Client (`apps/client/src/app/profile/page.tsx`)
 - "Alertas de cuotas" (saves `oddsAlerts`), independent of the other switches.
 - "Alertas por correo" (saves `alerts`): "Correos de juegos calientes y novedades de La Neta".
 - While "Alertas por correo" is off, "Alertas deportivas" is disabled and greyed (`isSportsAlertsDisabled`, `src/lib/alert-preferences.ts`) and its text becomes the hint `Activa "Alertas por correo" para recibir alertas deportivas`; its saved value is kept.
 
 ## Changelog
+
+### 2026-12-17: onboarding alerts step splits odds and email alerts (second review of #79)
+- **Why:** The onboarding step promised odds notifications but saved only `alerts` (now the email flag), and still hid sports, digest and promotions behind it while sending their defaults. **Asked by:** the user ("do the full fix and push").
+- **Changed:** `POST /api/user/onboarding` accepts optional `oddsAlerts` (`validateOnboarding`, `completeOnboarding`; not sent → default kept). Client onboarding: the big switch saves `oddsAlerts` with the odds copy; "Alertas por correo" (`alerts`), sports (greyed with the hint while email is off), digest and promotions always shown; all three save paths (POST, single-step and full PATCH) send `oddsAlerts`; `prefillFromUser` carries it.
+- **Files:** `packages/core/src/onboarding/validation.ts`, `service.ts`, their tests; `apps/client/src/app/onboarding/page.tsx`, `apps/client/src/lib/onboarding.ts`, `.../onboarding.test.ts`; `docs/architecture/current-architecture.md`
+- **Tests:** core 720 (5 skipped), api 532, client 86; `tsc --noEmit` for core and client, `pnpm lint` green (2026-12-17).
 
 ### 2026-12-17: alerts is the email-alerts flag, not a master switch (review of #79)
 - **Why:** Review found that, with `alerts` as master, unsubscribe and the email-suppression jobs (`suppressDeadUsers`, deliverability suppression) silently stopped odds alerts, socket ones included, against the recorded unsubscribe decision; and the profile's "all alerts" switch didn't control sports, digest or promotions. **Asked by:** the user ("email only, fix all three on the branch").

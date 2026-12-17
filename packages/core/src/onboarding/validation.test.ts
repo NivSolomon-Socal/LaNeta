@@ -144,6 +144,7 @@ describe("validateOnboarding", () => {
     [{ timeToSpendMinutes: 1441 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
     [{ timeToSpendMinutes: 3_000_000_000 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
     [{ alerts: "yes" }, "alerts must be a boolean"],
+    [{ oddsAlerts: "no" }, "oddsAlerts must be a boolean"],
     [{ emailPreferences: "all" }, "emailPreferences must be an object"],
     [{ emailPreferences: { promotions: "no" } }, "emailPreferences.promotions must be a boolean"],
     [{ emailPreferences: { sms: true } }, "emailPreferences.sms is not a valid preference"],

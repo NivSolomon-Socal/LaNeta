@@ -123,6 +123,7 @@ export interface OnboardingPrefill {
   customAmount: boolean
   existingAccounts: string[]
   timeToSpend: string
+  oddsAlerts: boolean
   alerts: boolean
   sportsAlerts: boolean
   weeklyDigest: boolean
@@ -135,6 +136,7 @@ export interface PrefillSource {
   amountToBet: number
   existingAccounts: string[]
   timeToSpendMinutes: number
+  oddsAlerts: boolean
   alerts: boolean
   emailPreferences: { sportsAlerts: boolean; weeklyDigest: boolean; promotions: boolean }
   phoneNumber?: string | null
@@ -166,6 +168,7 @@ export function prefillFromUser(
     customAmount: !options.budgetPresets.includes(user.amountToBet),
     existingAccounts: [...user.existingAccounts],
     timeToSpend: closestTimeOption(user.timeToSpendMinutes, options.timeOptions).value,
+    oddsAlerts: user.oddsAlerts,
     alerts: user.alerts,
     sportsAlerts: user.emailPreferences.sportsAlerts,
     weeklyDigest: user.emailPreferences.weeklyDigest,
