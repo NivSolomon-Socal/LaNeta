@@ -74,6 +74,16 @@ describe("PATCH /api/user/tracking", () => {
     expect((await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).clickId).toBe("old");
   });
 
+  it("answers 'Tracking already set' when only one of the two is set, and doesn't complete it", async () => {
+    const user = await createTestUser();
+    await testDb.user.update({ where: { id: user.id }, data: { clickId: "click-X" } });
+    verifyToken.mockResolvedValue({ sub: user.clerkId });
+
+    const res = await PATCH(trackingRequest({ clickId: "click-Y", network: "partnerY" }), routeCtx);
+    expect(await res.json()).toEqual({ success: true, message: "Tracking already set" });
+    expect(await testDb.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ clickId: "click-X", network: null });
+  });
+
   it.each([
     [{ area: "a1" }, "clickId or network required"],
     [{ clickId: 42 }, "clickId must be a string"],
