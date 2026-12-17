@@ -7,7 +7,7 @@
 | **PR** | none |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `612c884` admin-client: Next 16 agent rules for apps/admin, as in apps/client |
+| **Last logged commit** | `22ddfff` admin-client: MIGRATION.md - admin back office in progress |
 | **Tests** | admin 28 (2026-12-17) |
 | **Depends on** | the admin API (#68, merged); the client step's local setup (`docs/local-dev.md`) |
 | **Stacked on** | `client` (#75), at the user's request; `client` with #76 was merged in on 2026-12-17 |
@@ -104,8 +104,10 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
   - `e4423ed` admin-client: audit log rows without an admin, nullable user segment
   - `e173f0c` admin-client: fresh token for every socket connection, retry refused ones
   - `612c884` admin-client: Next 16 agent rules for apps/admin, as in apps/client
+  - `9e52f9d` admin-client: architecture - apps/admin with disabled features
+  - `22ddfff` admin-client: MIGRATION.md - admin back office in progress
 - **Merge:** `b702d8d` merged `client` into `admin-client` after #76. It was made by another session, not by this step's work.
-- **Files:** `apps/admin/**`, `apps/worker/.env.example` (the admin origin in the `CORS_ORIGINS` example), `pnpm-lock.yaml`.
+- **Files:** `apps/admin/**`, `docs/architecture/current-architecture.md` (`apps/admin` section, env vars, gaps), `MIGRATION.md` (admin back office → wip), `apps/worker/.env.example` (the admin origin in the `CORS_ORIGINS` example), `pnpm-lock.yaml`.
 - **Tests:** admin 0 → 28.
   - `features.test.ts`: routes vs `apps/api`, every API client URL in exactly one feature, blocking.
   - `socket.test.ts`: fresh token per attempt, backoff, stop on disconnect.
@@ -130,6 +132,8 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
   - `e4423ed` 2026-12-17 admin-client: audit log rows without an admin, nullable user segment
   - `e173f0c` 2026-12-17 admin-client: fresh token for every socket connection, retry refused ones
   - `612c884` 2026-12-17 admin-client: Next 16 agent rules for apps/admin, as in apps/client
+  - `9e52f9d` 2026-12-17 admin-client: architecture - apps/admin with disabled features
+  - `22ddfff` 2026-12-17 admin-client: MIGRATION.md - admin back office in progress
 
 ## Verification
 - `apps/admin`: `tsc --noEmit` ✅, `vitest run` 28 passed, `next build` ✅.
