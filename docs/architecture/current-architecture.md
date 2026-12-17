@@ -7,7 +7,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 - The old system being migrated: [legacy-architecture.md](legacy-architecture.md).
 - Progress per functionality: [MIGRATION.md](../../MIGRATION.md). How each step was built: [docs/build-log/](../build-log/README.md).
 
-**Last updated:** 2026-12-17, branch `onboarding-fixes` (stacked on `client`, which is based on `main` at `bf78b08`): the client's server routes pass the player's IP to the API (`X-Client-IP` + `CLIENT_PROXY_SECRET`) so each player has their own rate limit; `/me` retried on passing failures and no longer fetched per navigation; `/unsubscribe` and the legal pages public. Earlier on this branch (2026-12-16): required onboarding fields enforced (`missingFields` on `/me`, 403 "Onboarding incomplete" from `withAuth`), onboarding steps in the URL. Earlier on `client`: `apps/client` (the player app, from `laneta-client-main`, on Next 16 and Clerk 7) and the worker's local `.env.local` loading. On 2026-12-16 `client` was merged in (nested-button fix, Google Translate guard): nothing architectural changed.
+**Last updated:** 2026-12-17, branch `admin-client` (stacked on `client`, which is based on `main` at `bf78b08`; `client` with `onboarding-fixes` #76 merged in): `apps/admin`, the admin back office from `laneta-admin-main` on Next 16 and Clerk 7, with the features that have no API yet shown disabled. Earlier on `client`: `apps/client` (the player app), onboarding enforcement and per-player rate limits (#76), and the worker's local `.env.local` loading.
 
 ## Summary
 
@@ -20,7 +20,8 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` and `comment-moderation` queue consumers; the `hot-game-alerts`, `odds-watchlist` and `digest` (weekly suppression) cron jobs; job status published to Redis and manual runs requested by the admin API | the other jobs themselves (schedulers) |
 | `apps/client` | The player app from `laneta-client-main` (Next.js 16, React 19, Clerk 7): pages, its own `/api/*` routes that call `apps/api`, Socket.io notifications from `apps/worker`, browser PostHog | the landing pages (`laneta-lp-dev`) as a route group; rewards (waits for the API) |
-| `apps/admin`, `apps/telegram-bot` | — | all |
+| `apps/admin` | The back office from `laneta-admin-main` (Next.js 16, React 19, Clerk 7): every page, calling `/api/admin/*` and joining the worker's admin room; campaigns, rewards, Tremendous, reports, support, trends and promotion/broadcast/re-engagement emails visible but disabled until their API exists | turning those features on as their APIs land |
+| `apps/telegram-bot` | — | all |
 | `packages/types` | Socket event contracts, room names | API request/response types |
 | `packages/markets`, `ui`, `config` | — | all |
 | Data stores | PostgreSQL, Redis (API cache and rate limits; sports answers; worker socket adapter, presence, cron locks, BullMQ) | — |
@@ -44,7 +45,7 @@ flowchart TB
   end
 
   CLIENT -- REST · Clerk Bearer --> API
-  ADMINFE[Admin back office<br/>still the old app] -- REST · Clerk Bearer · admin roles --> API
+  ADMINFE[apps/admin<br/>Next.js 16 · React 19 · Clerk 7 · :3001<br/>back office · disabled features send no requests] -- REST · Clerk Bearer · admin roles --> API
   CLERK[Clerk] -. signed webhook · Svix .-> API
   API -- verifyToken · users API --> CLERK
   RESEND[Resend] -. signed webhook · Svix .-> API
@@ -200,6 +201,16 @@ The player web app, copied from `laneta-client-main` and upgraded. Next.js **16.
 - **Known gaps with `apps/api`:** `/api/rewards/*` doesn't exist until rewards is on `main` (#63, #64). Details in [old-client-compatibility.md](../old-client-compatibility.md).
 - **Local run:** `pnpm dev` with `apps/api` and `apps/worker`, see [local-dev.md](../local-dev.md).
 
+## apps/admin
+
+The admin back office, copied from `laneta-admin-main` and upgraded. Next.js **16.4.6**, React **19.3.1**, `@clerk/nextjs` **7.15.0**, Tailwind 3 with shadcn/Radix, `@tanstack/react-query` 5, axios, Recharts, Monaco, `socket.io-client` 4.8. Port **3001**. `lint` is `tsc --noEmit`, tests are Vitest (`src/**/*.test.ts`).
+
+- **Talks to the server only over HTTP and Socket.io.** The browser calls `apps/api` at `NEXT_PUBLIC_API_URL` (`src/lib/api.ts`) with the admin's Clerk token as `Bearer`; no route handlers of its own.
+- **Sign-in and access:** `src/proxy.ts` (`clerkMiddleware`) protects everything except `/sign-in`; the dashboard layout checks admin access with `GET /api/admin/stats` (403 → "Access Denied"). `afterSignOutUrl` is set on `ClerkProvider` (Clerk 7).
+- **Features without an API** (`src/lib/features.ts`): every admin feature lists the `/api/admin/*` routes it calls. Off on this branch: campaigns (#71), rewards (#64), Tremendous (#63), stats trends (daily stats removed), reports and support tickets (models removed in #18), and the promotion/broadcast/re-engagement emails (no routes). They stay visible: links (`FeatureLink`) and buttons (`FeatureButton`) are disabled with the reason as a tooltip, and their pages and sections (`FeatureArea`, through route layouts for `/campaigns`, `/rewards`, `/reports`, `/support`) render under a reason line, `inert`, with a disabled fieldset and a query client that never fetches. An axios interceptor refuses their URLs before any request. `features.test.ts` checks the list against `apps/api/app/api/admin` (an enabled feature must have all its routes; a disabled one whose routes all exist fails, as a reminder to turn it on).
+- **Live updates:** `src/lib/socket.ts` connects to `NEXT_PUBLIC_SOCKET_URL`, else the API URL, asks Clerk for a fresh token on every connection attempt (`auth` callback), retries refused connections (1, 2, 5, 10, then 30 s), and joins `join:admin`. `src/hooks/useAdminSocket.ts` refetches on `audit:action`, `user:created`, email, hot-games, watchlist and segment events (and on the campaign, Tremendous, report and support events, which nothing sends yet).
+- **Local run:** `apps/admin/.env.example`; the API allows `http://localhost:3001` by default and the worker allows any origin locally.
+
 ## apps/worker
 
 Plain Node + TypeScript (run with `tsx`; `build` is a type check). Port **4100** (`PORT`). Always-on, one replica for now. Depends on `@laneta/core`, `@laneta/db`, `@laneta/redis`, `@laneta/types`, `@clerk/backend`, `socket.io` 4.8, `@socket.io/redis-adapter`, `node-cron` **4.6.0**, `bullmq` **5.81.6** (pins `ioredis` 5.11.1, the repo's only copy). Replaces `services/socketService.js` of the old server, the start/stop plumbing of its schedulers and queue workers, its email worker, and the alert half of `topEventsScheduler`; the other jobs are not here yet.
@@ -341,7 +352,7 @@ Every query by email must filter on `status`.
 |---|---|---|
 | `DATABASE_URL` | api, db | PostgreSQL |
 | `TEST_DATABASE_URL` | db (tests) | Test database; name must contain `test` |
-| `CLERK_SECRET_KEY` | api, worker, client | Clerk API; token verification when no JWT key |
+| `CLERK_SECRET_KEY` | api, worker, client, admin | Clerk API; token verification when no JWT key |
 | `CLERK_JWT_KEY` | api, worker | Optional: verify session tokens locally |
 | `CLERK_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/clerk` |
 | `CLERK_AUTHORIZED_PARTIES` | api, worker | Allowed `azp` origins, comma-separated |
@@ -368,9 +379,10 @@ Every query by email must filter on `status`.
 | `SPORTS_FEED_VENDORS`, `SPORTS_FEED_URL`, `PERPLEXITY_API_KEY` | api | Optional: vendors read from the odds feed directly, its URL, and the key for ranking hot games (without it, the first events by priority) |
 | `SPORTS_VENDORS`, `SPORTS_DEFAULT_VENDOR` | api | Comma-separated vendor ids offered; the default for requests without `?vendor=` |
 | `NEXT_PUBLIC_CALIENTE_API_URL` | client | `apps/api` base URL for REST, and for Socket.io when `NEXT_PUBLIC_SOCKET_URL` isn't set |
-| `NEXT_PUBLIC_SOCKET_URL` | client | Optional: Socket.io address when the worker isn't behind the API URL (local: `http://localhost:4100`) |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | client | Clerk publishable key; needed at build time too |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`, `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | client | Clerk sign-in/up pages and where to go after them |
+| `NEXT_PUBLIC_SOCKET_URL` | client, admin | Optional: Socket.io address when the worker isn't behind the API URL (local: `http://localhost:4100`) |
+| `NEXT_PUBLIC_API_URL` | admin | `apps/api` base URL (default `http://localhost:4000`), and for Socket.io when `NEXT_PUBLIC_SOCKET_URL` isn't set |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | client, admin | Clerk publishable key; needed at build time too |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`, `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | client, admin (sign-in only) | Clerk sign-in/up pages and where to go after them |
 | `NEXT_PUBLIC_BASE_URL` | client | The client's own URL (Open Graph images) |
 | `NEXT_PUBLIC_CALIENTE_BASE_URL`, `NEXT_PUBLIC_WINNER_TRACKING_URL`, `NEXT_PUBLIC_LA_NETA_ORGANIC_LINK`, `NEXT_PUBLIC_LA_NETA_ORGANIC_URL` | client | Partner and tracking links |
 | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` | client | Browser PostHog |
@@ -401,7 +413,8 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | `@laneta/core` services: email beyond signup, delivery events and unsubscribe (testimonial; the odds-movement, reward and campaign emails that will use `email-queue`), campaigns, segments, rewards, tremendous, reports, affiliate, cacheService, sportsbook adapters, support, notifications/audit | Not started (sportsbook adapters are in `@laneta/sports`, from `sports` #10) |
 | `apps/worker` (Socket.io, cron, BullMQ) | Socket.io, the cron and queue runners and the `email` and `comment-moderation` consumers are built; the cron jobs are hot-game alerts, the odds watchlist and the weekly suppression (`digest`), so the old server still runs the other schedulers. The admin API reads the job status and starts manual runs through Redis (`worker:status`, `worker:cron:run`). Nothing enqueues emails yet (the queued emails move with their features). Not started: deploy config. No API route publishes events yet; `apps/client` connects. Two replicas sharing rooms through the adapter and the real Clerk/Postgres path are untested |
 | `apps/client` | The old player app is in, upgraded to Next 16 / Clerk 7. Not yet: the landing pages as a route group, deploy config |
-| `apps/admin`, `apps/telegram-bot` | Not started; the old admin and bot are still in use |
+| `apps/admin` | The old admin app is in, upgraded to Next 16 / Clerk 7; campaigns, rewards, Tremendous, reports, support, trends and the old email sends are disabled until their API exists. Not yet: deploy config |
+| `apps/telegram-bot` | Not started; the old bot is still in use |
 | `packages/markets`, `ui`, `config` | Not started; created when a functionality first needs them. `packages/types` has the socket contracts only |
 | `Report`, `SupportTicket`, `SupportMessage` models (admin reports, Chatbase escalations) | **Deliberately removed** in `db-changes` (#18); bring back when reports or support are migrated |
 | `DailyStats`, `TelegramDailyStats` models, laneta-server's `dailyStatsSnapshot` job and the admin trends | **Deliberately removed** by the user (2026-12-09) in `remove-daily-stats`: not part of the new system; tables dropped |
