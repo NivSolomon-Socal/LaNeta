@@ -181,6 +181,36 @@ describe("GET /api/watchlist", () => {
   it("an empty watchlist", async () => {
     const user = await createTestUser();
     signInAs(user.clerkId);
-    expect(await (await GET(request("GET"), routeCtx)).json()).toEqual({ success: true, items: [], finished: [] });
+    expect(await (await GET(request("GET"), routeCtx)).json()).toEqual({
+      success: true,
+      items: [],
+      finished: [],
+      limit: 10,
+      alertThreshold: 0.15,
+    });
+  });
+
+  it("each upcoming item carries the newest snapshot price of its selection", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+    const eventId = `evt-${crypto.randomUUID()}`;
+    const capturedAt = new Date();
+    await testDb.watchlistItem.createMany({
+      data: ["Home", "Away"].map((selectionName) => ({
+        userId: user.id, eventId, eventName: "A vs B", sportCode: "FOOT", selectionName, initialOdds: 2, startTime: inHours(2),
+      })),
+    });
+    await testDb.oddsSnapshot.create({
+      data: { eventId, marketType: "MRES", capturedAt, selections: [{ name: "Home", dec_prc: "2.35" }] },
+    });
+    try {
+      const body = await (await GET(request("GET"), routeCtx)).json();
+      const byName = Object.fromEntries(body.items.map((i: { selectionName: string }) => [i.selectionName, i]));
+      expect(byName.Home).toMatchObject({ initialOdds: 2, currentOdds: 2.35, snapshotAt: capturedAt.toISOString() });
+      // Not in the snapshot: no price, but the snapshot time still says the job has run.
+      expect(byName.Away).toMatchObject({ currentOdds: null, snapshotAt: capturedAt.toISOString() });
+    } finally {
+      await testDb.oddsSnapshot.deleteMany({ where: { eventId } });
+    }
   });
 });

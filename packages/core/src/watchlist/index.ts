@@ -12,6 +12,9 @@ export {
   addToWatchlist,
   updateTargetOdds,
   removeFromWatchlist,
+  getLatestPrices,
+  latestPriceKey,
+  type LatestPrice,
   type WatchlistView,
   type AddToWatchlistResult,
 } from "./service";

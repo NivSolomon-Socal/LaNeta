@@ -3,9 +3,12 @@ import {
   MAX_WATCHLIST_ITEMS,
   addToWatchlist,
   deleteWatchlistItems,
+  getLatestPrices,
   getWatchlist,
+  latestPriceKey,
   validateAddToWatchlist,
 } from "@laneta/core/watchlist";
+import { ODDS_CHANGE_THRESHOLD } from "@laneta/core/odds-watchlist";
 import { withAuth } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 
@@ -17,8 +20,12 @@ export const dynamic = "force-dynamic";
  * first; `finished` started in the last 24 hours. Older items are deleted in the
  * background (a failure is only logged).
  *
- * Not ported yet: the oddsWatchlistScheduler, which checks these items' odds and
- * emails the user (moves to apps/worker with the email queue).
+ * Added (old clients ignore it): each item carries `currentOdds` and `snapshotAt`, the
+ * newest price the odds-watchlist job saw (null before its first snapshot), and the body
+ * carries `limit` (most upcoming items) and `alertThreshold` (the move, in decimal odds,
+ * that sends an alert), so the client doesn't copy those values.
+ *
+ * The odds check that alerts the user runs in apps/worker (jobs/odds-watchlist).
  */
 export const GET = withAuth(
   async (_req, auth) => {
@@ -32,7 +39,18 @@ export const GET = withAuth(
           console.error("[watchlist] failed to clean up expired items:", (error as Error).message),
         );
       }
-      return Response.json({ success: true, items, finished });
+      const prices = await getLatestPrices(items);
+      const withPrices = items.map((item) => ({
+        ...item,
+        ...(prices.get(latestPriceKey(item.eventId, item.selectionName)) ?? { currentOdds: null, snapshotAt: null }),
+      }));
+      return Response.json({
+        success: true,
+        items: withPrices,
+        finished,
+        limit: MAX_WATCHLIST_ITEMS,
+        alertThreshold: ODDS_CHANGE_THRESHOLD,
+      });
     } catch (error) {
       console.error(`[watchlist] fetch failed for user ${auth.user.id}:`, error);
       return jsonError(500, "Failed to fetch watchlist");
