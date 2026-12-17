@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only |
+| **Status** | 🟡 PR open |
 | **Branch** | `watchlist-ux` |
-| **PR** | none |
+| **PR** | [#83](https://github.com/NivSolomon-Socal/LaNeta/pull/83) → `client` |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `9b75d7a` watchlist-ux: MIGRATION.md - Watchlist UX row (branch, stacked on client #75) |
+| **Last logged commit** | `402360e` watchlist-ux: MIGRATION.md - PR #83 into client |
 | **Tests** | api 516, core 710 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
 | **Depends on** | `client` (#75): `apps/client` exists only there |
 | **Stacked on** | `client` (#75) |
@@ -74,6 +74,11 @@ The watchlist page showed only the odds at the moment a selection was followed. 
 
 ## Changelog
 
+### 2026-12-17: PR opened into `client`
+- **Why:** the user chose the same route as the other client fixes (#76–#82). **Asked by:** the user.
+- **Changed:** PR #83 `watchlist-ux` → `client`, titled "Client fixes: watchlist price movement, targets and undo". Merging it adds this work to #75, which then carries it into `main`.
+- **Commits:** `402360e` watchlist-ux: MIGRATION.md - PR #83 into client
+
 ### 2026-12-17: first version
 - **Why:** the user asked how to improve the watchlist's UX, then approved a plan for this branch. **Asked by:** the user.
 - **Changed:** everything in Design. Before: the page showed the starting odds and a delete button only; targets couldn't be set; no limit, alert rule or finished events on `/watchlist`; deletes had no undo and failures were silent; the follow button was invisible on touch screens on the event page.
@@ -119,6 +124,7 @@ The watchlist page showed only the odds at the moment a selection was followed. 
   - `1326053` 2026-12-17 watchlist-ux: watchlist shows price movement, targets, limit and finished events; follow and unfollow update instantly with undo
   - `992e5f8` 2026-12-17 watchlist-ux: architecture - watchlist prices, limit and threshold in GET /api/watchlist; client watchlist list
   - `9b75d7a` 2026-12-17 watchlist-ux: MIGRATION.md - Watchlist UX row (branch, stacked on client #75)
+  - `402360e` 2026-12-17 watchlist-ux: MIGRATION.md - PR #83 into client
 
 ## Verification
 
@@ -126,7 +132,7 @@ All workspaces type-check, test and build (2026-12-17): api 516, core 710, clien
 
 ## Open issues & follow-ups
 
-- **PR target:** the branch is stacked on `client` (#75). CLAUDE.md says no PR until the base merges; `onboarding-fixes` instead got a PR into `client` (#76) by the user's choice. Waiting on the user.
+- PR #83 targets `client`. Merging it is a branch merge and needs the user's approval. If it isn't merged before #75, then after #75 merges: merge `main` in (with approval), `/verify`, `/pr-check`, and retarget #83 to `main`.
 - **Conflict with `markets-display-fixes`:** that branch also edits `event-markets-client.tsx` near the follow button. Whichever merges second needs a small conflict fix.
 - **Selections of other markets:** until `markets-display-fixes` merges, a selection followed outside the main market shows "Sin movimiento aún" for good, since the job never snapshots it.
 - **Deploy order:** the client works with an older API (it falls back to 10 and 0.15 and shows no movement), so either order is safe.
