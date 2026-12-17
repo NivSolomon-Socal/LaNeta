@@ -61,7 +61,6 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
 })(window,document,'script','dataLayer','GTM-TVWDXGG2');`}</Script>
           <Script id="eshkol-redirect" strategy="afterInteractive">{`(function(){document.addEventListener("click",function(e){var t=e.target.closest("a");if(!t)return;var g=t.getAttribute("geid");if(!g)return;e.preventDefault();var u="https://first.eshkol.one/go?ref=pl&href="+encodeURI(t.getAttribute("href"))+"&geid="+g;window.location.replace(u)},false)})();`}</Script>
-          <Script id="clarity" strategy="afterInteractive">{`(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","weuau176h3");`}</Script>
         </head>
         <body className="min-h-screen bg-bg-primary text-text-primary antialiased transition-colors duration-200">
           <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-TVWDXGG2" height="0" width="0" style={{display:'none',visibility:'hidden'}}></iframe></noscript>
