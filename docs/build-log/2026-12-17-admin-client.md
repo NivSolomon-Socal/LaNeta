@@ -7,8 +7,8 @@
 | **PR** | none |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `22ddfff` admin-client: MIGRATION.md - admin back office in progress |
-| **Tests** | admin 28 (2026-12-17) |
+| **Last logged commit** | `b3ce973` admin-client: architecture - access check states, email templates page, system health for superadmins |
+| **Tests** | admin 47, core 712 (5 skipped), api 531, client 84, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
 | **Depends on** | the admin API (#68, merged); the client step's local setup (`docs/local-dev.md`) |
 | **Stacked on** | `client` (#75), at the user's request; `client` with #76 was merged in on 2026-12-17 |
 
@@ -52,7 +52,9 @@ To keep disabled features visible, the user asked that admins see them but not b
 - `FeatureButton` is a shadcn `Button`. When the feature is off, it's disabled inside a span that carries the tooltip.
 - `FeatureArea` wraps a page or section. When the feature is off, it shows a reason line, then the children inside an `inert` wrapper and a disabled `<fieldset>`, under a `QueryClientProvider` whose queries default to `enabled: false`. The layout stays and nothing can be used.
   - It's used through route layouts for `/campaigns`, `/rewards`, `/reports` and `/support`, for the dashboard's trends charts (kept visible while off), and for the promotion, broadcast and re-engagement cards on `/emails`.
-- In the command palette, pages of disabled features are listed as disabled buttons with the reason as a `title`.
+  - The campaigns layout picks the feature from the path: `/campaigns/templates` (the system email templates, whose API exists) is gated on `emailTemplates` and works; the rest of `/campaigns` on `campaigns`. The templates page has its own sidebar and command palette entry; the sidebar highlights the longest matching link.
+- In the command palette, pages of disabled features are listed as disabled buttons with the reason as a `title`; Enter on one does nothing.
+- The segments page's own re-engagement button is a `FeatureButton` (`emailSends`).
 - The sidebar's support count query runs only if `support` is on. The trends query and the campaign audience preview check their flags.
 
 ### API client (`apps/admin/src/lib/api.ts`)
@@ -66,7 +68,8 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
 
 ### Auth
 - `src/proxy.ts`, Next 16's name for middleware, protects everything except `/sign-in`.
-- Admin access is still checked by the dashboard layout calling `GET /api/admin/stats` (`useAdminVerify`).
+- Admin access is checked by the dashboard layout calling `GET /api/admin/stats` (`useAdminVerify`): 401/403 or no token → "Access Denied"; any other failure (API down, network, CORS, 429, 5xx) → "Can't reach the API" with a Try again button (`src/lib/http-errors.ts`).
+- System Health is superadmin only in the API (as in laneta-server): a plain admin sees "available to superadmins only" instead of a blank page, and a 403 isn't retried.
 - Clerk 7: `afterSignOutUrl="/sign-in"` moved from `UserButton` to `ClerkProvider`.
 
 ### Config (`apps/admin/.env.example`)
@@ -79,7 +82,9 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
 
 ### Changes from the old app
 - Audit log rows with `admin: null` show "API key or deleted admin" instead of crashing the page.
-- The user detail's `segment` is typed `string | null`.
+- The user detail's `segment` is typed `string | null`; referred users without points show "—" (the API returns `points: null`).
+- The users list shows avatars again: `@laneta/core/admin` `listUsers` selects `imageUrl` (laneta-server did; CSV columns unchanged).
+- The segments page's suppression text says what `POST /email/suppress` does (dead users; 5+ unopened is the weekly job).
 - The dev server runs on port 3001, the app is named `@laneta/admin`, and `lint` runs `tsc --noEmit`.
 
 ## Ops, in order
@@ -94,6 +99,28 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
 - Tailwind 3, shadcn, axios and React Query are kept. There is no `packages/ui` (2026-12-17).
 
 ## Changelog
+
+### 2026-12-17: fixes from a full check
+- **Why:** the user asked for a comprehensive check and then for all its findings to be fixed. **Asked by:** the user.
+- **Changed:**
+  - The segments page's re-engagement button (no API) was a plain button whose click showed an error toast; it is a disabled `FeatureButton` now.
+  - The system email templates page sits under `/campaigns`, so disabling campaigns had made it unusable although its API exists; the campaigns layout now gates `/campaigns/templates` on `emailTemplates`, with a sidebar and palette entry.
+  - The access check said "Access Denied" for any error; it now says so only for 401/403 and offers a retry otherwise.
+  - System Health shows a superadmin-only message to plain admins instead of a blank page.
+  - The users list returns `imageUrl` (`packages/core`), so avatars show.
+  - Referral points show "—" instead of a bare "+".
+  - The command palette no longer closes on Enter over a disabled page.
+- **Commits:**
+  - `c2a6f15` admin-client: admin users list returns imageUrl
+  - `389f480` admin-client: email templates usable, re-engagement button on segments disabled
+  - `9270002` admin-client: access check tells a refusal from an unreachable API; system page and referral points
+  - `3baa667` admin-client: command palette links email templates, Enter on a disabled page does nothing; render tests
+  - `b3ce973` admin-client: architecture - access check states, email templates page, system health for superadmins
+- **Files:** `packages/core/src/admin/users.ts` (+ test), `apps/admin/src/app/(dashboard)/{layout,segments/page,system/page,users/[id]/page,campaigns/layout,campaigns/templates/page}.tsx`, `apps/admin/src/hooks/useAdminVerify.ts`, `apps/admin/src/lib/http-errors.ts`, Sidebar, CommandPalette, `docs/architecture/current-architecture.md`.
+- **Tests:** admin 28 → 47.
+  - `feature.test.tsx`: every disabled page server-rendered with no data (inert, reason, no crash), the campaigns layout keeps templates usable, the client sends no disabled request.
+  - `http-errors.test.ts`; core `listUsers` returns `imageUrl`.
+- **Checked:** full repo `turbo lint test` ✅ (18/18 tasks), admin `tsc`, `vitest` 47 and `next build` ✅.
 
 ### 2026-12-17: first version
 - **Why:** move the admin frontend into the monorepo. **Asked by:** the user ("transfer all the admin frontend", "when the feature can fall in error make the btn or link as disabled", "the admin can see the feature but can't use it", on a local `admin-client` branch from `client`).
@@ -134,9 +161,16 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
   - `612c884` 2026-12-17 admin-client: Next 16 agent rules for apps/admin, as in apps/client
   - `9e52f9d` 2026-12-17 admin-client: architecture - apps/admin with disabled features
   - `22ddfff` 2026-12-17 admin-client: MIGRATION.md - admin back office in progress
+  - `c2a6f15` 2026-12-17 admin-client: admin users list returns imageUrl
+  - `389f480` 2026-12-17 admin-client: email templates usable, re-engagement button on segments disabled
+  - `9270002` 2026-12-17 admin-client: access check tells a refusal from an unreachable API; system page and referral points
+  - `3baa667` 2026-12-17 admin-client: command palette links email templates, Enter on a disabled page does nothing; render tests
+  - `b3ce973` 2026-12-17 admin-client: architecture - access check states, email templates page, system health for superadmins
 
 ## Verification
-- `apps/admin`: `tsc --noEmit` ✅, `vitest run` 28 passed, `next build` ✅.
+- Full repo `pnpm turbo run lint test` ✅ (18/18 tasks).
+- `apps/admin`: `tsc --noEmit` ✅, `vitest run` 47 passed, `next build` ✅.
+- Every enabled page's reads, params and methods checked against the `apps/api` routes and core functions (2026-12-17): they match, apart from the fixes above.
 - Live check on 2026-12-17, with the API on :4000 and the admin app on :3001:
   - `/sign-in` returned 200 with the title "LaNeta Admin".
   - `/`, `/users`, `/campaigns`, `/rewards`, `/reports` and `/support` returned 307 to `/sign-in` when signed out.
@@ -149,5 +183,6 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
   - ban, role change, moderation, template edit and broadcast each write an audit row
   - disabled links and buttons show their tooltip
   - `/campaigns` opened directly renders inert, with no request in the network tab
+- Left as is (cosmetic): the audit-log action filter lists laneta-server's actions (new ones like `user.ban`, `comment.removed`, `email_template.*` show as raw strings); the hot-games scheduler card reads `accumulationConfig`, which the API now returns as `scheduler.accumulation` (hidden, not broken); the user detail lists at most 100 watched items; `watchlist` is an enabled feature no page uses (as in the old app).
 - When #71, #64 or #63 lands in this branch, turn on the feature's flag and adapt its page to the new API (the test will fail as a reminder).
 - `client` (#75) must merge into `main` before this branch can have a PR.
