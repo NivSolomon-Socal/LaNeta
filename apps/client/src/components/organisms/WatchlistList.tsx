@@ -23,6 +23,7 @@ import {
   groupByEvent,
   oddsMovement,
   parseTargetOdds,
+  passedTargetNotice,
   selectionLabel,
   sportIcon,
   startsSoon,
@@ -265,12 +266,18 @@ function TargetEditor({ item, disabled }: { item: WatchlistItem; disabled: boole
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // A target the price already passed is saved only after the user has read why it
+  // won't alert right away: `notice` holds that text, `confirmed` the value it was for.
+  const [notice, setNotice] = useState<string | null>(null)
+  const [confirmed, setConfirmed] = useState<number | null>(null)
   const status = targetStatus(item.initialOdds, item.currentOdds, item.targetOdds)
   const inputId = `target-${item.id}`
 
   const open = () => {
     setValue(item.targetOdds ? item.targetOdds.toFixed(2) : '')
     setError(null)
+    setNotice(null)
+    setConfirmed(null)
     setEditing(true)
   }
 
@@ -291,6 +298,14 @@ function TargetEditor({ item, disabled }: { item: WatchlistItem; disabled: boole
     if (parsed.value === (item.targetOdds ?? null)) {
       setEditing(false)
       return
+    }
+    if (parsed.value !== null && confirmed !== parsed.value) {
+      const passed = passedTargetNotice(item.initialOdds, item.currentOdds, parsed.value)
+      if (passed) {
+        setNotice(passed)
+        setConfirmed(parsed.value)
+        return
+      }
     }
     void save(parsed.value)
   }
@@ -336,10 +351,12 @@ function TargetEditor({ item, disabled }: { item: WatchlistItem; disabled: boole
         onChange={e => {
           setValue(e.target.value)
           setError(null)
+          setNotice(null)
+          setConfirmed(null)
         }}
         onKeyDown={e => e.key === 'Escape' && setEditing(false)}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${inputId}-error` : undefined}
+        aria-describedby={error ? `${inputId}-error` : notice ? `${inputId}-notice` : undefined}
         // 16px on phones so iOS doesn't zoom the page when the field gets focus.
         className="w-20 px-2 py-1 rounded-md bg-bg-elevated border border-border text-base sm:text-sm font-mono text-text-primary focus:outline-none focus:border-accent-primary"
       />
@@ -347,7 +364,7 @@ function TargetEditor({ item, disabled }: { item: WatchlistItem; disabled: boole
         type="submit"
         disabled={saving}
         className="p-1.5 rounded-md bg-accent-primary text-white disabled:opacity-50"
-        aria-label="Guardar objetivo"
+        aria-label={notice ? 'Guardar objetivo de todos modos' : 'Guardar objetivo'}
       >
         <Check className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
@@ -369,6 +386,11 @@ function TargetEditor({ item, disabled }: { item: WatchlistItem; disabled: boole
       >
         <X className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
+      {notice && !error && (
+        <p id={`${inputId}-notice`} role="status" className="basis-full text-xs text-text-secondary">
+          {notice} Toca <Check className="w-3 h-3 inline-block -mt-0.5" aria-label="guardar" /> otra vez para guardarlo.
+        </p>
+      )}
       {error && (
         <p id={`${inputId}-error`} role="alert" className="basis-full text-xs text-accent-danger">
           {error}

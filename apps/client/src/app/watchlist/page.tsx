@@ -15,16 +15,17 @@ import { Eye, ArrowLeft } from 'lucide-react'
 export default function WatchlistPage() {
   const router = useRouter()
   const { isSignedIn } = useAuth()
-  const { refetch } = useWatchlist()
+  const { refetch, loaded } = useWatchlist()
   const { navigateTo, pageReady } = useNavigationLoader()
 
   useEffect(() => {
     pageReady()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fresh prices on every visit.
+  // Fresh prices on a return visit. The first load is the context's own fetch, so
+  // opening the page doesn't fetch twice.
   useEffect(() => {
-    if (isSignedIn) refetch()
+    if (isSignedIn && loaded) refetch()
   }, [isSignedIn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

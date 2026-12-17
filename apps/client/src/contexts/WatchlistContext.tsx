@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback, Re
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
+import { useSocket } from '@/contexts/SocketContext'
 import {
   fetchWatchlist,
   addToWatchlist,
@@ -75,9 +76,18 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   const { isSignedIn, getToken } = useAuth()
   const { user } = useUser()
   const router = useRouter()
-  // The latest list, for callbacks that must read it without re-creating themselves.
+  const { socket } = useSocket()
+  // The latest list and limit, for callbacks that must read them without re-creating themselves.
   const itemsRef = useRef(items)
   itemsRef.current = items
+  const limitRef = useRef(limit)
+  limitRef.current = limit
+  // Counts local changes (add, remove, target). A fetch that started before one of them
+  // answers with an older list, so its items are dropped instead of undoing the change.
+  const changesRef = useRef(0)
+  const startChange = () => {
+    changesRef.current += 1
+  }
 
   const fetchItems = useCallback(async () => {
     if (!isSignedIn) {
@@ -86,6 +96,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       setLoaded(false)
       return
     }
+    const changesAtStart = changesRef.current
     try {
       setLoading(true)
       const token = await getToken()
@@ -93,7 +104,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
         const data = await fetchWatchlist(token)
         // A failed fetch keeps what is on screen rather than emptying the list.
         if (data) {
-          setItems(data.items)
+          if (changesRef.current === changesAtStart) setItems(data.items)
           setFinished(data.finished)
           setLimit(data.limit)
           setAlertThreshold(data.alertThreshold)
@@ -107,9 +118,30 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     }
   }, [isSignedIn, getToken])
 
+  // Once per signed-in user. Keyed on the id, not the user object or `fetchItems`: both
+  // get new identities after loading (profile refresh, new token getter), which fetched again.
+  const fetchRef = useRef(fetchItems)
+  fetchRef.current = fetchItems
+  const userKey = user?.clerkId ?? null
   useEffect(() => {
-    if (user) fetchItems()
-  }, [user, fetchItems])
+    if (userKey) void fetchRef.current()
+  }, [userKey])
+
+  // An odds alert means the job read new prices: refresh, once for a burst of alerts.
+  useEffect(() => {
+    if (!socket) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onNotification = (data: { type?: string }) => {
+      if (data?.type !== 'odds_movement') return
+      clearTimeout(timer)
+      timer = setTimeout(() => void fetchRef.current(), 1500)
+    }
+    socket.on('notification', onNotification)
+    return () => {
+      clearTimeout(timer)
+      socket.off('notification', onNotification)
+    }
+  }, [socket])
 
   const isWatching = useCallback(
     (eventId: string, selectionName: string) => items.some(sameSelection(eventId, selectionName)),
@@ -119,9 +151,17 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   // Shown right away; replaced by the saved row, or taken out again if the save fails.
   const addWatch = useCallback(
     async (params: AddWatchParams) => {
+      const matches = sameSelection(params.eventId, params.selectionName)
+      // The server would refuse a new selection past the limit: say so without the
+      // row appearing and disappearing.
+      const watched = itemsRef.current
+      if (!watched.some(matches) && watched.length >= limitRef.current) {
+        toast.error(watchlistErrorMessage(`Watchlist limit reached (max ${limitRef.current})`))
+        return
+      }
       const token = await getToken()
       if (!token) return
-      const matches = sameSelection(params.eventId, params.selectionName)
+      startChange()
       const placeholder: WatchlistItem = {
         id: `pending:${params.eventId}:${params.selectionName}`,
         eventId: params.eventId,
@@ -165,6 +205,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       if (!token) return
       const matches = sameSelection(eventId, selectionName)
       const removed = itemsRef.current.find(matches)
+      startChange()
       setItems(prev => prev.filter(i => !matches(i)))
 
       let result: Awaited<ReturnType<typeof removeFromWatchlist>>
@@ -207,6 +248,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       if (!token) return false
       const matches = sameSelection(eventId, selectionName)
       const previous = itemsRef.current.find(matches)?.targetOdds ?? null
+      startChange()
       const apply = (value: number | null) =>
         setItems(prev => prev.map(i => (matches(i) ? { ...i, targetOdds: value } : i)))
       apply(targetOdds)

@@ -4,6 +4,7 @@ import {
   groupByEvent,
   oddsMovement,
   parseTargetOdds,
+  passedTargetNotice,
   selectionLabel,
   sportIcon,
   startsSoon,
@@ -131,5 +132,22 @@ describe('targetStatus', () => {
   it('without a current price, compares the initial one; null without a target', () => {
     expect(targetStatus(2, null, 2.5)).toBe('pending')
     expect(targetStatus(2, 2.6, null)).toBeNull()
+  })
+})
+
+describe('passedTargetNotice', () => {
+  it('nothing to say while the target is still ahead', () => {
+    expect(passedTargetNotice(2, 2.1, 2.5)).toBeNull()
+    expect(passedTargetNotice(2, 1.95, 1.8)).toBeNull()
+  })
+  it('price already above a higher target: alert only if it falls back', () => {
+    expect(passedTargetNotice(2, 2.35, 2.2)).toBe('La cuota ya está en 2.35, por encima de tu objetivo: te avisaremos si baja hasta 2.20.')
+  })
+  it('price already below a lower target: alert only if it climbs back', () => {
+    expect(passedTargetNotice(2, 1.75, 1.8)).toBe('La cuota ya está en 1.75, por debajo de tu objetivo: te avisaremos si sube hasta 1.80.')
+  })
+  it('price exactly on the target, and no current price (uses the starting one)', () => {
+    expect(passedTargetNotice(2, 2.2, 2.2)).toMatch(/ya está en 2.20: te avisaremos cuando vuelva a cruzarla/)
+    expect(passedTargetNotice(2, null, 2)).toMatch(/ya está en 2.00/)
   })
 })

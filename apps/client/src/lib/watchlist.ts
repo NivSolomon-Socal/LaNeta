@@ -128,3 +128,22 @@ export function targetStatus(
   const reached = targetOdds >= initialOdds ? price >= targetOdds : price <= targetOdds
   return reached ? 'reached' : 'pending'
 }
+
+/**
+ * When the price has already reached or passed a new target (from the side it started
+ * on), the alert can only come if the price moves back to it: the odds job alerts when
+ * the price crosses the target between two checks. Says so, or null when nothing to say.
+ */
+export function passedTargetNotice(
+  initialOdds: number,
+  currentOdds: number | null | undefined,
+  targetOdds: number
+): string | null {
+  const price = currentOdds ?? initialOdds
+  if (targetStatus(initialOdds, price, targetOdds) !== 'reached') return null
+  const now = price.toFixed(2)
+  const target = targetOdds.toFixed(2)
+  if (price > targetOdds) return `La cuota ya está en ${now}, por encima de tu objetivo: te avisaremos si baja hasta ${target}.`
+  if (price < targetOdds) return `La cuota ya está en ${now}, por debajo de tu objetivo: te avisaremos si sube hasta ${target}.`
+  return `La cuota ya está en ${target}: te avisaremos cuando vuelva a cruzarla.`
+}

@@ -27,7 +27,7 @@ export function WatchButton({
   size = 'sm',
   className,
 }: WatchButtonProps) {
-  const { isWatching, addWatch, removeWatch } = useWatchlist()
+  const { isWatching, addWatch, removeWatch, loaded } = useWatchlist()
   const { isSignedIn } = useAuth()
   const watching = isWatching(eventId, selectionName)
   const [loading, setLoading] = useState(false)
@@ -35,7 +35,9 @@ export function WatchButton({
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation()
     e.preventDefault()
-    if (!isSignedIn || loading) return
+    // Until the list has loaded, a followed selection would look unfollowed, and a tap
+    // would follow it again and reset its starting odds.
+    if (!isSignedIn || loading || !loaded) return
 
     setLoading(true)
     try {
@@ -62,7 +64,7 @@ export function WatchButton({
   return (
     <button
       onClick={handleClick}
-      disabled={loading}
+      disabled={loading || !loaded}
       className={cn(
         'relative rounded-full flex items-center justify-center',
         'transition-all duration-200 ease-out',
@@ -71,7 +73,7 @@ export function WatchButton({
         watching
           ? 'text-accent-primary bg-accent-primary/20 shadow-[0_0_8px_rgba(255,107,53,0.3)]'
           : 'text-text-tertiary/60 hover:text-text-secondary hover:bg-bg-elevated/80',
-        loading && 'opacity-60 pointer-events-none',
+        (loading || !loaded) && 'opacity-60 pointer-events-none',
         className
       )}
       title={watching ? 'Dejar de seguir esta cuota' : 'Seguir esta cuota y recibir alertas'}
