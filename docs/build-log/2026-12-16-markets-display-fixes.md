@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (no PR yet; will target `client`) |
+| **Status** | 🟡 PR open |
 | **Branch** | `markets-display-fixes` |
-| **PR** | none |
+| **PR** | #80 → `client` |
 | **Dates** | started 2026-12-16 |
-| **Last updated** | 2026-12-16 |
-| **Last logged commit** | `bb761ec` markets-display-fixes: architecture - client merged in, nothing architectural |
-| **Tests** | client 58, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `f03b52c` markets-display-fixes: architecture - follow button uses isMain, 400 is not found |
+| **Tests** | client 99 (2026-12-17, after `client` merged in; other workspaces untouched); 2026-12-16: client 58, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -18,7 +18,7 @@ The event page (`/event/[eventId]`) of the migrated client showed wrong or missi
 
 ## Goals
 
-1. The not-found page shows only for a 404; any other failure shows a retry message (gap 16).
+1. The not-found page shows only for a 404 or a 400 (malformed event id); any other failure shows a retry message (gap 16).
 2. The follow button shows only on the market the server's odds watchlist compares (gap 10), by one rule shared with the server.
 3. The hero market's group siblings are listed; only the hero market itself is skipped (gap 13).
 4. A market's handicap/total line is shown in the hero, the list and the bet panel (gap 12).
@@ -36,17 +36,28 @@ The event page (`/event/[eventId]`) of the migrated client showed wrong or missi
 ## Design
 
 ### Event page (`apps/client/src/app/event/[eventId]`)
-- `page.tsx` + `src/lib/event-markets-fetch.ts` (`loadEventMarkets`): a 404 from the markets route renders the not-found page; any other failure renders a retry message.
+- `page.tsx` + `src/lib/event-markets-fetch.ts` (`loadEventMarkets`): a 404 from the markets route, or a 400 (the API rejects a malformed event id, so a retry can't help), renders the not-found page; any other failure renders a retry message.
 - `event-markets-client.tsx`: the hero is `markets[0]` (`heroMarket`); `listGroups(marketGroups, heroMarketId)` drops only that market from the list, not its group.
 - `marketLabel(market)` (`src/lib/event-markets.ts`) appends the handicap/total line unless the name already has it; used in the hero, the list, and the bet panel.
 
 ### One main-market rule (`src/lib/event-markets.ts`)
 Server rule: core `extractSelections` takes the first market with selections whose `mkt_sort` is the sport's type (`MARKET_TYPE_BY_SPORT` in `packages/core/src/odds-watchlist/check.ts`, same table as `mainMarketType` in `packages/sports`), else the first market with selections; the sports service marks the same market `type: "match_result"`.
-- `MAIN_MARKET_TYPE_BY_SPORT`, `mainMarketType(sportCode)` and `findMainMarket(markets, sportCode, { fallback })` implement it for the raw feed markets the event page receives (`mkt_sort`, `Seln`).
-- The follow button shows where `market.mkt_id === followMarketId`, `findMainMarket(markets, event.sportCode, { fallback: !initialSearch })`. While searching, the list is filtered, so only a real main-type market counts (no fallback). If the main market is not the hero, it shows in the list with its follow button.
-- **Why the helper lives in the client:** `apps/client` depends on no workspace package and does not transpile them (no `transpilePackages`), and `packages/core` pulls in Prisma. The table is therefore copied (it was already duplicated between core and sports) and locked by a client test; if core's table changes, that test must change with it. `mainMarket` in `sports-format.ts` (by neutral `type`) is the same rule on the sports service's neutral shape (dashboard cards), not used by the event page.
+- The client uses that mark instead of re-deriving the rule: `toEventPageData` keeps `type: "match_result"` as `isMain` on the market, and `findMainMarket(markets)` returns the market with `isMain` and selections. Both the mark and the odds watchlist take the first main-type market in the **feed's** order; the event page sorts markets by display order, so re-deriving the rule on the sorted list (the first version, with a copy of the table) could pick a different market when an event has two of the main type.
+- No fallback: an event without a main market has no follow button (the watchlist only compares that market). The mark is set before a search filters the list (`filterMarkets` in packages/sports), so a search keeps it.
+- The follow button shows where `market.mkt_id === followMarketId`. If the main market is not the hero, it shows in the list with its follow button.
+- `mainMarket` in `sports-format.ts` (dashboard cards) uses the same neutral `type`.
 
 ## Changelog
+
+### 2026-12-17: review of #80 (follow button on the sports service's main mark, 400 is not found)
+- **Why:** review of #80 found that the copied table picked the first main-type market in **display** order while the odds watchlist and the sports service's `match_result` mark take the first in **feed** order, so with two main-type markets the button could sit on a market alerts don't compare (silently: the selection names match); and that a malformed event id (API 400) showed "temporary error, retry", which can't help. The status table still said no PR. **Asked by:** the user ("fix them all on markets-display-fixes").
+- **Changed:** Follow button: `findMainMarket(markets, sportCode, { fallback })` on a copied table → the market `toEventPageData` marks `isMain` (from the sports service's `type: "match_result"`), no fallback. `MAIN_MARKET_TYPE_BY_SPORT` and `mainMarketType` removed from the client. `loadEventMarkets`: 400 → `not_found`. PR #80 recorded.
+- **Commits:**
+  - `bf74a4f` markets-display-fixes: follow button uses the sports service's main-market mark; 400 is not found (gap 10, gap 16)
+  - `f03b52c` markets-display-fixes: architecture - follow button uses isMain, 400 is not found
+- **Files:** `apps/client/src/lib/sports-format.ts`, `.../sports-format.test.ts`, `src/lib/event-markets.ts`, `.../event-markets.test.ts`, `src/lib/event-markets-fetch.ts`, `.../event-markets-fetch.test.ts`, `src/app/event/[eventId]/event-markets-client.tsx`, `docs/architecture/current-architecture.md`
+- **Tests:** client 98 → 99 (table lock, preference and fallback tests replaced by: mark wherever it is, no fallback, main without selections ignored; `isMain` kept on exactly the tagged market of the real football and basketball responses; 400 is not_found).
+- **Checked:** `pnpm lint` (tsc) and `pnpm test` in `apps/client`. Other workspaces untouched, not re-run. No browser check.
 
 ### 2026-12-16: latest `client` merged in
 - **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
@@ -82,8 +93,9 @@ Server rule: core `extractSelections` takes the first market with selections who
 |---|---|
 | `apps/client/src/app/event/[eventId]/page.tsx` | Server page: loads markets, not-found vs retry |
 | `apps/client/src/app/event/[eventId]/event-markets-client.tsx` | Hero, grouped list, follow button, bet panel |
-| `apps/client/src/lib/event-markets-fetch.ts` | `loadEventMarkets`: 404 vs other failures |
-| `apps/client/src/lib/event-markets.ts` | `marketLabel`, `listGroups`, main-market rule |
+| `apps/client/src/lib/event-markets-fetch.ts` | `loadEventMarkets`: 404/400 vs other failures |
+| `apps/client/src/lib/event-markets.ts` | `marketLabel`, `listGroups`, `findMainMarket` (by `isMain`) |
+| `apps/client/src/lib/sports-format.ts` | `toEventPageData` keeps the main-market mark as `isMain` |
 
 Commits, oldest first (`git log --no-merges client..HEAD`):
 
@@ -94,12 +106,17 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `fb8d64d` 2026-12-16 markets-display-fixes: follow button follows the server's main-market rule, shared table locked by tests (gap 10)
 - `d9e884a` 2026-12-16 Merge branch 'client' into markets-display-fixes
 - `bb761ec` 2026-12-16 markets-display-fixes: architecture - client merged in, nothing architectural
+- `bf74a4f` 2026-12-17 markets-display-fixes: follow button uses the sports service's main-market mark; 400 is not found (gap 10, gap 16)
+- `f03b52c` 2026-12-17 markets-display-fixes: architecture - follow button uses isMain, 400 is not found
 
 ## Verification
+
+2026-12-17: client tsc clean, 99 tests pass. Other workspaces untouched.
 
 `pnpm lint` and `pnpm test` pass on the branch (2026-12-16): client 58, core 706 (5 skipped), api 515, sports 269, worker 116 (32 skipped), redis 40, db 2. The worker `odds-email-gate` test and the api `user/me` rate-limit test are timing-sensitive and failed once each under load on an unchanged tree; they passed on re-run.
 
 ## Open issues & follow-ups
 
-- Core's and the client's market-type tables are separate copies; only the client test locks the values, nothing compares them with core automatically.
+- The sports service marks the first main-type market even when it has no selections, while the odds watchlist skips to the next one with selections; then the event page (which drops markets without selections) shows no follow button. Rare; fix in packages/sports if it shows up.
+- Merging with #83 (`watchlist-ux`, also changes `event-markets-client.tsx` and has its own main-market follow commit): code conflict; resolve it with this branch's `isMain` rule.
 - Whether the feed always lists the main market first (so hero and follow market coincide) was not checked against live data.
