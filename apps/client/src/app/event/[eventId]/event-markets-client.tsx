@@ -11,6 +11,7 @@ import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
+import { findMainMarket, heroMarketOf, listGroups, marketLabel } from '@/lib/event-markets'
 
 const MARKETS_PER_PAGE = 10
 
@@ -32,6 +33,7 @@ interface Market {
   status: string
   disporder: string
   handicap?: string
+  isMain?: boolean
   Seln: Selection[]
 }
 
@@ -53,6 +55,7 @@ interface SelectedBet {
   selectionName: string
   odds: number
   betRef: string
+  marketLabel: string
 }
 
 interface MarketGroup {
@@ -132,8 +135,18 @@ export default function EventMarketsClient({
     }
   }, [initialSearch, marketGroups])
 
-  const visibleGroups = marketGroups.slice(0, displayCount)
-  const hasMore = displayCount < marketGroups.length
+  // The market odds alerts watch: the one the sports service marks as main (see findMainMarket)
+  const followMarketId = findMainMarket(markets)?.mkt_id ?? null
+  // The hero shows that market (the first one when there is none); the list shows everything
+  // else (only the hero market is skipped, not its group). While searching nothing is skipped.
+  const heroMarket = heroMarketOf(markets)
+  const heroMarketId = !initialSearch && heroMarket ? heroMarket.mkt_id : null
+  const listedGroups = useMemo(
+    () => listGroups(marketGroups, heroMarketId),
+    [marketGroups, heroMarketId]
+  )
+  const visibleGroups = listedGroups.slice(0, displayCount)
+  const hasMore = displayCount < listedGroups.length
 
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => {
     if (initialSearch) return new Set(marketGroups.map((g) => g.mkt_sort))
@@ -187,7 +200,8 @@ export default function EventMarketsClient({
     })
   }
 
-  const handleSelectionClick = (marketId: string, selection: Selection) => {
+  const handleSelectionClick = (market: Market, selection: Selection) => {
+    const marketId = market.mkt_id
     const odds = parseFloat(selection.Price.dec_prc)
     const betRef = selection.Price.bet_ref
     if (
@@ -196,7 +210,13 @@ export default function EventMarketsClient({
     ) {
       setSelectedBet(null)
     } else {
-      setSelectedBet({ marketId, selectionName: selection.name, odds, betRef })
+      setSelectedBet({
+        marketId,
+        selectionName: selection.name,
+        odds,
+        betRef,
+        marketLabel: marketLabel(market),
+      })
     }
   }
 
@@ -273,12 +293,10 @@ export default function EventMarketsClient({
   const awayLogo = getTeamLogo(event.awayTeam, event.league)
   const leagueImage = getLeagueImage(event.league)
 
-  // Main market (first one, usually Match Result) for hero section
-  const mainMarket = markets.length > 0 ? markets[0] : null
-  const mainSelections = mainMarket
-    ? Array.isArray(mainMarket.Seln)
-      ? mainMarket.Seln
-      : [mainMarket.Seln]
+  const heroSelections = heroMarket
+    ? Array.isArray(heroMarket.Seln)
+      ? heroMarket.Seln
+      : [heroMarket.Seln]
     : []
 
   const renderSelections = (market: Market, compact?: boolean) => {
@@ -305,7 +323,7 @@ export default function EventMarketsClient({
             // a <button> inside a <button> is invalid HTML and breaks hydration.
             <div key={selection.seln_id} className="group/sel relative">
               <button
-                onClick={() => handleSelectionClick(market.mkt_id, selection)}
+                onClick={() => handleSelectionClick(market, selection)}
                 className={`relative w-full h-full overflow-hidden rounded-lg xs:rounded-xl transition-all duration-300 active:scale-[0.97] touch-manipulation border-2 ${
                   compact ? 'p-1.5 xs:p-2.5' : 'p-2 xs:p-3 sm:p-4'
                 } ${
@@ -357,6 +375,8 @@ export default function EventMarketsClient({
                   )}
                 </div>
               </button>
+              {/* Odds alerts match by selection name in the main market only */}
+              {market.mkt_id === followMarketId && (
               <div className="absolute top-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150">
                 <WatchButton
                   eventId={event.ev_id}
@@ -368,6 +388,7 @@ export default function EventMarketsClient({
                   size={compact ? 'sm' : 'md'}
                 />
               </div>
+              )}
             </div>
           )
         })}
@@ -479,7 +500,7 @@ export default function EventMarketsClient({
           </div>
 
           {/* Hero Market (Main Result) */}
-          {mainMarket && mainSelections.length > 0 && (
+          {heroMarket && heroSelections.length > 0 && (
             <div className="relative rounded-2xl overflow-hidden border-2 border-green-600/20 bg-gradient-to-b dark:from-white/[0.04] from-green-50/50 to-transparent p-4 xs:p-5 mb-4">
               <div className="relative">
                 <div className="flex items-center gap-2 mb-3">
@@ -487,10 +508,10 @@ export default function EventMarketsClient({
                     Mercado Principal
                   </span>
                   <span className="text-[10px] text-text-muted">
-                    &middot; {mainMarket.name}
+                    &middot; {marketLabel(heroMarket)}
                   </span>
                 </div>
-                {renderSelections(mainMarket)}
+                {renderSelections(heroMarket)}
               </div>
             </div>
           )}
@@ -565,15 +586,7 @@ export default function EventMarketsClient({
 
         {/* Market Groups */}
         <div className="space-y-2">
-          {visibleGroups.map((group, groupIndex) => {
-            // Skip hero market in list
-            if (
-              groupIndex === 0 &&
-              !initialSearch &&
-              group.mkt_sort === marketGroups[0]?.mkt_sort
-            )
-              return null
-
+          {visibleGroups.map((group) => {
             const isExpanded = expandedGroups.has(group.mkt_sort)
             const hasMultiple = group.markets.length > 1
 
@@ -648,6 +661,13 @@ export default function EventMarketsClient({
                   <div className="px-3 pb-3 space-y-2">
                     {group.markets.length === 1 ? (
                       <div className="rounded-xl bg-bg-tertiary p-3 border border-border">
+                        {group.markets[0].handicap && (
+                          <div className="mb-2.5">
+                            <span className="text-xs font-black text-text-primary bg-bg-elevated px-2.5 py-1 rounded-lg">
+                              {group.markets[0].handicap}
+                            </span>
+                          </div>
+                        )}
                         {renderSelections(group.markets[0], true)}
                       </div>
                     ) : (
@@ -718,7 +738,7 @@ export default function EventMarketsClient({
               }
               className="group relative inline-flex items-center gap-2 px-8 py-3.5 rounded-xl bg-gradient-to-r from-green-600 to-green-700 text-white font-bold text-sm shadow-lg shadow-green-600/20 hover:shadow-green-600/40 transition-all duration-300 active:scale-95"
             >
-              Ver m&aacute;s mercados ({marketGroups.length - displayCount}{' '}
+              Ver m&aacute;s mercados ({listedGroups.length - displayCount}{' '}
               restantes)
               <svg
                 className="h-4 w-4 group-hover:translate-y-0.5 transition-transform"
@@ -759,6 +779,9 @@ export default function EventMarketsClient({
                 <div>
                   <span className="text-sm font-bold text-text-primary block">
                     {selectedBet.selectionName}
+                  </span>
+                  <span className="text-xs text-text-muted block">
+                    {selectedBet.marketLabel}
                   </span>
                   <span className="text-xs text-text-tertiary">
                     Cuota:{' '}

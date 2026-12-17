@@ -113,6 +113,15 @@ describe('toEventPageData (event page)', () => {
     expect(event.sportCode).toBe('BASK')
   })
 
+  it("keeps the sports service's main-market mark (isMain) on that market only", () => {
+    for (const data of [football, basketball]) {
+      const tagged = data.markets.filter((m) => m.type === 'match_result' && m.selections.length > 0).map((m) => m.id)
+      const { markets } = toEventPageData(data)
+      expect(tagged).toHaveLength(1)
+      expect(markets.filter((m) => m.isMain).map((m) => m.mkt_id)).toEqual(tagged)
+    }
+  })
+
   it('markets keep their group, order and line, sorted by order', () => {
     const { markets } = toEventPageData(football)
     const orders = markets.map((m) => Number(m.disporder))
