@@ -1,4 +1,4 @@
-# Realtime fixes: notifications per user, fresh socket token on every connect
+# Realtime fixes: notifications per user, fresh socket token on every connect, affiliate params kept on the app root
 
 | | |
 |---|---|
@@ -7,8 +7,8 @@
 | **PR** | #77 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `df01253` realtime-fixes: build log and architecture - retry refused connections, PR #77 |
-| **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17); other workspaces untouched, not run |
+| **Last logged commit** | `bf81d1a` realtime-fixes: keep affiliate params on links to the app root, 1-year cookies |
+| **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17) → 94 after merging `client` → 112 (2026-12-17); other workspaces untouched, not run |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -59,6 +59,19 @@ Two gaps found in the client review, each checked in the code before the fix:
 
 ## Changelog
 
+### 2026-12-17: affiliate params kept on links to the app root, 1-year cookies
+- **Why:** `/` redirected on the server to `/sign-in` without the query string, so `var1` (network), `var2` (click id) and `area` on a link like `/?var1=…&var2=…` were dropped before `QueryParamCapture` could save them in the browser: the user was never attributed. The old client had the same bug. **Asked by:** the user ("fix the problem: affiliate attribution is lost on links to the app root … tests … save the cookies for a year").
+- **Changed:** before: params only in `localStorage`, saved in the browser after the page loaded; the root redirect dropped them. After: the root redirect keeps `var1`/`var2`/`area` (`withTrackingParams`); `src/proxy.ts` saves any of them found in a request URL as first-party cookies `laneta_var1|var2|area` (1 year, `Path=/`, `SameSite=Lax`, `Secure` over https) before any redirect; `useQueryParams` also writes the 1-year cookie; `useTrackingParams` and the `/api/user/tracking` call in `UserContext` read `localStorage`, then the cookie. There were no cookies before, so "a year" is the lifetime of the new cookies; `localStorage` has no expiry.
+- **Commits:** `bf81d1a` realtime-fixes: keep affiliate params on links to the app root, 1-year cookies
+- **Files:** `apps/client/src/lib/tracking-params.ts` (+ test), `apps/client/src/app/page.tsx` (+ test), `apps/client/src/proxy.ts`, `apps/client/src/hooks/{useQueryParams,useTrackingParams}.ts`, `apps/client/src/contexts/UserContext.tsx`
+- **Tests:** client 94 → 112 (`tracking-params.test.ts` 15: redirect target, 1-year `Set-Cookie` on a real `NextResponse` for a root request, no cookie without params, cookie read/write, localStorage-then-cookie, blocked localStorage; `app/page.test.ts` 3).
+- **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`. Not checked in a browser: the proxy's `clerkMiddleware` wrapper itself isn't unit tested (the cookie helper it calls is, on a real `NextResponse`).
+- **Not changed:** `CaptureRefCode.tsx` (also edited on `rewards-fixes` #78).
+
+### 2026-12-17: latest `client` merged in (after #76)
+- **Why:** bring the branch up to date with `client` after #76 merged. **Changed:** nothing in this branch's own behaviour.
+- **Commits:** `1ffc162` Merge client into realtime-fixes (after #76)
+
 ### 2026-12-17: retry refused connections (review of #77)
 - **Why:** review of #77 found that socket.io gives up for good when the worker refuses a connection (middleware error), so a failed `getToken()` on a reconnect (Clerk network error, laptop waking from sleep) left live updates off until a reload. The build log claimed socket.io retried it. **Asked by:** the user ("go ahead with 1-4" after the review).
 - **Changed:** before: a refused connection stayed closed. After: `retryRefusedConnections` reconnects it with a growing delay (1s … 30s) and a new token. Docs: PR #77 recorded, the wrong retry claim fixed, sign-out wording made exact (the list is hidden, the user's stored list stays in their own key).
@@ -93,20 +106,25 @@ Two gaps found in the client review, each checked in the code before the fix:
 | `apps/client/src/lib/notification-storage.ts` | per-user key, load, save, legacy key removal |
 | `apps/client/src/lib/socket-auth.ts` | `buildSocketAuth`, `retryRefusedConnections` |
 | `apps/client/src/contexts/SocketContext.tsx` | owner-tagged notification state, load/save effects, function-form `auth` |
+| `apps/client/src/lib/tracking-params.ts` | tracked params, 1-year cookie, root redirect target, localStorage-then-cookie reads |
+| `apps/client/src/app/page.tsx`, `apps/client/src/proxy.ts` | root redirect keeps the params; proxy saves them as cookies |
 
 Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 - `e85ca3a` 2026-12-16 Merge branch 'client' into realtime-fixes
 - `1eb88ba` 2026-12-17 realtime-fixes: retry socket connections the server refused (gap 14)
 - `df01253` 2026-12-17 realtime-fixes: build log and architecture - retry refused connections, PR #77
+- `1ffc162` 2026-12-17 Merge client into realtime-fixes (after #76)
+- `bf81d1a` 2026-12-17 realtime-fixes: keep affiliate params on links to the app root, 1-year cookies
 
 
 ## Verification
 
-Client: tsc clean, 54 tests pass (2026-12-17). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
+Client: tsc clean, 112 tests pass (2026-12-17, after the affiliate fix). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
 
 ## Open issues & follow-ups
 
 - Not checked in a browser with Clerk: switching users on one browser; a reconnect after the token expired (block the network for over 60s, then restore it). The reconnect logic itself was checked against a real socket.io server.
 - Sign-out hides the list; the user's own stored list stays in `localStorage` under their key (readable in dev tools on that browser), by design.
 - Notifications saved by older builds under the shared key are lost (deleted on first load).
+- Not checked in a browser: open `/?var1=caliente&var2=abc123`, land on `/sign-in?var1=…&var2=…`, see the `laneta_var1`/`laneta_var2` cookies (1 year) and the values in `localStorage`; after sign-up the user's `network`/`clickId` are saved.
 - PR #77 targets `client`.
