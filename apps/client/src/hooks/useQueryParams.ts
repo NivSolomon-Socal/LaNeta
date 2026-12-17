@@ -1,34 +1,21 @@
 'use client';
 
 import { useEffect, useRef, useCallback } from 'react';
-
-const TRACKED_PARAMS = ['var1', 'var2', 'area'] as const;
+import { TRACKED_PARAMS, captureTracking, pickTrackingParams, readStoredTracking } from '@/lib/tracking-params';
 
 /**
- * Captures var1 & var2 from URL query params on mount, persists them in localStorage,
+ * Captures var1, var2 & area from URL query params on mount, persists them in localStorage
+ * and a 1-year cookie (src/lib/tracking-params.ts; first click wins, var1 + var2 kept as one set),
  * and provides appendQueryParams to append stored values to any URL.
  */
 export function useQueryParams() {
   const storedParams = useRef<Record<string, string>>({});
 
-  // On mount: read from localStorage, then check current URL for new values
+  // On mount: apply the URL's params to the stored set (first click wins) and keep
+  // localStorage and the cookies in step with the result.
   useEffect(() => {
-    for (const key of TRACKED_PARAMS) {
-      const stored = localStorage.getItem(key);
-      if (stored) {
-        storedParams.current[key] = stored;
-      }
-    }
-
-    // Check current URL params and persist if present
     const urlParams = new URLSearchParams(window.location.search);
-    for (const key of TRACKED_PARAMS) {
-      const value = urlParams.get(key);
-      if (value) {
-        localStorage.setItem(key, value);
-        storedParams.current[key] = value;
-      }
-    }
+    storedParams.current = captureTracking(pickTrackingParams(urlParams));
 
     // PostHog cross-domain handoff: capture ph_did from URL into sessionStorage
     // so PostHogContext can pick it up even if a redirect strips the query string.
@@ -41,9 +28,10 @@ export function useQueryParams() {
   const appendQueryParams = useCallback((url: string): string => {
     if (typeof window === 'undefined') return url
     const params = new URLSearchParams();
+    const stored = Object.keys(storedParams.current).length ? storedParams.current : readStoredTracking();
 
     for (const key of TRACKED_PARAMS) {
-      const value = storedParams.current[key] || localStorage.getItem(key);
+      const value = stored[key];
       if (value) {
         params.set(key, value);
       }

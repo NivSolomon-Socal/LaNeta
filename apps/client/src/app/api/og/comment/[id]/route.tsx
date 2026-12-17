@@ -1,5 +1,6 @@
 import { ImageResponse } from 'next/og'
 import { NextRequest } from 'next/server'
+import { apiProxyHeaders } from '@/lib/api-proxy'
 
 const API_URL = process.env.NEXT_PUBLIC_CALIENTE_API_URL || 'http://localhost:3002'
 
@@ -9,7 +10,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params
-    const res = await fetch(`${API_URL}/api/comments/${id}`)
+    const res = await fetch(`${API_URL}/api/comments/${id}`, { headers: apiProxyHeaders(req) })
     const json = await res.json()
 
     if (!json.success || !json.data) {

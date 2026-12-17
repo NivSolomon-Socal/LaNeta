@@ -2,20 +2,20 @@
 
 import { useCallback } from 'react';
 import { useUser } from '@/contexts/UserContext';
+import { getStoredTrackingParam } from '@/lib/tracking-params';
 
 /**
  * Appends var1 (network), var2 (clickId), and area (referredBy) to affiliate URLs.
- * Reads from user DB record first, falls back to localStorage for unauthenticated users.
+ * Reads from user DB record first, falls back to localStorage, then the 1-year cookie.
  * area is optional — incoming links don't always carry it.
  */
 export function useTrackingParams() {
   const { user } = useUser();
 
   const appendTrackingParams = useCallback((url: string): string => {
-    const hasWindow = typeof window !== 'undefined';
-    const network = user?.network || (hasWindow ? localStorage.getItem('var1') : null);
-    const clickId = user?.clickId || (hasWindow ? localStorage.getItem('var2') : null);
-    const area = user?.referredBy || (hasWindow ? localStorage.getItem('area') : null);
+    const network = user?.network || getStoredTrackingParam('var1');
+    const clickId = user?.clickId || getStoredTrackingParam('var2');
+    const area = user?.referredBy || getStoredTrackingParam('area');
 
     if (!network && !clickId) return url;
 

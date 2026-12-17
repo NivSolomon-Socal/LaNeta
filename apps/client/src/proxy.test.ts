@@ -16,7 +16,13 @@ vi.mock('@clerk/nextjs/server', () => ({
 
 import proxy from '@/proxy'
 
-const run = (path: string) => (proxy as unknown as (req: NextRequest) => Promise<Response | undefined>)(new NextRequest(`http://localhost:3000${path}`))
+const run = (path: string, cookie?: string) =>
+  (proxy as unknown as (req: NextRequest) => Promise<Response>)(
+    new NextRequest(`http://localhost:3000${path}`, cookie ? { headers: { cookie } } : undefined),
+  )
+
+const isRedirect = (res: Response) => res.status === 307 && res.headers.has('location')
+const setCookie = (res: Response) => res.headers.get('set-cookie') ?? ''
 
 describe('proxy: landing page redirect', () => {
   beforeEach(() => {
@@ -26,20 +32,20 @@ describe('proxy: landing page redirect', () => {
 
   it('lets a signed-out visitor see /', async () => {
     const res = await run('/')
-    expect(res).toBeUndefined()
+    expect(isRedirect(res)).toBe(false)
     expect(protect).not.toHaveBeenCalled()
   })
 
   it('sends a signed-in visitor from / to /dashboard', async () => {
     userId = 'user_1'
-    const res = (await run('/'))!
-    expect(res.status).toBe(307)
+    const res = await run('/')
+    expect(isRedirect(res)).toBe(true)
     expect(new URL(res.headers.get('location')!).pathname).toBe('/dashboard')
   })
 
   it('keeps var1, var2, area and ph_did on the redirect', async () => {
     userId = 'user_1'
-    const res = (await run('/?var1=net&var2=abc&area=mx&ph_did=xyz'))!
+    const res = await run('/?var1=net&var2=abc&area=mx&ph_did=xyz')
     const url = new URL(res.headers.get('location')!)
     expect(url.pathname).toBe('/dashboard')
     expect(url.searchParams.get('var1')).toBe('net')
@@ -50,12 +56,50 @@ describe('proxy: landing page redirect', () => {
 
   it('does not redirect a signed-in visitor on other public pages', async () => {
     userId = 'user_1'
-    expect(await run('/sign-up')).toBeUndefined()
-    expect(await run('/sign-in')).toBeUndefined()
+    expect(isRedirect(await run('/sign-up'))).toBe(false)
+    expect(isRedirect(await run('/sign-in'))).toBe(false)
   })
 
   it('still protects private pages for a signed-out visitor', async () => {
     await run('/dashboard')
     expect(protect).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('proxy: affiliate cookies on the landing page', () => {
+  beforeEach(() => {
+    userId = null
+    protect.mockClear()
+  })
+
+  it('saves var1, var2 and area as cookies for a signed-out visitor on /', async () => {
+    const res = await run('/?var1=net&var2=abc&area=mx')
+    expect(isRedirect(res)).toBe(false)
+    const c = setCookie(res)
+    expect(c).toContain('laneta_var1=net')
+    expect(c).toContain('laneta_var2=abc')
+    expect(c).toContain('laneta_area=mx')
+  })
+
+  it('also saves them on the redirect for a signed-in visitor', async () => {
+    userId = 'user_1'
+    const res = await run('/?var1=net&var2=abc&area=mx')
+    expect(isRedirect(res)).toBe(true)
+    const c = setCookie(res)
+    expect(c).toContain('laneta_var1=net')
+    expect(c).toContain('laneta_var2=abc')
+    expect(c).toContain('laneta_area=mx')
+  })
+
+  it('first click wins: a partner already in the cookies is not replaced, also on the redirect', async () => {
+    userId = 'user_1'
+    const res = await run('/?var1=other&var2=zzz', 'laneta_var1=net; laneta_var2=abc')
+    expect(isRedirect(res)).toBe(true)
+    expect(setCookie(res)).not.toContain('other')
+    expect(setCookie(res)).not.toContain('zzz')
+  })
+
+  it('sets no cookies when the link has no tracking params', async () => {
+    expect(setCookie(await run('/'))).toBe('')
   })
 })

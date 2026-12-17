@@ -1,15 +1,9 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
 import { NextResponse } from 'next/server'
+import { PUBLIC_ROUTES } from '@/lib/public-routes'
+import { setTrackingCookies } from '@/lib/tracking-params'
 
-const isPublicRoute = createRouteMatcher([
-  '/',
-  '/sign-in(.*)',
-  '/sign-up(.*)',
-  '/onboarding',
-  '/comment(.*)',
-  '/api/top-events(.*)',
-  '/api/submit-offer',
-])
+const isPublicRoute = createRouteMatcher(PUBLIC_ROUTES)
 
 export default clerkMiddleware(async (auth, req) => {
   // Signed-in visitors skip the landing page. A user who hasn't finished onboarding is sent
@@ -20,12 +14,21 @@ export default clerkMiddleware(async (auth, req) => {
       // Keep the query string so var1/var2/area and ph_did still reach the app.
       const url = req.nextUrl.clone()
       url.pathname = '/dashboard'
-      return NextResponse.redirect(url)
+      // The redirect carries the cookies too, so a signed-in click on an affiliate link is
+      // still recorded (first click wins).
+      const redirect = NextResponse.redirect(url)
+      setTrackingCookies(req.nextUrl, redirect.cookies, req.cookies)
+      return redirect
     }
   }
   if (!isPublicRoute(req)) {
     await auth.protect()
   }
+  // Save affiliate params as 1-year cookies before any page redirect can drop them
+  // (first click wins: a partner already in the request's cookies is kept).
+  const res = NextResponse.next()
+  setTrackingCookies(req.nextUrl, res.cookies, req.cookies)
+  return res
 })
 
 export const config = {
