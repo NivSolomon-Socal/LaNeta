@@ -1,4 +1,6 @@
+import { campaignStatusForEvent, recordRecipientResult } from "@laneta/core/campaigns";
 import { applyResendEmailEvent } from "@laneta/core/email-events";
+import { emitToAdmins } from "@laneta/core/realtime";
 import { Webhook } from "svix";
 import { jsonError } from "@/lib/http";
 import { claimWebhookDelivery } from "@/lib/webhook-dedup";
@@ -27,9 +29,16 @@ export const dynamic = "force-dynamic";
  * - What the event does (statuses only move forward, first open/click kept, hard-bounce
  *   suppression fixed) is in @laneta/core/email-events.
  *
+ * Campaign emails also move their CampaignRecipient forward and update the campaign and
+ * step counters (sent, delivered, opened, clicked; a bounce or complaint counts as
+ * bounced). Safe on a retried or late delivery: a recipient never moves back and a
+ * counter is added to only once.
+ *
  * Not ported yet:
- * - email.received (inbound support tickets, removed), contact.unsubscribed, campaign
- *   counters and the admin socket events.
+ * - email.received (inbound support tickets, removed) and contact.unsubscribed.
+ *
+ * Admin socket events, as laneta-server: `email:delivered` for every applied event and
+ * `campaign:progress` for campaign emails (the admin app refreshes its campaign views).
  */
 export async function POST(req: Request): Promise<Response> {
   const secret = process.env.RESEND_WEBHOOK_SECRET;
@@ -83,6 +92,15 @@ export async function POST(req: Request): Promise<Response> {
           `[resend-webhook] delivery ${svixId}: EmailLog ${result.emailLogId} ${result.changed ? "updated" : "unchanged (already applied)"}` +
             (result.suppressedUserId ? `; email preferences turned off for user ${result.suppressedUserId}` : ""),
         );
+        {
+          const type = String((payload as { type?: unknown }).type ?? "");
+          const campaignStatus = campaignStatusForEvent(type);
+          // The bounce or failure reason goes on the recipient too (the admin's recipients table shows it).
+          const campaignId = campaignStatus ? await recordRecipientResult(result.emailLogId, campaignStatus, result.errorMessage) : null;
+          // Live updates for the admin dashboard, as laneta-server sent them (never throws).
+          emitToAdmins("email:delivered", { emailLogId: result.emailLogId, type, campaignId });
+          if (campaignId) emitToAdmins("campaign:progress", { campaignId, emailLogId: result.emailLogId, type });
+        }
         break;
     }
   } catch (error) {

@@ -386,8 +386,10 @@ model CampaignRecipient {
   // alongside; Postgres treats NULL as distinct, so rows still being written
   // by the legacy path (with campaignStepId = NULL) don't collide. Phase 2
   // drops (campaignId, email) once createStepRecipients is the only writer.
-  @@unique([campaignId, email])
+  // One row per address per step. Rows without a step (laneta-server's single-step
+  // sends) stay unique per campaign; a campaign-wide unique dropped step 2+ recipients.
   @@unique([campaignStepId, email])
+  @@unique([campaignId, email], map: "CampaignRecipient_campaignId_email_no_step_key", where: raw("\"campaignStepId\" IS NULL"))
   @@index([campaignId, status])
   @@index([campaignStepId, status])
   @@index([userId])

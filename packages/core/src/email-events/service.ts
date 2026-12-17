@@ -44,7 +44,7 @@ const ALL_EMAIL_OFF = {
 
 export type EmailEventResult =
   /** The event matched an EmailLog. `changed` is false when it was already applied (duplicate or late). */
-  | { outcome: "applied"; emailLogId: string; changed: boolean; suppressedUserId: string | null }
+  | { outcome: "applied"; emailLogId: string; changed: boolean; suppressedUserId: string | null; errorMessage: string | null }
   | { outcome: "skipped"; reason: "no email_id" | "no matching log" }
   /** An event type we don't track (delivery_delayed, received, scheduled, suppressed…). */
   | { outcome: "ignored"; type: string };
@@ -139,5 +139,5 @@ export async function applyResendEmailEvent(payload: unknown, db: PrismaClient =
     suppressedUserId = log.userId;
   }
 
-  return { outcome: "applied", emailLogId: log.id, changed, suppressedUserId };
+  return { outcome: "applied", emailLogId: log.id, changed, suppressedUserId, errorMessage: update?.errorMessage ?? null };
 }

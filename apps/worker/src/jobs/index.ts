@@ -5,4 +5,5 @@ export { createQueueConsumers } from "./queues";
 export type { QueueConsumer, QueueConsumerStatus } from "./queues";
 export { cronJobs, queueConsumers } from "./registry";
 export { emailConsumer, isFinalAttempt } from "./email";
+export { campaignEmailConsumer, campaignRecoveryJob, campaignStartConsumer, processCampaignEmail } from "./campaigns";
 export { moderationConsumer } from "./moderation";
