@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAIN_MARKET_TYPE_BY_SPORT, findMainMarket, listGroups, mainMarketType, marketLabel } from '@/lib/event-markets'
+import { findMainMarket, listGroups, marketLabel } from '@/lib/event-markets'
 
 describe('marketLabel', () => {
   it('appends the line', () => {
@@ -29,26 +29,17 @@ describe('listGroups', () => {
   })
 })
 
-describe('main market rule (same as the server)', () => {
-  const m = (mkt_id: string, mkt_sort: string, Seln: unknown = [{}]) => ({ mkt_id, mkt_sort, Seln })
+describe('findMainMarket', () => {
+  const m = (mkt_id: string, isMain?: boolean, Seln: unknown = [{}]) => ({ mkt_id, isMain, Seln })
 
-  it('uses the same market types per sport as core odds-watchlist and packages/sports', () => {
-    expect(MAIN_MARKET_TYPE_BY_SPORT).toEqual({
-      FOOT: 'MRES', BASK: 'H2HT', BASE: 'HHTT', TENN: 'HTOH', AMFO: 'H2HT', POLI: 'MRES', ESPS: 'MRES', BOXI: 'MREP',
-    })
-    expect(mainMarketType('XXXX')).toBe('MRES')
-    expect(mainMarketType(undefined)).toBe('MRES')
+  it("returns the market the sports service marked as main, wherever it is in the list", () => {
+    expect(findMainMarket([m('1'), m('2', true), m('3')])?.mkt_id).toBe('2')
   })
-  it('prefers the sport main type, even when it is not first', () => {
-    expect(findMainMarket([m('1', 'TOTL'), m('2', 'MRES'), m('3', 'MRES')], 'FOOT')?.mkt_id).toBe('2')
-    expect(findMainMarket([m('1', 'MRES'), m('2', 'H2HT')], 'BASK')?.mkt_id).toBe('2')
+  it('does not fall back to another market (alerts only watch the main one)', () => {
+    expect(findMainMarket([m('1'), m('2')])).toBeUndefined()
+    expect(findMainMarket([])).toBeUndefined()
   })
-  it('falls back to the first market with selections', () => {
-    expect(findMainMarket([m('1', 'TOTL', []), m('2', 'BTTS')], 'FOOT')?.mkt_id).toBe('2')
-    expect(findMainMarket([], 'FOOT')).toBeUndefined()
-  })
-  it('without fallback, returns only a real main-type market', () => {
-    expect(findMainMarket([m('1', 'TOTL')], 'FOOT', { fallback: false })).toBeUndefined()
-    expect(findMainMarket([m('1', 'TOTL'), m('2', 'MRES')], 'FOOT', { fallback: false })?.mkt_id).toBe('2')
+  it('ignores a main market without selections', () => {
+    expect(findMainMarket([m('1', true, []), m('2')])).toBeUndefined()
   })
 })

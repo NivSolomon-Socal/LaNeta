@@ -33,6 +33,7 @@ interface Market {
   status: string
   disporder: string
   handicap?: string
+  isMain?: boolean
   Seln: Selection[]
 }
 
@@ -295,10 +296,8 @@ export default function EventMarketsClient({
       ? heroMarket.Seln
       : [heroMarket.Seln]
     : []
-  // The market odds alerts watch: the server's main-market rule, shared with core. While
-  // searching the list is filtered, so only a real main-type market counts.
-  const followMarketId =
-    findMainMarket(markets, event.sportCode, { fallback: !initialSearch })?.mkt_id ?? null
+  // The market odds alerts watch: the one the sports service marks as main (see findMainMarket)
+  const followMarketId = findMainMarket(markets)?.mkt_id ?? null
 
   const renderSelections = (market: Market, compact?: boolean) => {
     const selections = Array.isArray(market.Seln)

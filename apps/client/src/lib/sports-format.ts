@@ -188,6 +188,8 @@ export interface ParsedMarket {
   status: string
   disporder: string
   handicap?: string
+  /** The sport's main market, as the sports service marks it (`type: "match_result"`): the one odds alerts watch. */
+  isMain?: boolean
   Seln: Array<{
     seln_id: string
     name: string
@@ -219,6 +221,7 @@ export function toEventPageData(event: NeutralEventMarkets): { event: ParsedEven
       status: 'A',
       disporder: String(m.order ?? 9999),
       ...(m.line ? { handicap: m.line } : {}),
+      ...(m.type === 'match_result' ? { isMain: true } : {}),
       Seln: m.selections.map((s) => ({
         seln_id: s.id ?? '',
         name: s.name,

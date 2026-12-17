@@ -6,7 +6,8 @@ export type EventMarketsResult =
   | { status: 'error' }
 
 /**
- * Fetches an event's markets. `not_found` only for a 404 (or a 200 without the event);
+ * Fetches an event's markets. `not_found` for a 404, a 400 (malformed event id) or a 200 without
+ * the event;
  * network failures, timeouts and other HTTP errors are `error` (temporary).
  */
 export async function loadEventMarkets(
@@ -16,7 +17,8 @@ export async function loadEventMarkets(
 ): Promise<EventMarketsResult> {
   try {
     const res = await fetchImpl(url, init)
-    if (res.status === 404) return { status: 'not_found' }
+    // 400: the API rejected the event id itself (malformed), so retrying can't help
+    if (res.status === 404 || res.status === 400) return { status: 'not_found' }
     if (!res.ok) return { status: 'error' }
     const json = await res.json()
     const event: NeutralEventMarkets | undefined = json?.success ? json.data?.event : undefined

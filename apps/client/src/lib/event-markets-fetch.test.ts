@@ -9,6 +9,9 @@ describe('loadEventMarkets', () => {
   it('404 is not_found', async () => {
     expect((await loadEventMarkets('u', respond(404))).status).toBe('not_found')
   })
+  it('400 (malformed event id) is not_found: retrying cannot help', async () => {
+    expect((await loadEventMarkets('u', respond(400))).status).toBe('not_found')
+  })
   it('5xx and 429 are temporary errors', async () => {
     expect((await loadEventMarkets('u', respond(500))).status).toBe('error')
     expect((await loadEventMarkets('u', respond(429))).status).toBe('error')
