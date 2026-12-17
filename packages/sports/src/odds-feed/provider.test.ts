@@ -108,6 +108,13 @@ describe("eventMarkets", () => {
     expect(body.data.event.markets.map((m) => [m.id, m.type])).toEqual([["a", "match_result"], ["b", "other"], ["c", "other"]]);
   });
 
+  it("skips a main-type market without selections, like the odds watchlist", async () => {
+    const answer = structuredClone(eventAnswer);
+    answer.Sport.SBClass.SBType.Ev.Mkt.unshift({ mkt_id: "empty", name: "Result", mkt_sort: "MRES", Seln: [] } as never);
+    const body = (await make(answer).eventMarkets("77")) as unknown as { data: { event: { markets: { id: string; type: string }[] } } };
+    expect(body.data.event.markets.map((m) => [m.id, m.type])).toEqual([["empty", "other"], ["a", "match_result"], ["b", "other"]]);
+  });
+
   it("'Away @ Home' lists the home team first, like the service", async () => {
     const answer = structuredClone(eventAnswer);
     answer.Sport.SBClass.SBType.Ev.des = "Knicks @ Hornets";

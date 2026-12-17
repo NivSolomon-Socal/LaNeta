@@ -85,15 +85,17 @@ export function teamsOf(name: string): NeutralEventMarkets["teams"] {
 
 /**
  * The feed's markets of one event as neutral markets. The sport's main market
- * (laneta-server's `mainMarketType`) is "match_result"; `group` is the feed's
- * `mkt_sort`; `order` its display order; `line` the handicap/total value.
+ * (laneta-server's `mainMarketType`) is "match_result": the first market of that type
+ * with selections, the same one the odds watchlist compares (`extractSelections` in
+ * packages/core). `group` is the feed's `mkt_sort`; `order` its display order; `line`
+ * the handicap/total value.
  */
 export function toNeutralMarkets(rawMarkets: Raw[], sportCode: string | undefined): NeutralMarket[] {
   const main = mainMarketType(sportCode);
   let mainSeen = false;
   return rawMarkets.map((m): NeutralMarket => {
     const selections = arr<Raw>(m.Seln || m.Sel);
-    const isMain = !mainSeen && (m.mkt_sort || "") === main;
+    const isMain = !mainSeen && (m.mkt_sort || "") === main && selections.length > 0;
     if (isMain) mainSeen = true;
     const line = m.hcp ?? selections.find((s) => s.hcp)?.hcp ?? null;
     return {

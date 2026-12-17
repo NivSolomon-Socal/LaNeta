@@ -11,7 +11,7 @@ import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
-import { findMainMarket, listGroups, marketLabel } from '@/lib/event-markets'
+import { findMainMarket, heroMarketOf, listGroups, marketLabel } from '@/lib/event-markets'
 
 const MARKETS_PER_PAGE = 10
 
@@ -135,8 +135,12 @@ export default function EventMarketsClient({
     }
   }, [initialSearch, marketGroups])
 
-  // The hero shows markets[0]; list everything else (only that market is skipped, not its group)
-  const heroMarketId = !initialSearch && markets.length > 0 ? markets[0].mkt_id : null
+  // The market odds alerts watch: the one the sports service marks as main (see findMainMarket)
+  const followMarketId = findMainMarket(markets)?.mkt_id ?? null
+  // The hero shows that market (the first one when there is none); the list shows everything
+  // else (only the hero market is skipped, not its group). While searching nothing is skipped.
+  const heroMarket = heroMarketOf(markets)
+  const heroMarketId = !initialSearch && heroMarket ? heroMarket.mkt_id : null
   const listedGroups = useMemo(
     () => listGroups(marketGroups, heroMarketId),
     [marketGroups, heroMarketId]
@@ -289,15 +293,11 @@ export default function EventMarketsClient({
   const awayLogo = getTeamLogo(event.awayTeam, event.league)
   const leagueImage = getLeagueImage(event.league)
 
-  // Hero section: the first market
-  const heroMarket = markets.length > 0 ? markets[0] : null
   const heroSelections = heroMarket
     ? Array.isArray(heroMarket.Seln)
       ? heroMarket.Seln
       : [heroMarket.Seln]
     : []
-  // The market odds alerts watch: the one the sports service marks as main (see findMainMarket)
-  const followMarketId = findMainMarket(markets)?.mkt_id ?? null
 
   const renderSelections = (market: Market, compact?: boolean) => {
     const selections = Array.isArray(market.Seln)

@@ -17,16 +17,22 @@ function getEventMarkets(eventId: string, search?: string) {
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ eventId: string }>
+  searchParams: Promise<{ search?: string }>
 }): Promise<Metadata> {
   const { eventId } = await params
-  const result = await getEventMarkets(eventId)
+  const { search } = await searchParams
+  // Same URL as the page's fetch, so Next dedupes it and both see the same answer
+  const result = await getEventMarkets(eventId, search)
 
   if (result.status === 'error') {
     return {
       title: 'Error temporal | LaNeta',
       description: 'No pudimos cargar el evento. Intenta de nuevo.',
+      // The error page answers 200 (it is rendered, not thrown): keep it out of search results
+      robots: { index: false, follow: false },
     }
   }
 
