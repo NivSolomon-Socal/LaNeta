@@ -7,8 +7,8 @@
 | **PR** | [#83](https://github.com/NivSolomon-Socal/LaNeta/pull/83) → `client` |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `ac98855` watchlist-ux: architecture - snapshots after following, UTC feed times, main-market follow, Caliente price |
-| **Tests** | api 516, core 712 (5 skipped), client 84, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
+| **Last logged commit** | `f7550fe` watchlist-ux: fixes from code review of the watchlist changes |
+| **Tests** | api 533, core 718 (5 skipped), client 125, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
 | **Depends on** | `client` (#75): `apps/client` exists only there |
 | **Stacked on** | `client` (#75) |
 
@@ -45,6 +45,7 @@ The watchlist page showed only the odds at the moment a selection was followed. 
 - The body gains `limit` (`MAX_WATCHLIST_ITEMS`, 10) and `alertThreshold` (`ODDS_CHANGE_THRESHOLD`, 0.15), so the client reads them instead of copying them.
 - `getLatestPrices(items)` in `@laneta/core/watchlist`: one query for the newest `OddsSnapshot` per event and market type (`MARKET_TYPE_BY_SPORT`, `DEFAULT_MARKET_TYPE`), then each selection's `dec_prc` by name. A snapshot taken before the item was created isn't used (it would show a move from before following). No usable snapshot, a selection missing from it, or an unreadable price gives `currentOdds: null`. Snapshots are written every 30 minutes by the odds-watchlist job, so a price can be up to 30 minutes old; `snapshotAt` says how old.
 - `finished` items carry no price.
+- If the price lookup throws, the list is still returned: every item gets `currentOdds: null` and `snapshotAt: null`, and the error is logged.
 
 ### API: `POST /api/watchlist`
 - A `startTime` with no zone ("2026-12-20T02:00:00", the odds feed's UTC) is read as UTC, not in the server's time zone (`parseZonelessAsUtc`). A zone given is kept.
@@ -56,19 +57,23 @@ The watchlist page showed only the odds at the moment a selection was followed. 
   - per selection: `initial → current` with the change in % (green up, red down, "Sin cambios"), "Actualizado hace X min" or "Sin movimiento aún", a target button that opens an inline editor (comma accepted, more than 1, empty clears; "Quitar"; Escape cancels; 16px input on phones so iOS doesn't zoom), and an unfollow button
   - "Finalizados (últimas 24 h) · n", collapsed
   - a skeleton until the first fetch has finished, so "0/10" and the empty state don't flash
+  - if the list never loaded, "No pudimos cargar tus cuotas" with "Reintentar" (shows "Reintentando…" during a retry) instead of "0/10" and the empty state
+  - the `n/limit` count counts only events that haven't started (`upcomingCount`), as the server's limit does
 - `lib/watchlist.ts`: pure helpers (grouping, movement, countdown, "hace", selection labels, error messages, target parsing, target status, the passed-target notice).
 - Target editor: a target the price has already reached or passed is saved only on a second tap, after a notice that the alert comes only if the price moves back to it (the job alerts on a crossing between two checks).
 - `WatchlistContext`:
   - `addWatch`, `removeWatch` and the new `setTarget` change the list at once and roll back if the call fails, with a Spanish toast (for example "Llegaste al límite de 10 cuotas en seguimiento").
   - After unfollowing, the toast offers "Deshacer", which follows again with the same starting odds and target. After following, it offers "Poner objetivo" (→ `/watchlist`).
-  - New fields: `loaded`, `limit`, `alertThreshold`.
-  - A failed fetch keeps what's on screen. A fetch that started before a local change doesn't overwrite the list.
-  - Adding past the limit shows the error without a request or a flashing row.
-  - Fetches once per signed-in user (keyed on `clerkId`); refetches 1.5 s after the last `odds_movement` socket notification of a burst. `/watchlist` fetches again only on a return visit.
+  - New fields: `loaded`, `failed`, `limit`, `alertThreshold`.
+  - `loaded` turns true only after a successful fetch. A failed fetch (no token, error answer, network) keeps what's on screen and sets `failed`; before a first success the follow buttons stay disabled. A fetch that started before a local change doesn't overwrite the list, and only the newest fetch's answer is used.
+  - A first load that failed is retried after 2 s, 5 s, 15 s and 30 s (not while the tab is hidden), then only when the tab becomes visible again or the connection returns (at most once per 10 s).
+  - Adding past the limit shows the error without a request or a flashing row. The check counts only events that haven't started, as the server does.
+  - Fetches once per signed-in user (keyed on `clerkId`); refetches 1.5 s after the last `odds_movement` socket notification of a burst. `/watchlist` fetches again on a return visit, or after a failed first load, unless a fetch is running.
+  - A Clerk sign-out, or a different user signing in, clears the list and drops answers and changes still in flight for the previous user (follow, unfollow, target, and the toast's "Deshacer"). The same user's profile going null and back (a failed profile refresh) keeps the list.
 - `services/watchlist.ts`: remove and target calls return the API error, `eventId` is URL-encoded, unreadable JSON doesn't throw.
 - `WatchButton`: the same eye both ways (following: accent colour, glow, thicker stroke), `aria-pressed`, the selection name in the `aria-label`, no backdrop blur (it smeared the price behind it). Disabled until the list has loaded, so a followed selection can't be followed again (which would reset its starting odds).
 - Dashboard card (`EventCard`): following saves Caliente's price whatever bookmaker the card shows (the others are generated); no button for a sport without a feed code.
-- Feed times: `lib/feed-time.ts` and `lib/sports-format.ts` read zone-less feed times as UTC (copied unchanged from `sports-feed-fixes`), so the dashboard and the event page save the same kickoff.
+- Feed times: `lib/feed-time.ts` and `lib/sports-format.ts` read zone-less feed times as UTC (copied unchanged from `sports-feed-fixes`), and so do the Caliente event transforms in `services/caliente.ts` (the dashboard's featured events), so every place a selection can be followed saves the same kickoff.
 - Follow button on the event page: only on the main market (`lib/event-markets.ts` `findMainMarket`, copied unchanged from `markets-display-fixes`); shown on touch screens (`@media (hover: none)`), on keyboard focus and when followed (`has-[[aria-pressed=true]]`), still on hover elsewhere. On the event page it sits bottom right, beside the short "87% · 1.15" line, so it doesn't cover the selection name or price.
 
 ## Calls made by Claude
@@ -81,8 +86,28 @@ The watchlist page showed only the odds at the moment a selection was followed. 
 - Selection labels: Draw/Tie → Empate, Home → Local, Away → Visitante, Yes → Sí (2026-12-17).
 - The fixes owned by #81 (feed times) and #80 (main market) were copied as identical files rather than written again, so the merges stay clean (2026-12-17).
 - A passed target is warned about and saved on a second tap, not refused (2026-12-17).
+- A failed first load: retry delays 2/5/15/30 s, then only on return to the tab or reconnect; an error panel with "Reintentar" on `/watchlist` (2026-12-17).
+- A failed price lookup returns the list without prices rather than a 500 (2026-12-17).
 
 ## Changelog
+
+### 2026-12-17: fixes from a code review of #83
+- **Why:** the user asked for a code review of PR #83, then asked to fix every finding; two more review passes over those fixes found further problems, fixed in the same commit. **Asked by:** the user (review findings), Claude (the follow-up passes).
+- **Changed:**
+  1. A failed first load set `loaded` anyway, so follow buttons turned on over an empty list and a tap re-followed (resetting the starting odds); `/watchlist` showed "0/10" and the empty state. Now `loaded` waits for a success, `failed` is set, the load is retried (2/5/15/30 s, then on return to the tab or reconnect), and `/watchlist` shows an error with "Reintentar".
+  2. After a sign-out, the next user in the same tab saw the previous list with buttons on. Now a sign-out or a different user clears it and drops in-flight answers and changes (including "Deshacer"); the same user's profile going null and back keeps it. Out-of-order fetches: only the newest answer is used.
+  3. The limit check and the `n/10` count included events that had started since the last fetch, so the client refused a selection the server would accept. Now both count upcoming events only (`upcomingCount`).
+  4. A failed price lookup turned `GET /api/watchlist` into a 500. Now the items come back without prices.
+  5. The Caliente event transforms (dashboard featured events) still read zone-less `start_time` as local time, so a follow from them saved a kickoff 6 h late in Mexico. Now `parseFeedTime` (the feed answers `"timezone": "UTC"`, checked in the saved fixture `packages/core/src/odds-watchlist/fixtures/event-odds-mres.json`).
+- **Commits:** `f7550fe` watchlist-ux: fixes from code review of the watchlist changes
+- **Files:** `apps/client/src/contexts/WatchlistContext.tsx`, `apps/client/src/components/organisms/WatchlistList.tsx` (error panel, upcoming count), `apps/client/src/app/watchlist/page.tsx`, `apps/client/src/lib/watchlist.ts` (`upcomingCount`), `apps/client/src/services/caliente.ts`, `apps/api/app/api/watchlist/route.ts`, `apps/api/app/api/watchlist/route.test.ts`.
+- **Tests:** client 124 → 125 (`upcomingCount`); api 532 → 533 (a failed price lookup still answers 200 with null prices). The context changes have no unit tests: the client has no React test setup (`environment: "node"`).
+- **Checked:** type-check (client, api), all tests, client production build. No browser check of the retry, sign-out and error-panel behaviour.
+
+### 2026-12-17: `client` merged in (after #76)
+- **Why:** #76 (`onboarding-fixes`) merged into `client`. **Asked by:** the user.
+- **Changed:** nothing in this step's code; brings #76's API and client onboarding changes into the branch.
+- **Commits:** `0eec26a` merge: Merge client into watchlist-ux (after #76)
 
 ### 2026-12-17: fixes from a scan of the client watchlist
 - **Why:** the user asked for a scan for potential issues, then asked to fix all 12 found. **Asked by:** the user.
@@ -149,7 +174,7 @@ The watchlist page showed only the odds at the moment a selection was followed. 
 | `apps/api/app/api/watchlist/route.ts` | `GET` adds prices, `limit`, `alertThreshold` |
 | `apps/client/src/lib/watchlist.ts` | Pure helpers for the list |
 | `apps/client/src/components/organisms/WatchlistList.tsx` | The shared list: summary, events, selections, target editor, finished |
-| `apps/client/src/contexts/WatchlistContext.tsx` | State, optimistic writes, undo, `setTarget`, `loaded` |
+| `apps/client/src/contexts/WatchlistContext.tsx` | State, optimistic writes, undo, `setTarget`, `loaded`/`failed`, first-load retry, reset per user |
 | `apps/client/src/services/watchlist.ts` | HTTP calls, errors passed back |
 | `apps/client/src/components/atoms/WatchButton.tsx` | Follow button |
 
@@ -164,10 +189,13 @@ The watchlist page showed only the odds at the moment a selection was followed. 
   - `611191a` 2026-12-17 watchlist-ux: follow saves the feed's UTC kickoff and only the main market can be followed (as in #81 and #80)
   - `1c27437` 2026-12-17 watchlist-ux: follow at Caliente's price, limit check, one fetch per user, live refresh, passed-target notice
   - `ac98855` 2026-12-17 watchlist-ux: architecture - snapshots after following, UTC feed times, main-market follow, Caliente price
+  - `d785968` 2026-12-17 watchlist-ux: build log - fixes from the watchlist scan
+  - `0eec26a` 2026-12-17 merge: Merge client into watchlist-ux (after #76)
+  - `f7550fe` 2026-12-17 watchlist-ux: fixes from code review of the watchlist changes
 
 ## Verification
 
-All workspaces type-check, test and build (2026-12-17): api 516, core 712, client 84, sports 269, worker 116, redis 40, db 2. Browser checks: the first version 23/24 (one test-script time window), the scan fixes 9/10 in development, plus one fetch per load in a production build (see the Changelog). The socket refresh is untested in the browser.
+All workspaces test (2026-12-17, after the code-review fixes): api 533, core 718, client 125, sports 269, worker 116, redis 40, db 2; client and api type-check, client builds. `apps/worker` `odds-email-gate.test.ts` is flaky (1 failure in 6 runs; not touched by this branch). Browser checks: the first version 23/24 (one test-script time window), the scan fixes 9/10 in development, plus one fetch per load in a production build (see the Changelog). The socket refresh is untested in the browser.
 
 ## Open issues & follow-ups
 
@@ -175,5 +203,7 @@ All workspaces type-check, test and build (2026-12-17): api 516, core 712, clien
 - **Conflict with `markets-display-fixes` (#80):** `event-markets-client.tsx`, the follow-button wrapper (this branch moved it bottom right and adds touch visibility). Keep this branch's wrapper inside #80's main-market condition. The copied lib files merge cleanly with #80 and #81.
 - **Undo after following:** an undone unfollow is a new row, so its movement shows only from the next snapshot (up to 30 minutes).
 - **Socket refresh** (`odds_movement` → refetch) has no browser check yet.
+- **Code-review fixes** (first-load retry and error panel, reset on sign-out / user switch) have no browser check and no unit tests (no React test setup in the client).
+- **Flaky worker test:** `apps/worker/src/jobs/odds-email-gate.test.ts` ("the first moves go out; … later the kept and the new moves go together") failed once in 6 runs. Not from this branch.
 - **Deploy order:** the client works with an older API (it falls back to 10 and 0.15 and shows no movement), so either order is safe.
 - Not caused by this branch, seen during the check: `GET /api/rewards/progress` answers 500 for the test user, and the dashboard's follow button still covers part of the % on match cards.
