@@ -7,7 +7,7 @@
 | **PR** | #77 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `bf81d1a` realtime-fixes: keep affiliate params on links to the app root, 1-year cookies |
+| **Last logged commit** | `07035db` realtime-fixes: build log and architecture - affiliate params on the app root, 1-year cookies |
 | **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17) → 94 after merging `client` → 112 (2026-12-17); other workspaces untouched, not run |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -66,7 +66,9 @@ Two gaps found in the client review, each checked in the code before the fix:
 ### 2026-12-17: affiliate params kept on links to the app root, 1-year cookies
 - **Why:** `/` redirected on the server to `/sign-in` without the query string, so `var1` (network), `var2` (click id) and `area` on a link like `/?var1=…&var2=…` were dropped before `QueryParamCapture` could save them in the browser: the user was never attributed. The old client had the same bug. **Asked by:** the user ("fix the problem: affiliate attribution is lost on links to the app root … tests … save the cookies for a year").
 - **Changed:** before: params only in `localStorage`, saved in the browser after the page loaded; the root redirect dropped them. After: the root redirect keeps `var1`/`var2`/`area` (`withTrackingParams`); `src/proxy.ts` saves any of them found in a request URL as first-party cookies `laneta_var1|var2|area` (1 year, `Path=/`, `SameSite=Lax`, `Secure` over https) before any redirect; `useQueryParams` also writes the 1-year cookie; `useTrackingParams` and the `/api/user/tracking` call in `UserContext` read `localStorage`, then the cookie. There were no cookies before, so "a year" is the lifetime of the new cookies; `localStorage` has no expiry.
-- **Commits:** `bf81d1a` realtime-fixes: keep affiliate params on links to the app root, 1-year cookies
+- **Commits:**
+  - `bf81d1a` realtime-fixes: keep affiliate params on links to the app root, 1-year cookies
+  - `07035db` realtime-fixes: build log and architecture - affiliate params on the app root, 1-year cookies
 - **Files:** `apps/client/src/lib/tracking-params.ts` (+ test), `apps/client/src/app/page.tsx` (+ test), `apps/client/src/proxy.ts`, `apps/client/src/hooks/{useQueryParams,useTrackingParams}.ts`, `apps/client/src/contexts/UserContext.tsx`
 - **Tests:** client 94 → 112 (`tracking-params.test.ts` 15: redirect target, 1-year `Set-Cookie` on a real `NextResponse` for a root request, no cookie without params, cookie read/write, localStorage-then-cookie, blocked localStorage; `app/page.test.ts` 3).
 - **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`. Not checked in a browser: the proxy's `clerkMiddleware` wrapper itself isn't unit tested (the cookie helper it calls is, on a real `NextResponse`).
@@ -120,6 +122,7 @@ Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 - `df01253` 2026-12-17 realtime-fixes: build log and architecture - retry refused connections, PR #77
 - `1ffc162` 2026-12-17 Merge client into realtime-fixes (after #76)
 - `bf81d1a` 2026-12-17 realtime-fixes: keep affiliate params on links to the app root, 1-year cookies
+- `07035db` 2026-12-17 realtime-fixes: build log and architecture - affiliate params on the app root, 1-year cookies
 
 
 ## Verification
