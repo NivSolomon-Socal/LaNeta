@@ -1,10 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { completeOnboarding } from "../onboarding/service";
-import { applyReferral, applySignupReferral, getOrCreateReferralCode, getReferralStats, payReferrerForOnboarding } from "./referrals";
+import {
+  REFERRAL_DAILY_CAP,
+  REFERRAL_WINDOW_MS,
+  applyReferral,
+  applySignupReferral,
+  getOrCreateReferralCode,
+  getReferralStats,
+  payReferrerForOnboarding,
+  referralWindowOpen,
+} from "./referrals";
 import { creditGeniusConversion } from "./genius";
 import { toPoints } from "./format";
-import { cleanupUsers, db, newUser, taskId } from "./test-utils";
+import { addEarned, cleanupUsers, db, newUser, taskId } from "./test-utils";
 
 /** Runs fn with the (seeded inactive) referral task switched on, then restores it. */
 async function withReferralTaskActive<T>(fn: () => Promise<T>): Promise<T> {
@@ -259,6 +268,122 @@ describe("applyReferral", () => {
 
     expect(results.filter((r) => r.status === "processed")).toHaveLength(1);
     expect((await db.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(1);
+  });
+});
+
+describe("referral window (7 days from sign-up)", () => {
+  const DAY = 24 * 3600_000;
+  const NOW = new Date("2026-12-17T12:00:00Z");
+
+  it("referralWindowOpen: open up to 7 days after sign-up, closed after", () => {
+    expect(REFERRAL_WINDOW_MS).toBe(7 * DAY);
+    expect(referralWindowOpen(NOW, NOW)).toBe(true);
+    expect(referralWindowOpen(NOW.getTime() - 7 * DAY, NOW)).toBe(true);
+    expect(referralWindowOpen(new Date(NOW.getTime() - 7 * DAY - 1), NOW)).toBe(false);
+  });
+
+  it("applies a code within 7 days of sign-up", async () => {
+    const [referrer, newcomer] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    const accountCreatedAt = new Date(NOW.getTime() - 6 * DAY);
+    expect(await applyReferral(newcomer.id, code, db, { accountCreatedAt, now: NOW })).toMatchObject({ status: "processed" });
+  });
+
+  it("refuses an account older than 7 days and records nothing", async () => {
+    const [referrer, oldUser] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    const accountCreatedAt = NOW.getTime() - 8 * DAY;
+
+    await withReferralTaskActive(async () => {
+      expect(await applyReferral(oldUser.id, code, db, { accountCreatedAt, now: NOW })).toEqual({ status: "expired" });
+    });
+    const user = await db.user.findUniqueOrThrow({ where: { id: oldUser.id } });
+    expect(user.referralAppliedAt).toBeNull();
+    expect(user.referredBy).toBeNull();
+    expect((await db.referralCode.findUniqueOrThrow({ where: { code } })).signupCount).toBe(0);
+    expect(await referrerPoints(referrer.id)).toEqual([]);
+  });
+
+  it("a code already applied still answers already_processed after the window", async () => {
+    const [referrer, newcomer] = [await newUser(), await newUser()];
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    await applyReferral(newcomer.id, code, db);
+    const accountCreatedAt = NOW.getTime() - 30 * DAY;
+    expect(await applyReferral(newcomer.id, code, db, { accountCreatedAt, now: NOW })).toEqual({ status: "already_processed" });
+  });
+});
+
+describe("referral daily cap (20 payouts per referrer in 24 hours)", () => {
+  async function onboardedReferee(code: string) {
+    const user = await newUser();
+    await finishOnboarding(user.id);
+    return { user, apply: () => applyReferral(user.id, code, db) };
+  }
+
+  it("is 20", () => {
+    expect(REFERRAL_DAILY_CAP).toBe(20);
+  });
+
+  it("pays the 20th referee of the day and records the 21st without paying", async () => {
+    const referrer = await newUser();
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    for (let i = 0; i < REFERRAL_DAILY_CAP - 1; i++) await addEarned(referrer.id, "referral");
+    const [twentieth, twentyFirst] = [await onboardedReferee(code), await onboardedReferee(code)];
+
+    await withReferralTaskActive(async () => {
+      expect(await twentieth.apply()).toEqual({ status: "processed", pointsAwarded: true });
+      expect(await twentyFirst.apply()).toEqual({ status: "processed", pointsAwarded: false });
+    });
+    expect((await db.user.findUniqueOrThrow({ where: { id: twentyFirst.user.id } })).referralAppliedAt).toBeInstanceOf(Date);
+    expect(await db.pointTransaction.findUnique({ where: { dedupKey: `referral:${twentyFirst.user.id}` } })).toBeNull();
+  });
+
+  it("payouts older than 24 hours don't count", async () => {
+    const referrer = await newUser();
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    for (let i = 0; i < REFERRAL_DAILY_CAP; i++) await addEarned(referrer.id, "referral", new Date(Date.now() - 25 * 3600_000));
+    const referee = await onboardedReferee(code);
+
+    await withReferralTaskActive(async () => {
+      expect(await referee.apply()).toEqual({ status: "processed", pointsAwarded: true });
+    });
+  });
+
+  it("other kinds of points don't count", async () => {
+    const referrer = await newUser();
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    for (let i = 0; i < REFERRAL_DAILY_CAP; i++) await addEarned(referrer.id, "caliente_signup");
+    const referee = await onboardedReferee(code);
+
+    await withReferralTaskActive(async () => {
+      expect(await referee.apply()).toEqual({ status: "processed", pointsAwarded: true });
+    });
+  });
+
+  it("a burst of onboardings in parallel can't pass the cap", async () => {
+    // Applying a code also updates the code's row (signupCount), which already serializes
+    // those calls; onboarding payouts don't touch it, so the cap's own lock must hold here.
+    const referrer = await newUser();
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    for (let i = 0; i < REFERRAL_DAILY_CAP - 2; i++) await addEarned(referrer.id, "referral");
+    const referees: Awaited<ReturnType<typeof referredUser>>[] = [];
+    for (let i = 0; i < 6; i++) referees.push(await referredUser(code));
+
+    await withReferralTaskActive(() => Promise.all(referees.map((r) => finishOnboarding(r.id))));
+    const paid = await db.pointTransaction.count({ where: { userId: referrer.id, task: { type: "referral" } } });
+    expect(paid).toBe(REFERRAL_DAILY_CAP);
+  });
+
+  it("also caps payouts made when onboarding completes", async () => {
+    const referrer = await newUser();
+    const code = await getOrCreateReferralCode(referrer.id, db);
+    for (let i = 0; i < REFERRAL_DAILY_CAP; i++) await addEarned(referrer.id, "referral");
+    const user = await referredUser(code);
+
+    await withReferralTaskActive(async () => {
+      expect((await finishOnboarding(user.id)).status).toBe("completed");
+    });
+    expect(await db.pointTransaction.findUnique({ where: { dedupKey: `referral:${user.id}` } })).toBeNull();
   });
 });
 

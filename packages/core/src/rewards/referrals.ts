@@ -46,9 +46,29 @@ export async function getReferralStats(userId: string, db: PrismaClient = prisma
   return { code, signupCount: referral.signupCount, pointsEarned: earned._sum.points ?? new Prisma.Decimal(0) };
 }
 
+/** A code can be applied only this long after the account was created (sign-up in Clerk). */
+export const REFERRAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** At most this many referral payouts per referrer in any 24 hours; later referees are recorded, not paid. */
+export const REFERRAL_DAILY_CAP = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether an account created at `accountCreatedAt` may still apply a referral code: a referral
+ * means the code brought a new user, so an established account can't apply one (it would pay
+ * the referrer for nothing). The 7 days leave room for a code applied after sign-up (typed
+ * late, or held by the client while the rewards API was down).
+ */
+export function referralWindowOpen(accountCreatedAt: Date | number, now: Date = new Date()): boolean {
+  const created = typeof accountCreatedAt === "number" ? accountCreatedAt : accountCreatedAt.getTime();
+  return now.getTime() - created <= REFERRAL_WINDOW_MS;
+}
+
 export type ApplyReferralResult =
   | { status: "processed"; pointsAwarded: boolean }
   | { status: "already_processed" }
+  // The account is older than REFERRAL_WINDOW_MS (only checked when the caller passes accountCreatedAt).
+  | { status: "expired" }
   // Signup stored another user's real code in referredBy, and this is a different one.
   | { status: "mismatch" }
   // Unknown code, the user's own code, or the user is no longer active.
@@ -73,6 +93,17 @@ export async function awardReferrerInTx(tx: Prisma.TransactionClient, refereeId:
   const code = normalizeReferralCode(referee.referredBy);
   const referral = await tx.referralCode.findUnique({ where: { code }, select: { userId: true } });
   if (!referral || referral.userId === refereeId) return false;
+
+  // Daily cap per referrer. The lock (released at commit) makes parallel payouts to the same
+  // referrer count one after another, so the cap can't be passed by a burst.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`referral-cap:${referral.userId}`}::text))`;
+  const paidToday = await tx.pointTransaction.count({
+    where: { userId: referral.userId, type: "earned", task: { type: "referral" }, createdAt: { gte: new Date(Date.now() - DAY_MS) } },
+  });
+  if (paidToday >= REFERRAL_DAILY_CAP) {
+    console.warn(`[referrals] referrer ${referral.userId} reached ${REFERRAL_DAILY_CAP} payouts in 24h; referee ${refereeId} recorded, not paid`);
+    return false;
+  }
 
   const award = await awardPointsInTx(tx, {
     userId: referral.userId,
@@ -107,9 +138,20 @@ export async function payReferrerForOnboarding(refereeId: string, db: PrismaClie
  * awarded (it was lost, and the user saw "Invalid or self-referral code");
  * signupCount counts each new user once (it went up on every retry); codes
  * match case-insensitively; the referrer is paid when the referee completes
- * onboarding, not on the application, so there is no time limit on applying a code.
+ * onboarding, not on the application.
+ *
+ * With `accountCreatedAt` (POST /apply-referral passes Clerk's sign-up time), an account older
+ * than REFERRAL_WINDOW_MS (7 days) gets "expired" and nothing is recorded; a code already applied
+ * still answers "already_processed". Without it there is no limit: the signup path
+ * (applySignupReferral) only runs when the account row is created.
+ * The referrer is paid at most REFERRAL_DAILY_CAP (20) times in 24 hours (awardReferrerInTx).
  */
-export async function applyReferral(newUserId: string, rawCode: string, db: PrismaClient = prisma): Promise<ApplyReferralResult> {
+export async function applyReferral(
+  newUserId: string,
+  rawCode: string,
+  db: PrismaClient = prisma,
+  options: { accountCreatedAt?: Date | number; now?: Date } = {},
+): Promise<ApplyReferralResult> {
   const code = normalizeReferralCode(rawCode);
   const dedupKey = `referral:${newUserId}`;
 
@@ -122,6 +164,9 @@ export async function applyReferral(newUserId: string, rawCode: string, db: Pris
     // A referral laneta-server already awarded has its transaction but no referralAppliedAt.
     if (user.referralAppliedAt || (await tx.pointTransaction.findUnique({ where: { dedupKey }, select: { id: true } }))) {
       return { status: "already_processed" };
+    }
+    if (options.accountCreatedAt !== undefined && !referralWindowOpen(options.accountCreatedAt, options.now)) {
+      return { status: "expired" };
     }
 
     const referral = await tx.referralCode.findUnique({ where: { code }, select: { userId: true } });

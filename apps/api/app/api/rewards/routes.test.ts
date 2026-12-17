@@ -9,6 +9,13 @@ vi.mock("@clerk/backend", async (importOriginal) => ({
   verifyToken: (...args: unknown[]) => verifyToken(...args),
 }));
 
+// Clerk's sign-up time for apply-referral: null (no Clerk user) unless a test sets it.
+const currentClerkUser = vi.fn();
+vi.mock("@/lib/clerk", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/clerk")>()),
+  currentClerkUser: (...args: unknown[]) => currentClerkUser(...args),
+}));
+
 const tasks = await import("./tasks/route");
 const myPoints = await import("./my-points/route");
 const progress = await import("./progress/route");
@@ -43,6 +50,8 @@ beforeEach(() => {
   process.env.CLERK_SECRET_KEY = "sk_test_dummy";
   delete process.env.RATE_LIMIT_ENABLED;
   verifyToken.mockReset();
+  currentClerkUser.mockReset();
+  currentClerkUser.mockResolvedValue(null);
   setRateLimiter(new MemoryRateLimiter());
 });
 afterEach(() => setRateLimiter(undefined));
@@ -223,16 +232,65 @@ describe("referrals", () => {
     expect(await res.json()).toEqual({ success: false, error: "Referral code does not match the one used at signup" });
   });
 
-  it("accepts a code from an account older than a week", async () => {
+  const DAY = 24 * 3600_000;
+  async function codeAndNewcomer() {
     await signedInUser();
     const { data } = await (await referral.GET(get("/referral"), routeCtx)).json();
-    const old = await signedInUser();
-    await testDb.user.update({ where: { id: old.id }, data: { createdAt: new Date(Date.now() - 8 * 24 * 3600_000) } });
-    const res = await applyReferral.POST(post("/apply-referral", { code: data.code }), routeCtx);
+    const newcomer = await signedInUser();
+    return { code: data.code as string, newcomer };
+  }
+
+  it("accepts a code within 7 days of the Clerk sign-up", async () => {
+    const { code, newcomer } = await codeAndNewcomer();
+    currentClerkUser.mockResolvedValue({ createdAt: Date.now() - 6 * DAY });
+    const res = await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true, data: { processed: true } });
-    expect((await testDb.user.findUniqueOrThrow({ where: { id: old.id } })).referralAppliedAt).toBeInstanceOf(Date);
+    expect(currentClerkUser).toHaveBeenCalledWith(newcomer.clerkId);
+  });
+
+  it("400 for an account signed up in Clerk more than 7 days ago, even with a new database row", async () => {
+    const { code, newcomer } = await codeAndNewcomer();
+    currentClerkUser.mockResolvedValue({ createdAt: Date.now() - 8 * DAY });
+    const res = await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: "Referral code can only be applied by a new account" });
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referralAppliedAt).toBeNull();
+  });
+
+  it("uses Clerk's sign-up time over an older database row (a row re-linked to a new sign-up)", async () => {
+    const { code, newcomer } = await codeAndNewcomer();
+    await testDb.user.update({ where: { id: newcomer.id }, data: { createdAt: new Date(Date.now() - 400 * DAY) } });
+    currentClerkUser.mockResolvedValue({ createdAt: Date.now() - DAY });
+    const res = await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
+    expect(res.status).toBe(200);
+  });
+
+  it("falls back to the database row's createdAt when Clerk no longer has the user", async () => {
+    const { code, newcomer } = await codeAndNewcomer();
+    await testDb.user.update({ where: { id: newcomer.id }, data: { createdAt: new Date(Date.now() - 8 * DAY) } });
+    const res = await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
+    expect(res.status).toBe(400);
+  });
+
+  it("503 when Clerk can't be reached, recording nothing", async () => {
+    const { code, newcomer } = await codeAndNewcomer();
+    currentClerkUser.mockRejectedValue(new Error("Clerk down"));
+    const res = await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ success: false, error: "Could not check the account; try again later" });
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: newcomer.id } })).referralAppliedAt).toBeNull();
+  });
+
+  it("a code already applied answers alreadyProcessed after the 7 days", async () => {
+    const { code } = await codeAndNewcomer();
+    await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
+    currentClerkUser.mockResolvedValue({ createdAt: Date.now() - 30 * DAY });
+    const res = await applyReferral.POST(post("/apply-referral", { code }), routeCtx);
+    expect(await res.json()).toEqual({ success: true, data: { alreadyProcessed: true } });
   });
 
   it.each([
