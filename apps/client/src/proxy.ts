@@ -6,6 +6,21 @@ import { setTrackingCookies } from '@/lib/tracking-params'
 const isPublicRoute = createRouteMatcher(PUBLIC_ROUTES)
 
 export default clerkMiddleware(async (auth, req) => {
+  // Signed-in visitors skip the landing page. A user who hasn't finished onboarding is sent
+  // on to /onboarding by UserContext, as for any other page.
+  if (req.nextUrl.pathname === '/') {
+    const { userId } = await auth()
+    if (userId) {
+      // Keep the query string so var1/var2/area and ph_did still reach the app.
+      const url = req.nextUrl.clone()
+      url.pathname = '/dashboard'
+      // The redirect carries the cookies too, so a signed-in click on an affiliate link is
+      // still recorded (first click wins).
+      const redirect = NextResponse.redirect(url)
+      setTrackingCookies(req.nextUrl, redirect.cookies, req.cookies)
+      return redirect
+    }
+  }
   if (!isPublicRoute(req)) {
     await auth.protect()
   }

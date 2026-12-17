@@ -49,6 +49,7 @@ Status: ✅ merged · 🟡 PR open · 🔵 branch only · ⛔ closed, not merged
 | 38 | 2026-12-16 | [Onboarding fixes](2026-12-16-onboarding-fixes.md) | ✅ merged into `client` | #76 → `client` | 2026-12-17 | Required onboarding fields enforced: `/me` `missingFields`, 403 "Onboarding incomplete" from `withAuth`, `/onboarding?step=` URL steps with phone as its own step, single-step mode for one missing field, prefilled restart for several, client fails closed |
 | 39 | 2026-12-16 | [Realtime fixes](2026-12-16-realtime-fixes.md) | 🟡 PR open | #77 | 2026-12-17 | Client: notifications stored per user and hidden on sign-out or user change; socket sends a fresh token on every connection attempt, reconnects included, and retries connections the worker refused |
 | 40 | 2026-12-17 | [Remove Clarity](2026-12-17-remove-clarity.md) | 🟡 PR open | #87 | 2026-12-17 | Inline Microsoft Clarity script removed from the player app's root layout (stacked on `client`); the copy loaded through GTM must be removed in the GTM dashboard |
+| 41 | 2026-12-17 | [Landing pages](2026-12-17-landing-pages.md) | 🟡 PR open | #84 | 2026-12-17 | Marketing home page at `/` in `apps/client` (stacked on `client`): calculator, how it works, CTAs with attribution params; signed-in users redirected to `/dashboard`; old unverified claims, testimonials and pricing left out |
 
 ## Timeline
 

@@ -26,6 +26,7 @@ export function useQueryParams() {
   }, []);
 
   const appendQueryParams = useCallback((url: string): string => {
+    if (typeof window === 'undefined') return url
     const params = new URLSearchParams();
     const stored = Object.keys(storedParams.current).length ? storedParams.current : readStoredTracking();
 
