@@ -7,7 +7,7 @@
 | **PR** | #79 |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `4cec578` odds-alerts-fixes: architecture - client merged in, nothing architectural |
+| **Last logged commit** | `aa90ba5` odds-alerts-fixes: alerts is the email-alerts flag, not a master switch |
 | **Tests** | client 46, core 712 (5 skipped), api 516, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -51,6 +51,7 @@ The profile's "Alertas de cuotas" switch wrote `alerts` in laneta-client-main, w
 - **Why:** Review found that, with `alerts` as master, unsubscribe and the email-suppression jobs (`suppressDeadUsers`, deliverability suppression) silently stopped odds alerts, socket ones included, against the recorded unsubscribe decision; and the profile's "all alerts" switch didn't control sports, digest or promotions. **Asked by:** the user ("email only, fix all three on the branch").
 - **Changed:** Odds sender: back to `oddsAlerts` only. Profile: `alerts` relabelled "Alertas por correo", gates "Alertas deportivas" instead of the odds switch; odds switch always enabled.
 - **Files:** `packages/core/src/odds-watchlist/check.ts`, `.../check.test.ts`, `apps/client/src/app/profile/page.tsx`, `apps/client/src/lib/alert-preferences.ts`, `.../alert-preferences.test.ts`, `docs/architecture/current-architecture.md`
+- **Commits:** `aa90ba5` odds-alerts-fixes: alerts is the email-alerts flag, not a master switch
 - **Tests:** core 718 (5 skipped), client 86; `tsc --noEmit` for core and client, `pnpm lint` green (2026-12-17).
 
 ### 2026-12-16: latest `client` merged in
@@ -93,6 +94,7 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `cd1f1e1` 2026-12-16 odds-alerts-fixes: alerts is the master switch, oddsAlerts a sub-switch (gap 9)
 - `06cc157` 2026-12-16 Merge branch 'client' into odds-alerts-fixes
 - `4cec578` 2026-12-16 odds-alerts-fixes: architecture - client merged in, nothing architectural
+- `aa90ba5` 2026-12-17 odds-alerts-fixes: alerts is the email-alerts flag, not a master switch
 
 ## Verification
 
