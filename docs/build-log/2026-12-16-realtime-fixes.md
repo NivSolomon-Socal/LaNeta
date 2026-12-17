@@ -7,7 +7,7 @@
 | **PR** | #77 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `5f139c0` realtime-fixes: sign-in/up pages keep the first affiliate area |
+| **Last logged commit** | `bae5b15` realtime-fixes: build log and architecture - first affiliate click wins |
 | **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17) → 94 after merging `client` → 112 → 123 (2026-12-17); core 713 and api 532 pass (2026-12-17, first-click change) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -72,6 +72,7 @@ Two gaps found in the client review, each checked in the code before the fix:
 - **Commits:**
   - `1af72fc` realtime-fixes: first affiliate click wins, partner kept as one set
   - `5f139c0` realtime-fixes: sign-in/up pages keep the first affiliate area
+  - `bae5b15` realtime-fixes: build log and architecture - first affiliate click wins
 - **Files:** `apps/client/src/lib/tracking-params.ts` (+ test), `apps/client/src/hooks/useQueryParams.ts`, `apps/client/src/proxy.ts`, `apps/client/src/components/atoms/CaptureRefCode.tsx`, `packages/core/src/profile/service.ts` (+ test), `apps/api/app/api/user/tracking/route.ts` (+ test)
 - **Tests:** client 112 → 123 (`resolveTracking` 7, proxy with existing cookies 2, browser store 6 rewritten); core: the test that asserted per-field filling rewritten, one added (an account with only a network isn't completed); api: "already set" with only `clickId`. Full suites: core 713, api 532, client 123.
 - **Checked:** `tsc --noEmit` in all three. Chrome against the local client and API: link X then link Y → browser and cookies keep X, sign-in sends X, the account is saved with X (`area` included, after the `CaptureRefCode` fix; before it, `area` came from Y); X then `?var1=Y` → nothing mixed; partner X only in localStorage (visitor from before cookies) then link Y → X kept and the cookies corrected; a single link still saves as before. 7/7, temp Clerk users deleted.
@@ -142,6 +143,7 @@ Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 - `07035db` 2026-12-17 realtime-fixes: build log and architecture - affiliate params on the app root, 1-year cookies
 - `1af72fc` 2026-12-17 realtime-fixes: first affiliate click wins, partner kept as one set
 - `5f139c0` 2026-12-17 realtime-fixes: sign-in/up pages keep the first affiliate area
+- `bae5b15` 2026-12-17 realtime-fixes: build log and architecture - first affiliate click wins
 
 
 ## Verification
