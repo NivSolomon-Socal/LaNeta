@@ -17,17 +17,34 @@ export function newClerkId(): string {
   return id;
 }
 
+/**
+ * A user with a preferences row. By default onboarding is done and every required
+ * field has a value, so player routes (withAuth requireComplete) let them through.
+ * `onboarded: false` gives a fresh signup; `phoneNumber: null` an onboarded user
+ * from before the phone number was required.
+ */
 export async function createTestUser(
-  overrides: { role?: "user" | "admin" | "superadmin"; isBanned?: boolean; clerkId?: string } = {},
+  overrides: {
+    role?: "user" | "admin" | "superadmin";
+    isBanned?: boolean;
+    clerkId?: string;
+    onboarded?: boolean;
+    phoneNumber?: string | null;
+    preferences?: boolean;
+  } = {},
 ) {
   const clerkId = overrides.clerkId ?? newClerkId();
+  const onboarded = overrides.onboarded ?? true;
   return testDb.user.create({
     data: {
       clerkId,
       email: `${clerkId}@example.com`,
       role: overrides.role ?? "user",
       isBanned: overrides.isBanned ?? false,
-      preferences: { create: {} },
+      onboardingCompleted: onboarded,
+      onboardingCompletedAt: onboarded ? new Date() : null,
+      phoneNumber: overrides.phoneNumber !== undefined ? overrides.phoneNumber : onboarded ? "+525512345678" : null,
+      ...(overrides.preferences !== false && { preferences: { create: {} } }),
     },
   });
 }
