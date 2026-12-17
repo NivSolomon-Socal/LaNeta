@@ -140,13 +140,22 @@ describe("saveTracking", () => {
     expect(row).toMatchObject({ clickId: "c1", network: "n1", referredBy: "a1" });
   });
 
-  it("never overwrites a value that's already set, but fills the empty ones", async () => {
+  it("keeps the first partner: a later one changes nothing, not even an empty network", async () => {
     const user = await newUser();
     await saveTracking(user.id, { clickId: "first" }, db);
-    await saveTracking(user.id, { clickId: "second", network: "n2" }, db);
+    await saveTracking(user.id, { clickId: "second", network: "n2", area: "a2" }, db);
 
     const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect(row).toMatchObject({ clickId: "first", network: "n2", referredBy: null });
+    expect(row).toMatchObject({ clickId: "first", network: null, referredBy: null });
+  });
+
+  it("doesn't complete a user who has only a network", async () => {
+    const user = await newUser();
+    await db.user.update({ where: { id: user.id }, data: { network: "partnerX" } });
+    await saveTracking(user.id, { clickId: "click-Y", network: "partnerY" }, db);
+
+    const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(row).toMatchObject({ clickId: null, network: "partnerX" });
   });
 
   it("keeps a referral code from sign-up", async () => {

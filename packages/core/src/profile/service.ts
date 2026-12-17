@@ -65,19 +65,25 @@ export async function updateProfile(
 }
 
 /**
- * First-touch affiliate attribution: each of clickId, network and referredBy
- * (from `area`) is set only while it's still empty. One UPDATE with COALESCE,
- * so simultaneous requests can't overwrite each other (laneta-server checked
- * a snapshot of the user, then wrote). An empty string counts as empty, as it
- * did in laneta-server (`!user.clickId`) and does in formatUserResponse.
+ * First-touch affiliate attribution, with the partner kept as one set: clickId and
+ * network are written together, and only while the user has neither, so a later
+ * partner can't complete a half-set one (laneta-server filled each field on its own,
+ * which could pair one partner's network with another's click id). referredBy (from
+ * `area`) fills only while empty and only with that first partner, and never replaces
+ * a referral code saved at sign-up. One UPDATE, evaluated on the current row, so
+ * simultaneous requests can't overwrite each other. An empty string counts as empty,
+ * as it did in laneta-server (`!user.clickId`) and does in formatUserResponse.
  * Returns false if the user doesn't exist.
  */
 export async function saveTracking(userId: string, input: TrackingInput, db: PrismaClient = prisma): Promise<boolean> {
   const count = await db.$executeRaw`
     UPDATE "User" SET
-      "clickId"    = COALESCE(NULLIF("clickId", ''), ${input.clickId ?? null}, "clickId"),
-      "network"    = COALESCE(NULLIF("network", ''), ${input.network ?? null}, "network"),
-      "referredBy" = COALESCE(NULLIF("referredBy", ''), ${input.area ?? null}, "referredBy"),
+      "clickId"    = CASE WHEN COALESCE("clickId", '') = '' AND COALESCE("network", '') = ''
+                     THEN COALESCE(${input.clickId ?? null}, "clickId") ELSE "clickId" END,
+      "network"    = CASE WHEN COALESCE("clickId", '') = '' AND COALESCE("network", '') = ''
+                     THEN COALESCE(${input.network ?? null}, "network") ELSE "network" END,
+      "referredBy" = CASE WHEN COALESCE("clickId", '') = '' AND COALESCE("network", '') = ''
+                     THEN COALESCE(NULLIF("referredBy", ''), ${input.area ?? null}, "referredBy") ELSE "referredBy" END,
       "updatedAt"  = NOW()
     WHERE "id" = ${userId}`;
   return count > 0;
