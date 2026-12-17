@@ -1,10 +1,10 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { useAuth } from '@clerk/nextjs'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useAuth, useUser as useClerkUser } from '@clerk/nextjs'
 import { useUser } from '@/contexts/UserContext'
 import { REF_STORAGE_KEY, isRefRejected, readStoredRef, refAppliesToAccount } from '@/lib/capture-params'
-import { REWARDS_UNAVAILABLE_TEXT, isTemporaryFailure, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
+import { REWARDS_UNAVAILABLE_TEXT, REWARDS_RETRY_MS, rewardsStatusFromResponse, type RewardsStatus } from '@/lib/rewards-availability'
 
 interface RewardsAvailability {
   status: RewardsStatus
@@ -28,16 +28,26 @@ const RewardsAvailabilityContext = createContext<RewardsAvailability>({
  */
 export function RewardsAvailabilityProvider({ children }: { children: ReactNode }) {
   const { user } = useUser()
+  const { user: clerkUser } = useClerkUser()
   const { getToken } = useAuth()
-  const [status, setStatus] = useState<RewardsStatus>('checking')
+  // The decided status; `failing` marks a temporary failure while it is still being probed,
+  // shown as 'error'. Kept apart so marking the failure doesn't start a new probe at once.
+  const [decided, setDecided] = useState<Exclude<RewardsStatus, 'error'>>('checking')
+  const [failing, setFailing] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const status: RewardsStatus = decided === 'checking' && failing ? 'error' : decided
+  const userId = user?.id
+  // When the person's Clerk account was made. Not the DB row's createdAt: a new Clerk sign-up
+  // can be linked to an older row for the same email (linkOrCreateUserFromClerk), which keeps it.
+  const signedUpAt = clerkUser?.createdAt?.getTime() ?? null
+  const referralInFlight = useRef(false)
 
   useEffect(() => {
-    if (!user || status !== 'checking') return
+    if (!userId || decided !== 'checking') return
     // An "unavailable" answer is remembered for a few minutes, so reloads don't call the
     // missing API again; it is checked again after that, so it turns on soon after the API exists.
     if (isRecentlyUnavailable()) {
-      setStatus('unavailable')
+      setDecided('unavailable')
       return
     }
     let cancelled = false
@@ -54,32 +64,39 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
       }
       const next = rewardsStatusFromResponse(httpStatus)
       if (next === 'unavailable') rememberUnavailable()
-      if (!cancelled && next) setStatus(next)
-      // A temporary failure (rate limit, server or network error) is not "unavailable": probe again.
-      if (!cancelled && !next && isTemporaryFailure(httpStatus)) {
+      if (cancelled || !next) return
+      // A temporary failure (rate limit, server or network error) is not "unavailable": show an
+      // error and probe again.
+      if (next === 'error') {
+        setFailing(true)
         retryTimer = setTimeout(() => setAttempt((n) => n + 1), REWARDS_RETRY_MS)
+        return
       }
+      setFailing(false)
+      setDecided(next)
     })()
     return () => {
       cancelled = true
       clearTimeout(retryTimer)
     }
-  }, [user, getToken, status, attempt])
+  }, [userId, getToken, decided, attempt])
 
   // A referral code captured from any landing page (localStorage 'ref', kept 30 days), applied once rewards works,
-  // and only to an account created after the code was captured (a new user the link brought in).
+  // and only to a Clerk account created after the code was captured (a new user the link brought in).
   // Kept until the API accepts or rejects it, so it's applied later if the API isn't there yet.
+  // One request at a time: the legacy API counts each accepted request as a sign-up.
   useEffect(() => {
-    if (!user || status !== 'available') return
+    if (!userId || decided !== 'available' || referralInFlight.current) return
     const stored = readStoredRef(localStorage)
     if (!stored) return
-    const applies = refAppliesToAccount(stored.savedAt, user.createdAt)
+    const applies = refAppliesToAccount(stored.savedAt, signedUpAt)
     if (applies === false) {
       localStorage.removeItem(REF_STORAGE_KEY)
       return
     }
     if (applies === null) return
     const { code } = stored
+    referralInFlight.current = true
     ;(async () => {
       try {
         const token = await getToken()
@@ -93,9 +110,11 @@ export function RewardsAvailabilityProvider({ children }: { children: ReactNode 
         if ((res.ok && data.success) || isRefRejected(res.status)) localStorage.removeItem(REF_STORAGE_KEY)
       } catch {
         // Kept for the next session.
+      } finally {
+        referralInFlight.current = false
       }
     })()
-  }, [user, status, getToken])
+  }, [userId, signedUpAt, decided, getToken])
 
   return (
     <RewardsAvailabilityContext.Provider
