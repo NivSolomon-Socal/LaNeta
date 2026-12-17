@@ -15,7 +15,7 @@ import {
 import { useCommentSocket } from '@/hooks/useCommentSocket'
 import { CommentItem } from './CommentItem'
 import { CommentInput } from './CommentInput'
-import { addLoadedReplies, flipLike, setLiked, updateComment } from './comment-state'
+import { addLoadedReplies, createLikeQueue, flipLike, setLiked, updateComment } from './comment-state'
 import { shouldLoadMore } from './load-more'
 import { createLatestGuard } from '@/lib/latest-request'
 
@@ -46,6 +46,7 @@ export function CommentSection({
   const [loadMoreFailed, setLoadMoreFailed] = useState(false)
   const loadMoreRef = useRef<HTMLDivElement>(null)
   const fetchGuard = useRef(createLatestGuard())
+  const likeQueue = useRef(createLikeQueue())
 
   // ── Fetch comments ──
   const fetchComments = useCallback(
@@ -259,9 +260,10 @@ export function CommentSection({
       setComments((prev) => updateComment(prev, commentId, flipLike))
 
       try {
-        // The server's answer wins over the guess above.
-        const { liked } = await toggleLike(commentId, token)
-        setComments((prev) => setLiked(prev, commentId, liked))
+        // Calls go out one at a time in tap order; only the latest tap's answer
+        // wins over the guesses above (an earlier one is already outdated).
+        const { value, isLatest } = await likeQueue.current.run(commentId, () => toggleLike(commentId, token))
+        if (isLatest) setComments((prev) => setLiked(prev, commentId, value.liked))
       } catch {
         fetchComments()
       }

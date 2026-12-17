@@ -5,7 +5,7 @@ import { Heart, MessageCircle, Share2, Flag, Trash2 } from 'lucide-react'
 import type { Comment } from '@/services/comments/api'
 import { CommentInput } from './CommentInput'
 import { ReportModal } from './ReportModal'
-import { repliesCursor } from './comment-state'
+import { previewCursor, repliesCursor } from './comment-state'
 
 interface CommentItemProps {
   comment: Comment
@@ -42,6 +42,8 @@ export function CommentItem({
   const [showReplyInput, setShowReplyInput] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
   const [loadedCursor, setLoadedCursor] = useState<string | null>(null)
+  // Kept from the first render, when the replies are still the server's preview.
+  const [preview] = useState(() => previewCursor(comment.replies))
   const [loadingReplies, setLoadingReplies] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [reported, setReported] = useState(false)
@@ -57,7 +59,7 @@ export function CommentItem({
   const handleLoadMoreReplies = async () => {
     setLoadingReplies(true)
     try {
-      const last = await onLoadReplies?.(comment.id, repliesCursor(visibleReplies, loadedCursor))
+      const last = await onLoadReplies?.(comment.id, repliesCursor(preview, loadedCursor))
       if (last) setLoadedCursor(last)
     } catch {
       // silently fail

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { Comment } from '@/services/comments/api'
-import { addLoadedReplies, flipLike, mergeReplies, repliesCursor, setLiked, updateComment } from './comment-state'
+import {
+  addLoadedReplies,
+  createLikeQueue,
+  flipLike,
+  mergeReplies,
+  previewCursor,
+  repliesCursor,
+  setLiked,
+  updateComment,
+} from './comment-state'
 
 const make = (id: string, extra: Partial<Comment> = {}): Comment =>
   ({ id, likesCount: 0, repliesCount: 0, replies: [], ...extra }) as Comment
@@ -58,19 +67,62 @@ describe('mergeReplies / addLoadedReplies', () => {
   })
 })
 
-describe('repliesCursor', () => {
-  const four = [make('r1'), make('r2'), make('r3'), make('live')]
+describe('previewCursor / repliesCursor', () => {
+  const preview = [make('r1'), make('r2'), make('r3')]
 
-  it('continues after the preview, not after a live reply that arrived later', () => {
-    expect(repliesCursor(four, null)).toBe('r3')
+  it("continues after the preview's last reply until a page is loaded", () => {
+    expect(repliesCursor(previewCursor(preview), null)).toBe('r3')
   })
 
-  it("continues after the last page loaded once there is one", () => {
-    expect(repliesCursor(four, 'r5')).toBe('r5')
+  it('continues after the last page loaded once there is one', () => {
+    expect(repliesCursor(previewCursor(preview), 'r5')).toBe('r5')
   })
 
-  it('starts from the beginning when the preview is not all there', () => {
-    expect(repliesCursor([make('r1')], null)).toBeUndefined()
+  it('starts from the beginning when the preview is not full', () => {
+    expect(previewCursor([make('r1')])).toBeUndefined()
+    expect(previewCursor(undefined)).toBeUndefined()
+    expect(repliesCursor(undefined, null)).toBeUndefined()
+  })
+
+  it('keeps the preview cursor after an own reply is added and a preview reply deleted', () => {
+    // Read once from the server's preview; the held list later becomes [r2, r3, mine].
+    const cursor = previewCursor(preview)
+    const held = [make('r2'), make('r3'), make('mine')]
+    expect(repliesCursor(cursor, null)).toBe('r3')
+    expect(previewCursor(held)).toBe('mine') // what reading the current list would wrongly give
+  })
+})
+
+describe('createLikeQueue', () => {
+  function deferred<T>() {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+
+  it('sends calls for one comment one at a time, in tap order', async () => {
+    const queue = createLikeQueue()
+    const first = deferred<{ liked: boolean }>()
+    const started: string[] = []
+    const a = queue.run('c', () => (started.push('1'), first.promise))
+    const b = queue.run('c', async () => (started.push('2'), { liked: false }))
+    await Promise.resolve()
+    expect(started).toEqual(['1']) // the second waits for the first answer
+    first.resolve({ liked: true })
+    expect(await a).toEqual({ value: { liked: true }, isLatest: false })
+    expect(await b).toEqual({ value: { liked: false }, isLatest: true })
+    expect(started).toEqual(['1', '2'])
+  })
+
+  it('does not hold up other comments, and keeps going after a failed call', async () => {
+    const queue = createLikeQueue()
+    const stuck = deferred<{ liked: boolean }>()
+    void queue.run('a', () => stuck.promise)
+    expect(await queue.run('b', async () => ({ liked: true }))).toMatchObject({ isLatest: true })
+    const failed = queue.run('c', () => Promise.reject(new Error('net')))
+    const next = queue.run('c', async () => ({ liked: true }))
+    await expect(failed).rejects.toThrow('net')
+    expect(await next).toEqual({ value: { liked: true }, isLatest: true })
   })
 })
 

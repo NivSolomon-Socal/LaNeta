@@ -49,11 +49,42 @@ export function addLoadedReplies(comments: Comment[], parentId: string, incoming
 export const REPLY_PREVIEW = 3
 
 /**
- * Where "Ver más" continues from. Not simply the last reply held: a reply that
- * arrived live is newer than the ones still hidden, so continuing after it would
- * skip them. After a load it is that page's last reply; before, the last of the
- * preview. No cursor (undefined) starts from the first reply; merging drops repeats.
+ * The preview's last reply as the server sent it, read once when the comment
+ * first shows. Later changes to the held list (a live or own reply added, a
+ * preview reply deleted) must not move it: position 3 of the current list
+ * could then be a reply newer than the hidden ones. Undefined when the preview
+ * is not full (no cursor starts from the first reply; merging drops repeats).
  */
-export function repliesCursor(replies: Comment[], loadedCursor: string | null): string | undefined {
-  return loadedCursor ?? replies[REPLY_PREVIEW - 1]?.id
+export function previewCursor(replies: Comment[] | undefined): string | undefined {
+  return replies?.[REPLY_PREVIEW - 1]?.id
+}
+
+/**
+ * Where "Ver más" continues from: after a load, that page's last reply; before,
+ * the preview's last reply from `previewCursor`. Never the last reply held: a
+ * reply that arrived live is newer than the ones still hidden. A deleted reply
+ * still works as a cursor (deletes are soft on the server).
+ */
+export function repliesCursor(preview: string | undefined, loadedCursor: string | null): string | undefined {
+  return loadedCursor ?? preview
+}
+
+/**
+ * Sends like calls for one comment one at a time, in tap order, so the server
+ * handles them in that order, and says whether an answer belongs to the latest
+ * tap. Only that answer should touch the screen: an earlier one is already
+ * outdated, and applying it last would leave the heart wrong.
+ */
+export function createLikeQueue() {
+  const queues = new Map<string, { tail: Promise<unknown>; latest: number }>()
+  return {
+    run<T>(id: string, call: () => Promise<T>): Promise<{ value: T; isLatest: boolean }> {
+      const q = queues.get(id) ?? { tail: Promise.resolve(), latest: 0 }
+      queues.set(id, q)
+      const seq = ++q.latest
+      const result = q.tail.then(call)
+      q.tail = result.catch(() => undefined)
+      return result.then((value) => ({ value, isLatest: seq === q.latest }))
+    },
+  }
 }
