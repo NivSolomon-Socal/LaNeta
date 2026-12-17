@@ -9,9 +9,10 @@ export default clerkMiddleware(async (auth, req) => {
   if (!isPublicRoute(req)) {
     await auth.protect()
   }
-  // Save affiliate params as 1-year cookies before any page redirect can drop them.
+  // Save affiliate params as 1-year cookies before any page redirect can drop them
+  // (first click wins: a partner already in the request's cookies is kept).
   const res = NextResponse.next()
-  setTrackingCookies(req.nextUrl, res.cookies)
+  setTrackingCookies(req.nextUrl, res.cookies, req.cookies)
   return res
 })
 

@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import {
   TRACKING_COOKIE_MAX_AGE,
+  captureTracking,
   getStoredTrackingParam,
   pickTrackingParams,
+  readStoredTracking,
   readTrackingCookie,
+  resolveTracking,
   setTrackingCookies,
-  storeTrackingParam,
   trackingCookieString,
   withTrackingParams,
+  writeStoredTracking,
 } from "./tracking-params";
 
 const ONE_YEAR = 31_536_000;
@@ -30,6 +33,41 @@ describe("withTrackingParams", () => {
 
   it("encodes values", () => {
     expect(withTrackingParams("/sign-in", { var2: "a b&c" })).toBe("/sign-in?var2=a+b%26c");
+  });
+});
+
+describe("resolveTracking (first click wins, partner kept as one set)", () => {
+  const X = { var1: "partnerX", var2: "click-X", area: "REF-X" };
+
+  it("saves the first link whole", () => {
+    expect(resolveTracking({}, X)).toEqual(X);
+  });
+
+  it("ignores a second full link from another partner", () => {
+    expect(resolveTracking(X, { var1: "partnerY", var2: "click-Y", area: "REF-Y" })).toEqual(X);
+  });
+
+  it("never mixes in pieces of a partial second link", () => {
+    expect(resolveTracking({ var1: "partnerX", var2: "click-X" }, { var1: "partnerY" })).toEqual({ var1: "partnerX", var2: "click-X" });
+    expect(resolveTracking({ var1: "partnerX" }, { var2: "click-Y", area: "REF-Y" })).toEqual({ var1: "partnerX" });
+  });
+
+  it("takes var1 and var2 of the first link together: one it lacks stays empty", () => {
+    expect(resolveTracking({}, { var1: "partnerX" })).toEqual({ var1: "partnerX" });
+  });
+
+  it("fills area from an area-only link only while it's empty", () => {
+    expect(resolveTracking({ var1: "partnerX" }, { area: "REF9" })).toEqual({ var1: "partnerX", area: "REF9" });
+    expect(resolveTracking({ area: "FIRST" }, { area: "SECOND" })).toEqual({ area: "FIRST" });
+  });
+
+  it("keeps an earlier area when the first partner arrives", () => {
+    expect(resolveTracking({ area: "FIRST" }, X)).toEqual({ var1: "partnerX", var2: "click-X", area: "FIRST" });
+  });
+
+  it("changes nothing for a link without tracked params", () => {
+    expect(resolveTracking(X, {})).toEqual(X);
+    expect(resolveTracking({}, {})).toEqual({});
   });
 });
 
@@ -67,6 +105,25 @@ describe("setTrackingCookies (proxy)", () => {
     expect(res.headers.getSetCookie()[0]).not.toContain("Secure");
   });
 
+  it("keeps a partner already in the request's cookies (first click wins)", () => {
+    const req = new NextRequest("https://app.laneta.mx/?var1=partnerY&var2=click-Y");
+    req.cookies.set("laneta_var1", "partnerX");
+    req.cookies.set("laneta_var2", "click-X");
+    const res = NextResponse.next();
+    setTrackingCookies(req.nextUrl, res.cookies, req.cookies);
+    expect(res.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("adds only a missing area next to a stored partner", () => {
+    const req = new NextRequest("https://app.laneta.mx/?area=REF9");
+    req.cookies.set("laneta_var1", "partnerX");
+    const res = NextResponse.next();
+    setTrackingCookies(req.nextUrl, res.cookies, req.cookies);
+    const header = res.headers.getSetCookie();
+    expect(header).toHaveLength(1);
+    expect(header[0]).toContain("laneta_area=REF9");
+  });
+
   it("sets nothing without tracked params", () => {
     const res = NextResponse.next();
     setTrackingCookies(new URL("https://app.laneta.mx/?utm_source=x"), res.cookies);
@@ -93,45 +150,66 @@ describe("cookie string helpers", () => {
 describe("browser storage", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function stubBrowser(opts: { blocked?: boolean; protocol?: string } = {}) {
+  function stubBrowser(opts: { blocked?: boolean } = {}) {
     const store = new Map<string, string>();
     const jar = new Map<string, string>();
     const localStorage = {
       getItem: (k: string) => { if (opts.blocked) throw new Error("blocked"); return store.get(k) ?? null; },
       setItem: (k: string, v: string) => { if (opts.blocked) throw new Error("blocked"); store.set(k, v); },
+      removeItem: (k: string) => { if (opts.blocked) throw new Error("blocked"); store.delete(k); },
     };
     const document = {
       get cookie() { return [...jar].map(([k, v]) => `${k}=${v}`).join("; "); },
-      set cookie(s: string) { const [kv] = s.split(";"); const i = kv.indexOf("="); jar.set(kv.slice(0, i), kv.slice(i + 1)); },
+      set cookie(s: string) {
+        const [kv] = s.split(";"); const i = kv.indexOf("=");
+        if (/Max-Age=0/.test(s)) jar.delete(kv.slice(0, i)); else jar.set(kv.slice(0, i), kv.slice(i + 1));
+      },
     };
-    vi.stubGlobal("window", { localStorage, location: { protocol: opts.protocol ?? "https:" } });
+    vi.stubGlobal("window", { localStorage, location: { protocol: "https:" } });
     vi.stubGlobal("document", document);
-    return { store, jar, document };
+    return { store, jar };
   }
 
-  it("stores in localStorage and a cookie", () => {
+  it("writes the set to localStorage and 1-year cookies, removing values not in it", () => {
     const { store, jar } = stubBrowser();
-    storeTrackingParam("var1", "caliente");
-    expect(store.get("var1")).toBe("caliente");
-    expect(jar.get("laneta_var1")).toBe("caliente");
+    store.set("var2", "old"); jar.set("laneta_var2", "old");
+    writeStoredTracking({ var1: "partnerX", area: "REF9" });
+    expect(Object.fromEntries(store)).toEqual({ var1: "partnerX", area: "REF9" });
+    expect(Object.fromEntries(jar)).toEqual({ laneta_var1: "partnerX", laneta_area: "REF9" });
   });
 
-  it("prefers localStorage, then falls back to the cookie", () => {
+  it("captures the first link and keeps it when a second partner's link arrives", () => {
     const { store, jar } = stubBrowser();
-    jar.set("laneta_var2", "from-cookie");
-    expect(getStoredTrackingParam("var2")).toBe("from-cookie");
-    store.set("var2", "from-storage");
-    expect(getStoredTrackingParam("var2")).toBe("from-storage");
-    expect(getStoredTrackingParam("area")).toBeNull();
+    captureTracking({ var1: "partnerX", var2: "click-X" });
+    expect(captureTracking({ var1: "partnerY", var2: "click-Y" })).toEqual({ var1: "partnerX", var2: "click-X" });
+    expect(store.get("var2")).toBe("click-X");
+    expect(jar.get("laneta_var2")).toBe("click-X");
   });
 
-  it("still works through the cookie when localStorage is blocked", () => {
+  it("takes the partner from one store only, never half from each", () => {
+    const { store, jar } = stubBrowser();
+    store.set("var1", "partnerX");                // from before cookies existed
+    jar.set("laneta_var1", "partnerY"); jar.set("laneta_var2", "click-Y"); // set by the proxy for a later link
+    expect(readStoredTracking()).toEqual({ var1: "partnerX" });
+    expect(getStoredTrackingParam("var2")).toBeNull();
+    captureTracking({ var1: "partnerY", var2: "click-Y" });
+    expect(Object.fromEntries(jar)).toEqual({ laneta_var1: "partnerX" }); // cookies brought in step
+  });
+
+  it("falls back to the cookies when localStorage has no partner", () => {
+    const { jar } = stubBrowser();
+    jar.set("laneta_var1", "partnerX"); jar.set("laneta_var2", "click-X");
+    expect(readStoredTracking()).toEqual({ var1: "partnerX", var2: "click-X" });
+  });
+
+  it("still works through the cookies when localStorage is blocked", () => {
     stubBrowser({ blocked: true });
-    storeTrackingParam("area", "REF9");
-    expect(getStoredTrackingParam("area")).toBe("REF9");
+    captureTracking({ var1: "partnerX", area: "REF9" });
+    expect(readStoredTracking()).toEqual({ var1: "partnerX", area: "REF9" });
   });
 
-  it("returns null on the server", () => {
+  it("returns nothing on the server", () => {
+    expect(readStoredTracking()).toEqual({});
     expect(getStoredTrackingParam("var1")).toBeNull();
   });
 });
