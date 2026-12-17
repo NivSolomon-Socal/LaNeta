@@ -12,7 +12,7 @@ import { BrandSelector } from '@/components/molecules/BrandSelector'
 import { cn } from '@/lib/utils'
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, countryOfTypedNumber, phoneErrorToSpanish, toE164 } from '@/lib/phone'
 import { CountryPhonePicker } from '@/components/molecules/CountryPhonePicker'
-import { SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
+import { EMAIL_ALERTS_DESCRIPTION, SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
 import {
   ONBOARDING_STEPS, isValidBudget, missingSteps, onboardingMode, prefillFromUser, resolveStep, safeNext,
   type OnboardingStep,
@@ -851,7 +851,7 @@ function OnboardingFlow() {
                 {/* Email preferences (always shown; sports needs email alerts on) */}
                 <div className="mt-4 space-y-1">
                     {[
-                      { key: 'alerts', label: 'Alertas por correo', desc: 'Correos de juegos calientes y novedades de La Neta', value: alerts, setter: setAlerts, disabled: false, delay: '0ms' },
+                      { key: 'alerts', label: 'Alertas por correo', desc: EMAIL_ALERTS_DESCRIPTION, value: alerts, setter: setAlerts, disabled: false, delay: '0ms' },
                       { key: 'sportsAlerts', label: 'Alertas deportivas', desc: isSportsAlertsDisabled(alerts) ? SPORTS_ALERTS_NEEDS_EMAIL_HINT : 'Actualizaciones de tus deportes favoritos', value: sportsAlerts, setter: setSportsAlerts, disabled: isSportsAlertsDisabled(alerts), delay: '60ms' },
                       { key: 'weeklyDigest', label: 'Resumen semanal', desc: 'Email con las mejores oportunidades', value: weeklyDigest, setter: setWeeklyDigest, disabled: false, delay: '120ms' },
                       { key: 'promotions', label: 'Promociones', desc: 'Ofertas exclusivas y bonos', value: promotions, setter: setPromotions, disabled: false, delay: '180ms' },

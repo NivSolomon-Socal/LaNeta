@@ -2,7 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
-import { SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
+import { EMAIL_ALERTS_DESCRIPTION, ODDS_ALERTS_DESCRIPTION, SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
@@ -933,13 +933,13 @@ export default function ProfilePage() {
                 checked={oddsAlerts}
                 onChange={handleToggleOddsAlerts}
                 label="Alertas de cuotas"
-                description="Notificaciones de mejores cuotas en tiempo real"
+                description={ODDS_ALERTS_DESCRIPTION}
               />
               <ToggleSwitch
                 checked={alerts}
                 onChange={handleToggleEmailAlerts}
                 label="Alertas por correo"
-                description="Correos de juegos calientes y novedades de La Neta"
+                description={EMAIL_ALERTS_DESCRIPTION}
               />
               <ToggleSwitch
                 checked={sportsAlerts}

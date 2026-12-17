@@ -3,7 +3,7 @@ import { createPrismaClient } from "@laneta/db";
 import { testDatabaseUrl } from "@laneta/db/testing";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createUserFromClerk } from "../users";
-import { checkOddsWatchlist, oddsAlertsEnabled, MARKET_TYPE_BY_SPORT, type OddsNotification, type OddsWatchlistDeps } from "./check";
+import { checkOddsWatchlist, oddsAlertsEnabled, oddsEmailsEnabled, MARKET_TYPE_BY_SPORT, type OddsNotification, type OddsWatchlistDeps } from "./check";
 
 const db = createPrismaClient(testDatabaseUrl());
 const clerkIds: string[] = [];
@@ -189,18 +189,20 @@ describe("checkOddsWatchlist", () => {
     expect(h.mine(h.notifications).map((n) => n.clerkId)).toEqual([on.clerkId]);
   });
 
-  it("alerts (the email-alerts flag) doesn't stop odds alerts; only oddsAlerts does", async () => {
-    const [masterOff, bothOff, subOff, on] = [await newUser({ alerts: false }), await newUser({ alerts: false, oddsAlerts: false }), await newUser({ oddsAlerts: false }), await newUser()];
+  it("oddsAlerts gates the notification; alerts (email) gates only the offline email", async () => {
+    const [emailOff, bothOff, subOff, on] = [await newUser({ alerts: false }), await newUser({ alerts: false, oddsAlerts: false }), await newUser({ oddsAlerts: false }), await newUser()];
     const event = newEvent();
-    for (const user of [masterOff, bothOff, subOff, on]) await watch(user.id, event, "Chivas");
+    for (const user of [emailOff, bothOff, subOff, on]) await watch(user.id, event, "Chivas");
     const odds = new Map<string, Prices>([[event, { Chivas: 2.0 }]]);
     const h = harness(odds);
     await checkOddsWatchlist(h.deps);
     await sleep(5);
     odds.set(event, { Chivas: 2.5 });
     await checkOddsWatchlist(h.deps);
-    expect(h.mine(h.notifications).map((n) => n.clerkId).sort()).toEqual([masterOff.clerkId, on.clerkId].sort());
-    expect(h.emails.filter((e) => [bothOff, subOff].some((u) => u.email === e.email))).toEqual([]);
+    // All four are offline: emailOff still gets the socket notification, but only `on` is emailed.
+    expect(h.mine(h.notifications).map((n) => n.clerkId).sort()).toEqual([emailOff.clerkId, on.clerkId].sort());
+    const mine = h.emails.filter((e) => [emailOff, bothOff, subOff, on].some((u) => u.email === e.email));
+    expect(mine.map((e) => e.email)).toEqual([on.email]);
   });
 
   it("emails offline users once, with all their movements; online users get no email", async () => {
@@ -370,5 +372,18 @@ describe("oddsAlertsEnabled", () => {
     expect(oddsAlertsEnabled(undefined)).toBe(true);
     expect(oddsAlertsEnabled({})).toBe(true);
     expect(oddsAlertsEnabled({ oddsAlerts: null })).toBe(true);
+  });
+});
+
+describe("oddsEmailsEnabled", () => {
+  it("needs oddsAlerts and alerts (email) not to be false", () => {
+    expect(oddsEmailsEnabled({ alerts: true, oddsAlerts: true })).toBe(true);
+    expect(oddsEmailsEnabled({ alerts: false, oddsAlerts: true })).toBe(false);
+    expect(oddsEmailsEnabled({ alerts: true, oddsAlerts: false })).toBe(false);
+  });
+  it("a missing row or value counts as on", () => {
+    expect(oddsEmailsEnabled(null)).toBe(true);
+    expect(oddsEmailsEnabled({})).toBe(true);
+    expect(oddsEmailsEnabled({ alerts: null, oddsAlerts: null })).toBe(true);
   });
 });

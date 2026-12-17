@@ -67,12 +67,20 @@ export interface OddsWatchlistStats {
 }
 
 /**
- * Odds alerts (socket and offline email) depend on `oddsAlerts` only. `alerts` is the email-alerts
- * flag (hot-game emails, campaigns): unsubscribe and the email-suppression jobs turn it off, and
- * that must not stop odds alerts. A missing preferences row or value counts as on (the column defaults).
+ * Whether the user gets odds alerts at all (the socket notification): `oddsAlerts` only.
+ * A missing preferences row or value counts as on (the column defaults).
  */
 export const oddsAlertsEnabled = (preferences: { oddsAlerts?: boolean | null } | null | undefined): boolean =>
   preferences?.oddsAlerts !== false;
+
+/**
+ * Whether an offline user is also emailed their odds movements: `oddsAlerts` and `alerts` (the
+ * email-alerts flag). Unsubscribe (also the one-click header on the odds email) and the
+ * email-suppression jobs turn `alerts` off, so they stop odds emails but not the socket notification.
+ * A missing preferences row or value counts as on (the column defaults).
+ */
+export const oddsEmailsEnabled = (preferences: { alerts?: boolean | null; oddsAlerts?: boolean | null } | null | undefined): boolean =>
+  oddsAlertsEnabled(preferences) && preferences?.alerts !== false;
 
 const price = (selection: OddsSelection | undefined) => Number.parseFloat(selection?.dec_prc ?? "");
 
@@ -98,9 +106,9 @@ async function inParallel<T>(tasks: (() => Promise<T>)[], limit: number): Promis
  * One check of every watched selection:
  * 1. reads watched items whose game hasn't started (5000 at most, soonest first);
  * 2. per event (3 at a time): asks for its odds, stores a snapshot, compares with the previous one;
- * 3. per watched selection (skipping users with `oddsAlerts` off; `alerts` is not checked): notifies when the price moved by
+ * 3. per watched selection (skipping users with `oddsAlerts` off): notifies when the price moved by
  *    0.15 or more, or crossed the user's target price (the target message wins);
- * 4. emails, once per user, the movements of users who were offline;
+ * 4. emails, once per user, the movements of users who were offline and have `alerts` (email) on;
  * 5. deletes snapshots older than 24 h and watched items whose game started over 24 h ago.
  *
  * A failing event (odds fetch, snapshot) is logged and skipped; the rest are still checked.
@@ -180,7 +188,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
               message: `Las cuotas de ${item.selectionName} en ${item.eventName} ${reason}`,
               data: movement,
             });
-            if (!websocket) {
+            if (!websocket && oddsEmailsEnabled(item.user.preferences)) {
               const entry = offline.get(item.user.clerkId) ?? { user: { id: item.user.id, email: item.user.email }, movements: [] };
               entry.movements.push(movement);
               offline.set(item.user.clerkId, entry);
