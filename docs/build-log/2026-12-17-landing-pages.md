@@ -78,7 +78,7 @@ Nav (sign-in, sign-up, section links; a second row of section links on small scr
   - `src/app/page.tsx`: #77 had changed the old `/` redirect to keep the affiliate params. This branch replaces that redirect with the landing page, so the file stays deleted, and its test `page.test.ts` (it tested that redirect) is removed.
   - `src/proxy.ts`: both changes kept. The proxy saves the affiliate cookies on every request, and the signed-in redirect from `/` to `/dashboard` now sets them on the redirect response too, so a signed-in click on an affiliate link is still recorded.
   - Sign-up and sign-in links: no change needed. `useQueryParams`, which `CtaLink` uses, already reads #77's cookie tracking, and the server guard added earlier merged in cleanly.
-  - `docs/build-log/README.md`: both sides added a row; both kept, this step is row 40.
+  - `docs/build-log/README.md`: both sides added a row; both kept, this step is row 41 (`client`'s Remove Clarity row took 40).
 - **Commits:** `cc684c2` Merge client into landing-pages
 - **Tests:** `proxy.test.ts` 5 → 9: stand-in for Clerk now returns the proxy's real responses, plus tests that cookies are set for a signed-out visitor on `/`, also on the signed-in redirect, and that a stored partner is not replaced (first click wins). `page.test.ts` removed (3 tests of a redirect that no longer exists).
 - **Checked:** `tsc --noEmit`, `vitest run` (139), `next build`, and the 59 browser checks plus 2 new ones (affiliate cookies are set; a second partner link is ignored): 61 of 61 pass.
