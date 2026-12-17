@@ -1,0 +1,110 @@
+# Landing pages: marketing home page inside `apps/client`
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only (local, not pushed, no PR) |
+| **Branch** | `landing-pages` |
+| **PR** | none |
+| **Dates** | started 2026-12-17 |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `837659e` landing-pages: marketing home page at / (calculator, how it works, CTAs), signed-in users go to /dashboard |
+| **Tests** | client 54 passed (+10 in `betting-math.test.ts`), `tsc --noEmit` clean, `next build` passes (2026-12-17) |
+| **Depends on** | the player app (`client`, #75) |
+| **Stacked on** | `client` (#75). The user asked for the branch to be cut from `client`; per CLAUDE.md the PR cannot be opened until #75 is merged and `main` is merged in |
+
+## Why
+
+`MIGRATION.md` listed "Landing pages" (`laneta-lp-dev`, 3,406 lines) as `todo`: "route group inside `apps/client`". On `client`, `/` only redirected to `/sign-in`, so a signed-out visitor never saw a marketing page. The user wanted to see what the old landing site is, then have it built on `client`.
+
+## What we verified (2026-12-17)
+
+- `laneta-lp-dev` has one real page (`src/app/page.tsx`, 282 lines) plus Clerk sign-in and sign-up wrappers of about 25 lines each. The rest of the 3,406 lines is components (calculator, testimonials, pricing table, header, footer) and contexts. Checked by reading the repo and running it locally.
+- `client` already has the sign-in and sign-up routes, theme, PostHog, `QueryParamCapture` and `SignupSliderPopup` in the root layout, so none of those are copied.
+- The old site's `Header`, `MobileSidebar` and the `/` redirect logic are not used by its home page (it has its own nav), so they are not copied either.
+
+## Goals
+
+1. `/` shows a marketing page to signed-out visitors, rendered without waiting for Clerk.
+2. Signed-in visitors never see it: `/` redirects to `/dashboard`, keeping the query string.
+3. The CTAs go to `/sign-in` and `/sign-up` on the same site and carry the stored `var1`, `var2` and `area`.
+4. The calculator never shows a result for invalid input.
+5. Nothing on the page states a fact the project cannot back.
+
+## Non-goals
+
+- The old testimonials, tweets, pricing table and stats section. See Calls made by Claude.
+- Copying the old site's own sign-in and sign-up pages, header, theme and PostHog setup.
+- An arbitrage calculator (the old file had an unused mode name for it).
+
+## Anti-goals
+
+- A signed-in user landing on `/` and getting stuck there (checked by the redirect in `proxy.ts`).
+- Losing affiliate attribution on the redirect (the redirect keeps `?var1=&var2=&area=&ph_did=`).
+- A `<button>` inside a link.
+- A result of `Infinity`, `NaN`, 1.00 odds or a probability above 100% on screen (covered by `betting-math.test.ts`).
+
+## Design
+
+### Route
+`src/app/(landing)/page.tsx` is a server component and replaces `src/app/page.tsx` (the redirect). The route group adds no layout, so it uses the root layout. `/` was already public in `proxy.ts`.
+
+### Redirect
+`src/proxy.ts`: for `/`, if Clerk has a `userId`, `NextResponse.redirect` to `/dashboard` on a clone of the request URL, so the query string stays. A user who has not finished onboarding is sent on to `/onboarding` by `UserContext`, as on every other page.
+
+### Page
+Nav (sign-in, sign-up, section links; a second row of section links on small screens), hero, the calculator, three "how it works" steps, a final CTA and `LandingFooter`.
+
+### Calculator
+`src/lib/betting-math.ts` holds the math: `calcSimpleBet` and `calcParlay`. Both return `null` for a stake that is not above 0, odds below 1.01, non-numeric input, fewer than 2 legs, or an overflowing result. `Calculator.tsx` shows "—" for `null`. Labels are tied to their inputs, remove-leg buttons and mode buttons have accessible names.
+
+### CTAs
+`CtaLink` (client component) renders `<Link>` with the plain `href` first, then adds the stored params after mount (`useQueryParams`), and sends `trackCta` on click. `buttonClasses()` in `components/atoms/button-styles.ts` gives a link the look of a `Button`, so a CTA is one `<a>`. `Button.tsx` now uses the same helper, with no visual change.
+
+### Other
+`useQueryParams.appendQueryParams` returns the URL unchanged on the server. The hero ball uses `.spin-slow`, which stops under `prefers-reduced-motion`. The footer lost the dead `/cookies` link and a TikTok icon that pointed to YouTube.
+
+## Calls made by Claude
+
+- Removed every claim that could not be verified (the income promise, "10,000+ usuarios", "$2M+", "4.9/5", "#1", "99.9%"), the testimonials and tweets (invented, stock avatars) and the pricing table (no paid plan exists), and wrote plain hero and step copy from features the app has (2026-12-17). The user asked to fix the review finding; the choice of removing over keeping was Claude's.
+- Redirect for signed-in users done in the proxy, not in the page (2026-12-17).
+- Removed the TikTok icon instead of guessing a profile URL (2026-12-17).
+- Odds minimum 1.01 (2026-12-17).
+
+## Changelog
+
+### 2026-12-17: landing page built on `client`
+- **Why:** the user asked to see the old landing pages, then to build them as a local branch cut from `client`, then to fix a code review's findings (bugs 1-8, then the nested buttons).
+- **Asked by:** the user. Review findings fixed from two `/code-review` runs.
+- **Changed:** `/` goes from a redirect to `/sign-in` to a marketing page; signed-in visitors go to `/dashboard`. Old-site problems fixed on the way: blank page until Clerk loaded, `router.push` back trap, `/cookies` 404, TikTok link to YouTube, calculator accepting bad input, two `<h1>`, `localStorage` read during render, hidden mobile nav, spinning ball ignoring reduced motion, missing Spanish accents, buttons inside links.
+- **Commits:** `837659e` landing-pages: marketing home page at / (calculator, how it works, CTAs), signed-in users go to /dashboard
+- **Files:** `apps/client/src/app/(landing)/page.tsx`, `src/components/landing/{Calculator,CtaLink,LandingFooter}.tsx`, `src/lib/betting-math.ts` (+ test), `src/lib/track.ts`, `src/proxy.ts`, `src/hooks/useQueryParams.ts`, `src/components/atoms/{Button.tsx,button-styles.ts}`, `src/app/globals.css`, `public/football.png`; `src/app/page.tsx` deleted.
+- **Tests:** client 44 → 54 (`betting-math.test.ts`: odds and stake validation, blank and short parlays, overflow).
+- **Checked:** `tsc --noEmit`, `vitest run`, `next build`. Dev server on a spare port returned 200 for `/` and `/sign-up`. The redirect, the page in a browser and the mobile layout were not run.
+
+## Implementation
+
+| Path | Role |
+|---|---|
+| `apps/client/src/app/(landing)/page.tsx` | The marketing page (server component) |
+| `apps/client/src/components/landing/Calculator.tsx` | Simple and combined bet calculator |
+| `apps/client/src/components/landing/CtaLink.tsx` | CTA link with stored params and click tracking |
+| `apps/client/src/components/landing/LandingFooter.tsx` | Footer with social links and legal links |
+| `apps/client/src/components/atoms/button-styles.ts` | `buttonClasses()` shared by `Button` and link CTAs |
+| `apps/client/src/lib/betting-math.ts` | Calculator math, returns `null` on invalid input |
+| `apps/client/src/lib/track.ts` | `trackCta` PostHog event `cta_clicked` |
+| `apps/client/src/proxy.ts` | Redirect signed-in visitors from `/` to `/dashboard` |
+
+- Same stack as `client`: Next 16, React 19, `@clerk/nextjs` 7. The old site was on Next 14 and Clerk 6.
+- Commits, oldest first (`git log --no-merges client..HEAD`): `837659e` 2026-12-17 landing-pages: marketing home page at / (calculator, how it works, CTAs), signed-in users go to /dashboard
+
+## Verification
+
+`tsc --noEmit` clean, `vitest run` 54 passed, `next build` passes (2026-12-17). Not run: the redirect for a signed-in user, the page in a browser, mobile widths.
+
+## Open issues & follow-ups
+
+- Stacked on `client` (#75): no PR until #75 is merged and `main` is merged in (CLAUDE.md, `/pr-check` part D).
+- The home page and its "how it works" copy are new text, written by Claude. The user should read it before a PR.
+- No privacy or cookie page exists for the analytics stack (GTM, Clarity, PostHog). Only terms and privacy pages exist.
+- `docs/architecture/current-architecture.md` and the `MIGRATION.md` row (`todo`) are not updated yet.
+- Not pushed.
