@@ -1,4 +1,6 @@
 import { prisma, type PrismaClient, type WatchlistItem } from "@laneta/db";
+import { DEFAULT_MARKET_TYPE, MARKET_TYPE_BY_SPORT } from "../odds-watchlist/check";
+import type { OddsSelection } from "../odds-watchlist/extract";
 import type { AddWatchlistInput } from "./validation";
 
 /** Most selections one user can watch at a time (laneta-server MAX_WATCHLIST_ITEMS). */
@@ -125,6 +127,57 @@ export async function updateTargetOdds(
     data: { targetOdds },
   });
   return count;
+}
+
+export interface LatestPrice {
+  /** Decimal odds in the newest snapshot, or null when there is none or the selection isn't in it. */
+  currentOdds: number | null;
+  /** When that snapshot was taken (null with no snapshot). */
+  snapshotAt: Date | null;
+}
+
+const priceKey = (eventId: string, selectionName: string) => `${eventId}\u0000${selectionName}`;
+/** The key `getLatestPrices` uses in its map. */
+export const latestPriceKey = priceKey;
+
+/**
+ * The newest price of each watched selection, read from the odds-watchlist job's snapshots
+ * (no feed call). The job snapshots each event's main market for its sport
+ * (MARKET_TYPE_BY_SPORT), so selections of other markets get `currentOdds: null`.
+ * A snapshot taken before the item was created is not used: comparing the starting odds
+ * with a price read before them would show a move that didn't happen since following.
+ * Returns a map keyed by `latestPriceKey(eventId, selectionName)`.
+ */
+export async function getLatestPrices(
+  items: Pick<WatchlistItem, "eventId" | "sportCode" | "selectionName" | "createdAt">[],
+  db: PrismaClient = prisma,
+): Promise<Map<string, LatestPrice>> {
+  const prices = new Map<string, LatestPrice>();
+  if (items.length === 0) return prices;
+
+  const marketTypeByEvent = new Map<string, string>();
+  for (const item of items) {
+    marketTypeByEvent.set(item.eventId, MARKET_TYPE_BY_SPORT[item.sportCode] ?? DEFAULT_MARKET_TYPE);
+  }
+  // Newest snapshot per event and market type; a user watches at most a handful of events.
+  const snapshots = await db.oddsSnapshot.findMany({
+    where: { OR: [...marketTypeByEvent].map(([eventId, marketType]) => ({ eventId, marketType })) },
+    orderBy: { capturedAt: "desc" },
+    distinct: ["eventId", "marketType"],
+  });
+  const newest = new Map(snapshots.map((s) => [s.eventId, s]));
+
+  for (const item of items) {
+    const latest = newest.get(item.eventId);
+    const snapshot = latest && latest.capturedAt >= item.createdAt ? latest : undefined;
+    const selections = Array.isArray(snapshot?.selections) ? (snapshot.selections as unknown as OddsSelection[]) : [];
+    const price = Number.parseFloat(selections.find((s) => s?.name === item.selectionName)?.dec_prc ?? "");
+    prices.set(priceKey(item.eventId, item.selectionName), {
+      currentOdds: Number.isFinite(price) && price > 0 ? price : null,
+      snapshotAt: snapshot?.capturedAt ?? null,
+    });
+  }
+  return prices;
 }
 
 /** Stops watching a selection. Returns how many rows were deleted (0 or 1). */

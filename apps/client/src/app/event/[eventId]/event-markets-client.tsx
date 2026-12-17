@@ -10,6 +10,7 @@ import { getTeamLogo } from '@/utils/teamLogoResolver'
 import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
+import { findMainMarket } from '@/lib/event-markets'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
 
 const MARKETS_PER_PAGE = 10
@@ -280,6 +281,10 @@ export default function EventMarketsClient({
       ? mainMarket.Seln
       : [mainMarket.Seln]
     : []
+  // The market odds alerts watch: the server's main-market rule, shared with core. While
+  // searching the list is filtered, so only a real main-type market counts.
+  const followMarketId =
+    findMainMarket(markets, event.sportCode, { fallback: !initialSearch })?.mkt_id ?? null
 
   const renderSelections = (market: Market, compact?: boolean) => {
     const selections = Array.isArray(market.Seln)
@@ -303,6 +308,8 @@ export default function EventMarketsClient({
           return (
             // WatchButton is a sibling of the selection <button>, not a child:
             // a <button> inside a <button> is invalid HTML and breaks hydration.
+            // It sits bottom right, beside the short centred "87% · 1.15" line, so it
+            // doesn't cover the name or the price (it is always shown on touch screens).
             <div key={selection.seln_id} className="group/sel relative">
               <button
                 onClick={() => handleSelectionClick(market.mkt_id, selection)}
@@ -357,7 +364,9 @@ export default function EventMarketsClient({
                   )}
                 </div>
               </button>
-              <div className="absolute top-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150">
+              {/* Odds alerts match by selection name in the main market only */}
+              {market.mkt_id === followMarketId && (
+              <div className="absolute bottom-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150 [@media(hover:none)]:opacity-100 focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100">
                 <WatchButton
                   eventId={event.ev_id}
                   eventName={event.name}
@@ -368,6 +377,7 @@ export default function EventMarketsClient({
                   size={compact ? 'sm' : 'md'}
                 />
               </div>
+              )}
             </div>
           )
         })}

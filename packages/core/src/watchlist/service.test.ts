@@ -6,7 +6,9 @@ import {
   MAX_WATCHLIST_ITEMS,
   addToWatchlist,
   deleteWatchlistItems,
+  getLatestPrices,
   getWatchlist,
+  latestPriceKey,
   removeFromWatchlist,
   updateTargetOdds,
 } from "./service";
@@ -47,8 +49,11 @@ async function fill(userId: string, count: number) {
   }
 }
 
+const snapshotEventIds: string[] = [];
+
 afterEach(async () => {
   await db.user.deleteMany({ where: { clerkId: { in: clerkIds.splice(0) } } });
+  await db.oddsSnapshot.deleteMany({ where: { eventId: { in: snapshotEventIds.splice(0) } } });
 });
 afterAll(() => db.$disconnect());
 
@@ -213,5 +218,65 @@ describe("updateTargetOdds and removeFromWatchlist", () => {
     expect(await removeFromWatchlist(b.id, "evt-1", "Home", db)).toBe(1);
     expect(await removeFromWatchlist(b.id, "evt-1", "Home", db)).toBe(0);
     expect(await db.watchlistItem.count({ where: { userId: a.id } })).toBe(1);
+  });
+});
+
+describe("getLatestPrices", () => {
+  const snapshot = (eventId: string, marketType: string, capturedAt: Date, selections: { name: string; dec_prc: string }[]) => {
+    snapshotEventIds.push(eventId);
+    return db.oddsSnapshot.create({ data: { eventId, marketType, capturedAt, selections } });
+  };
+  // Followed a day before `now`, so the snapshots below count unless a test says otherwise.
+  const watched = (eventId: string, selectionName: string, sportCode = "FOOT", createdAt = new Date(now.getTime() - 24 * HOUR)) => ({
+    eventId,
+    selectionName,
+    sportCode,
+    createdAt,
+  });
+
+  it("reads each selection's price from the newest snapshot of the sport's main market", async () => {
+    const eventId = `evt-${randomUUID()}`;
+    const older = new Date(now.getTime() - HOUR);
+    await snapshot(eventId, "MRES", older, [{ name: "Home", dec_prc: "1.80" }]);
+    await snapshot(eventId, "MRES", now, [{ name: "Home", dec_prc: "2.10" }, { name: "Draw", dec_prc: "3.40" }]);
+    // Another market type of the same event is not the one alerts watch.
+    await snapshot(eventId, "OU", new Date(now.getTime() + HOUR), [{ name: "Home", dec_prc: "9.00" }]);
+
+    const prices = await getLatestPrices([watched(eventId, "Home"), watched(eventId, "Draw")], db);
+    expect(prices.get(latestPriceKey(eventId, "Home"))).toEqual({ currentOdds: 2.1, snapshotAt: now });
+    expect(prices.get(latestPriceKey(eventId, "Draw"))).toEqual({ currentOdds: 3.4, snapshotAt: now });
+  });
+
+  it("uses the sport's market type (H2HT for basketball)", async () => {
+    const eventId = `evt-${randomUUID()}`;
+    await snapshot(eventId, "H2HT", now, [{ name: "Lakers", dec_prc: "1.50" }]);
+    const prices = await getLatestPrices([watched(eventId, "Lakers", "BASK")], db);
+    expect(prices.get(latestPriceKey(eventId, "Lakers"))?.currentOdds).toBe(1.5);
+  });
+
+  it("null price when there is no snapshot, the selection is missing or its price is unreadable", async () => {
+    const [none, some] = [`evt-${randomUUID()}`, `evt-${randomUUID()}`];
+    await snapshot(some, "MRES", now, [{ name: "Home", dec_prc: "0" }]);
+
+    const prices = await getLatestPrices([watched(none, "Home"), watched(some, "Home"), watched(some, "Over 2.5")], db);
+    expect(prices.get(latestPriceKey(none, "Home"))).toEqual({ currentOdds: null, snapshotAt: null });
+    expect(prices.get(latestPriceKey(some, "Home"))).toEqual({ currentOdds: null, snapshotAt: now });
+    expect(prices.get(latestPriceKey(some, "Over 2.5"))).toEqual({ currentOdds: null, snapshotAt: now });
+  });
+
+  it("a snapshot older than the item doesn't count: no move is shown from before following", async () => {
+    const eventId = `evt-${randomUUID()}`;
+    await snapshot(eventId, "MRES", new Date(now.getTime() - 20 * 60_000), [{ name: "Home", dec_prc: "2.00" }]);
+    const followedAfter = watched(eventId, "Home", "FOOT", new Date(now.getTime() - 5 * 60_000));
+    expect((await getLatestPrices([followedAfter], db)).get(latestPriceKey(eventId, "Home"))).toEqual({
+      currentOdds: null,
+      snapshotAt: null,
+    });
+    const followedBefore = watched(eventId, "Home", "FOOT", new Date(now.getTime() - 30 * 60_000));
+    expect((await getLatestPrices([followedBefore], db)).get(latestPriceKey(eventId, "Home"))?.currentOdds).toBe(2);
+  });
+
+  it("an empty list makes no query", async () => {
+    expect((await getLatestPrices([], db)).size).toBe(0);
   });
 });

@@ -102,10 +102,14 @@ export function EventCard({
   const makeOddsResult = (outcomeId: string, value: number | null) => {
     if (value === null) return null
     const name = outcomeId === 'home' ? market?.outcomes?.home?.name : outcomeId === 'away' ? market?.outcomes?.away?.name : market?.outcomes?.draw?.name
+    const calienteByOutcome: Record<string, number | null> = { home: calienteHome, draw: calienteDraw, away: calienteAway }
     return {
       providerId: selectedProvider,
       odds: { value, isBest: false, movement: 'stable' as const, lastUpdated: new Date() },
       name: name || '',
+      // Following always uses Caliente's real price: other bookmakers' odds here are
+      // generated (getProviderOdds), and alerts compare against Caliente's feed.
+      calienteValue: calienteByOutcome[outcomeId] ?? null,
     }
   }
 
@@ -133,7 +137,8 @@ export function EventCard({
 
   if (variant === 'featured') {
     const eventStartTime = event.startTime instanceof Date ? event.startTime.toISOString() : String(event.startTime)
-    const calienteSportCode = LANETA_TO_CALIENTE[event.sport] || 'FOOT'
+    // No code means a sport the alert job doesn't know: no follow button rather than a wrong market.
+    const calienteSportCode: string | undefined = LANETA_TO_CALIENTE[event.sport]
     const eventFullName = `${event.homeTeam.name} vs ${event.awayTeam.name}`
 
     let watchCellIndex = 0
@@ -145,6 +150,7 @@ export function EventCard({
       watchCellIndex++
       return (
         <div className="relative bg-bg-tertiary rounded-lg xs:rounded-xl p-1.5 xs:p-2 text-center group/cell">
+          {calienteSportCode && oddsData.calienteValue !== null && (
           <div
             {...(isFirst ? { 'data-tour': 'tour-watch-button' } : {})}
             className="absolute top-0.5 right-0.5 z-10"
@@ -155,10 +161,11 @@ export function EventCard({
               eventName={eventFullName}
               sportCode={calienteSportCode}
               selectionName={oddsData.name}
-              currentOdds={oddsData.odds.value}
+              currentOdds={oddsData.calienteValue}
               startTime={eventStartTime}
             />
           </div>
+          )}
           <p className="text-[9px] xs:text-[10px] text-text-tertiary mb-0.5 truncate">{label}</p>
           <div className="flex items-center justify-center gap-0.5 mb-0.5">
             <span className="text-sm xs:text-base md:text-lg font-bold text-text-primary font-mono">

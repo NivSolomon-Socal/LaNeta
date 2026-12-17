@@ -2,15 +2,6 @@
 
 import { cn, formatOdds } from '@/lib/utils'
 import { OddsValue, OddsFormat } from '@/types'
-import { WatchButton } from '@/components/atoms/WatchButton'
-
-interface WatchProps {
-  eventId: string
-  eventName: string
-  sportCode: string
-  selectionName: string
-  startTime: string
-}
 
 interface OddsCellProps {
   odds: OddsValue
@@ -21,7 +12,6 @@ interface OddsCellProps {
   showProbability?: boolean
   onClick?: () => void
   className?: string
-  watchProps?: WatchProps
 }
 
 export function OddsCell({
@@ -33,7 +23,6 @@ export function OddsCell({
   showProbability = false,
   onClick,
   className,
-  watchProps,
 }: OddsCellProps) {
   const probability = odds.value > 0 ? (1 / odds.value) * 100 : 0
   const sizeClasses = {
@@ -87,19 +76,5 @@ export function OddsCell({
     </button>
   )
 
-  if (!watchProps) return cell
-
-  // WatchButton is a sibling of the cell's <button>, not a child:
-  // a <button> inside a <button> is invalid HTML and breaks hydration.
-  return (
-    <div className="group/odds relative inline-block">
-      {cell}
-      <div className="absolute -top-1.5 -left-1.5 z-10 opacity-0 group-hover/odds:opacity-100 transition-opacity duration-150">
-        <WatchButton
-          {...watchProps}
-          currentOdds={odds.value}
-        />
-      </div>
-    </div>
-  )
+  return cell
 }
