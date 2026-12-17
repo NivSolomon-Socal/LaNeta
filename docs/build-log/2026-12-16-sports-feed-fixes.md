@@ -68,6 +68,12 @@ The odds feed's event times can come without a zone ("2026-12-16 02:00:00", UTC)
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (build-log index conflict)
+- **Why:** `client` moved on (#76, #77 and #87 merged into it) and PR #81 conflicted with it in the build-log index. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was `docs/build-log/README.md`, where both sides added rows; all rows are kept and this step's row was renumbered after `client`'s.
+- **Commits:** `8f9e35f` Merge client into this branch.
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client` after the merge.
+
 ### 2026-12-17: checked in the browser against the base branch
 - **Why:** confirm the PR's changes in the running app. **Asked by:** the user ("run the app and check the flows also by yourself").
 - **Changed:** nothing in the code. Steps for testers are in the [PR #81 UI test flows](https://claude.ai/artifact/EfWtia9EMyrbXrQxfefSxE) doc.
