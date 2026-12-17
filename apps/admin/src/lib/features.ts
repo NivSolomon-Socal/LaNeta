@@ -146,7 +146,7 @@ export const FEATURES: Record<FeatureId, Feature> = {
   },
   support: {
     enabled: false,
-    reason: "Not available: support tickets were removed from the new La Neta",
+    reason: "Not available: support tickets were removed from the new La Neta -> soon will replace with Chatbase",
     routes: [
       "support/tickets",
       "support/tickets/[id]",

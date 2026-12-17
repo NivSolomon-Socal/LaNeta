@@ -111,8 +111,6 @@ export default function CommandPalette() {
   const navigate = useCallback((item: (typeof allItems)[0]) => {
     if (item.type === "page") {
       const page = item.data as (typeof pages)[0];
-      // A disabled feature's page stays listed but can't be opened (Enter does nothing).
-      if (!isFeatureEnabled(page.feature)) return;
       setOpen(false);
       router.push(page.href);
     } else {
@@ -160,12 +158,10 @@ export default function CommandPalette() {
                   <button
                     key={page.href}
                     onClick={() => navigate({ type: "page", data: page })}
-                    disabled={!isFeatureEnabled(page.feature)}
                     title={isFeatureEnabled(page.feature) ? undefined : featureReason(page.feature)}
                     className={cn(
                       "w-full flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted transition-colors",
-                      selectedIndex === idx && "bg-muted",
-                      !isFeatureEnabled(page.feature) && "cursor-not-allowed opacity-50 hover:bg-transparent"
+                      selectedIndex === idx && "bg-muted"
                     )}
                   >
                     <Icon className="h-4 w-4 text-muted-foreground" />

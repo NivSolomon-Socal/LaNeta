@@ -48,7 +48,7 @@ describe("disabled pages", () => {
   it.each(disabledPages)("%s %s renders without data, inert, under its reason", async (feature, _path, load) => {
     const { default: Page } = await load();
     const html = renderOff(feature, Page);
-    expect(html).toContain(featureReason(feature).replace(/&/g, "&amp;"));
+    expect(html).toContain(featureReason(feature).replace(/&/g, "&amp;").replace(/>/g, "&gt;"));
     expect(html).toMatch(/<div inert="" aria-disabled="true"/);
     expect(html).toMatch(/<fieldset disabled=""/);
   });
@@ -93,6 +93,14 @@ describe("FeatureLink and FeatureButton", () => {
     );
     expect(html).not.toContain("href=");
     expect(html).toContain('aria-disabled="true"');
+  });
+
+  it("a navigable link to a disabled feature can still be followed", () => {
+    const html = renderToString(
+      <FeatureLink feature="rewards" href="/rewards" navigable>Rewards</FeatureLink>,
+    );
+    expect(html).toContain('href="/rewards"');
+    expect(html).not.toContain('aria-disabled');
   });
 
   it("an enabled feature's link is a normal link", () => {

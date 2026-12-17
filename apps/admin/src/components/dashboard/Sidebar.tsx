@@ -100,6 +100,7 @@ function SidebarContent({
               key={item.name}
               feature={item.feature}
               href={item.href}
+              navigable
               onClick={onNavigate}
               className={cn(
                 "flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-colors",

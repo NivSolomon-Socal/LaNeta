@@ -21,13 +21,18 @@ function ReasonTooltip({ feature, children, side }: { feature: FeatureId; childr
   );
 }
 
-/** A link that, when its feature is off, keeps its look but can't be followed. */
+/**
+ * A link that, when its feature is off, keeps its look but can't be followed.
+ * With `navigable` (the main navigation) it can: the page opens inert, under its
+ * reason (FeatureArea), and the link looks like any other.
+ */
 export function FeatureLink({
   feature,
   href,
   className,
   onClick,
   tooltipSide = "right",
+  navigable = false,
   children,
 }: {
   feature: FeatureId;
@@ -35,8 +40,16 @@ export function FeatureLink({
   className?: string;
   onClick?: () => void;
   tooltipSide?: "top" | "right" | "bottom" | "left";
+  navigable?: boolean;
   children: ReactNode;
 }) {
+  if (navigable && !isFeatureEnabled(feature)) {
+    return (
+      <Link href={href} className={className} title={featureReason(feature)} onClick={onClick}>
+        {children}
+      </Link>
+    );
+  }
   if (isFeatureEnabled(feature)) {
     return (
       <Link href={href} className={className} onClick={onClick}>
