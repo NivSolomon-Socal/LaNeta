@@ -10,6 +10,7 @@ import { getTeamLogo } from '@/utils/teamLogoResolver'
 import { getLeagueImage } from '@/utils/leagueImages'
 import { CommentSection } from '@/components/organisms/comments'
 import { WatchButton } from '@/components/atoms/WatchButton'
+import { findMainMarket } from '@/lib/event-markets'
 import { useTrackingParams } from '@/hooks/useTrackingParams'
 
 const MARKETS_PER_PAGE = 10
@@ -280,6 +281,10 @@ export default function EventMarketsClient({
       ? mainMarket.Seln
       : [mainMarket.Seln]
     : []
+  // The market odds alerts watch: the server's main-market rule, shared with core. While
+  // searching the list is filtered, so only a real main-type market counts.
+  const followMarketId =
+    findMainMarket(markets, event.sportCode, { fallback: !initialSearch })?.mkt_id ?? null
 
   const renderSelections = (market: Market, compact?: boolean) => {
     const selections = Array.isArray(market.Seln)
@@ -359,6 +364,8 @@ export default function EventMarketsClient({
                   )}
                 </div>
               </button>
+              {/* Odds alerts match by selection name in the main market only */}
+              {market.mkt_id === followMarketId && (
               <div className="absolute bottom-1.5 right-1.5 z-10 opacity-0 group-hover/sel:opacity-100 transition-opacity duration-150 [@media(hover:none)]:opacity-100 focus-within:opacity-100 has-[[aria-pressed=true]]:opacity-100">
                 <WatchButton
                   eventId={event.ev_id}
@@ -370,6 +377,7 @@ export default function EventMarketsClient({
                   size={compact ? 'sm' : 'md'}
                 />
               </div>
+              )}
             </div>
           )
         })}
