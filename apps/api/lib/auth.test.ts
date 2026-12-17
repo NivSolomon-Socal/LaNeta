@@ -209,6 +209,74 @@ describe("withAuth", () => {
   });
 });
 
+describe("withAuth onboarding requirement", () => {
+  it("403 'Onboarding incomplete' with every required step while onboarding isn't done", async () => {
+    const user = await createTestUser({ onboarded: false });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      success: false,
+      error: "Onboarding incomplete",
+      missingFields: ["time", "phone", "alerts"],
+    });
+    expect(ok).not.toHaveBeenCalled();
+  });
+
+  it("403 with only 'phone' for an onboarded user without a phone number", async () => {
+    const user = await createTestUser({ phoneNumber: null });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).missingFields).toEqual(["phone"]);
+  });
+
+  it("403 with 'time' and 'alerts' for an onboarded user without a preferences row", async () => {
+    const user = await createTestUser({ preferences: false });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).missingFields).toEqual(["time", "alerts"]);
+  });
+
+  it("passes an incomplete user with allowIncomplete (the routes onboarding needs)", async () => {
+    const user = await createTestUser({ onboarded: false });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok, { allowIncomplete: true })(req(bearer()), routeCtx);
+    expect(res.status).toBe(200);
+    expect(ok).toHaveBeenCalled();
+  });
+
+  it("checks the ban before onboarding", async () => {
+    const user = await createTestUser({ onboarded: false, isBanned: true });
+    signInAs(user.clerkId);
+
+    const res = await withAuth(ok)(req(bearer()), routeCtx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: "Your account has been suspended" });
+  });
+
+  it("doesn't apply to internal API key requests or users without a row yet", async () => {
+    const internal = await withAuth(ok, { allowApiKey: true })(req({ "x-api-key": API_KEY }), routeCtx);
+    expect(internal.status).toBe(200);
+
+    signInAs(newClerkId());
+    const pending = await withAuth(ok, { allowMissingUser: true })(req(bearer()), routeCtx);
+    expect(pending.status).toBe(200);
+  });
+
+  it("withRole lets an admin through without onboarding or a phone number", async () => {
+    const admin = await createTestUser({ role: "admin", onboarded: false });
+    signInAs(admin.clerkId);
+
+    expect((await withRole(["admin"], ok)(req(bearer()), routeCtx)).status).toBe(200);
+  });
+});
+
 describe("withRole", () => {
   it("403 when the role is not allowed", async () => {
     const user = await createTestUser({ role: "user" });
