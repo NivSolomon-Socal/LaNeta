@@ -2,6 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
+import { EMAIL_ALERTS_DESCRIPTION, ODDS_ALERTS_DESCRIPTION, SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
@@ -68,6 +69,7 @@ export default function ProfilePage() {
 
   // Form states
   const [alerts, setAlerts] = useState(false)
+  const [oddsAlerts, setOddsAlerts] = useState(false)
   const [sportsAlerts, setSportsAlerts] = useState(false)
   const [weeklyDigest, setWeeklyDigest] = useState(false)
   const [promotions, setPromotions] = useState(false)
@@ -126,6 +128,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (user) {
       setAlerts(user.alerts ?? false)
+      setOddsAlerts(user.oddsAlerts ?? false)
       setSportsAlerts(user.emailPreferences?.sportsAlerts ?? false)
       setWeeklyDigest(user.emailPreferences?.weeklyDigest ?? false)
       setPromotions(user.emailPreferences?.promotions ?? false)
@@ -141,6 +144,7 @@ export default function ProfilePage() {
 
   const savePreferences = async (updates: {
     alerts?: boolean
+    oddsAlerts?: boolean
     emailPreferences?: { sportsAlerts?: boolean; weeklyDigest?: boolean; promotions?: boolean }
     firstName?: string
     lastName?: string
@@ -251,9 +255,14 @@ export default function ProfilePage() {
     setEditingProviders(false)
   }
 
-  const handleToggleAlerts = async (value: boolean) => {
+  const handleToggleEmailAlerts = async (value: boolean) => {
     setAlerts(value)
     if (!await savePreferences({ alerts: value })) setAlerts(!value)
+  }
+
+  const handleToggleOddsAlerts = async (value: boolean) => {
+    setOddsAlerts(value)
+    if (!await savePreferences({ oddsAlerts: value })) setOddsAlerts(!value)
   }
 
   const handleToggleSportsAlerts = async (value: boolean) => {
@@ -322,14 +331,16 @@ export default function ProfilePage() {
     checked,
     onChange,
     label,
-    description
+    description,
+    disabled = false
   }: {
     checked: boolean
     onChange: (value: boolean) => void
     label: string
     description?: string
+    disabled?: boolean
   }) => (
-    <div className="flex items-center justify-between gap-3 py-3 xs:py-4">
+    <div className={cn("flex items-center justify-between gap-3 py-3 xs:py-4", disabled && "opacity-50")}>
       <div className="flex-1 min-w-0">
         <div className="text-xs xs:text-sm font-semibold text-text-primary">
           {label}
@@ -345,10 +356,13 @@ export default function ProfilePage() {
         role="switch"
         aria-checked={checked}
         aria-label={label}
+        aria-disabled={disabled}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         style={{ width: 44, height: 24, minWidth: 44, minHeight: 24, borderRadius: 9999 }}
         className={cn(
           "relative shrink-0 transition-all duration-200",
+          disabled && "cursor-not-allowed",
           "focus:outline-none focus:ring-2 focus:ring-accent-primary focus:ring-offset-2 focus:ring-offset-bg-primary",
           checked
             ? "bg-accent-primary"
@@ -916,16 +930,23 @@ export default function ProfilePage() {
           <div className="bg-bg-secondary rounded-2xl border border-border overflow-hidden">
             <div className="px-4 divide-y divide-border">
               <ToggleSwitch
-                checked={alerts}
-                onChange={handleToggleAlerts}
+                checked={oddsAlerts}
+                onChange={handleToggleOddsAlerts}
                 label="Alertas de cuotas"
-                description="Notificaciones de mejores cuotas en tiempo real"
+                description={ODDS_ALERTS_DESCRIPTION}
+              />
+              <ToggleSwitch
+                checked={alerts}
+                onChange={handleToggleEmailAlerts}
+                label="Alertas por correo"
+                description={EMAIL_ALERTS_DESCRIPTION}
               />
               <ToggleSwitch
                 checked={sportsAlerts}
                 onChange={handleToggleSportsAlerts}
                 label="Alertas deportivas"
-                description="Actualizaciones de tus deportes favoritos"
+                description={isSportsAlertsDisabled(alerts) ? SPORTS_ALERTS_NEEDS_EMAIL_HINT : 'Actualizaciones de tus deportes favoritos'}
+                disabled={isSportsAlertsDisabled(alerts)}
               />
               <ToggleSwitch
                 checked={weeklyDigest}

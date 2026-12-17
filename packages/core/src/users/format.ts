@@ -20,6 +20,7 @@ export function formatUserResponse(user: AuthUser) {
     amountToBet: prefs?.amountToBet ?? DEFAULT_AMOUNT_TO_BET,
     timeToSpendMinutes: prefs?.timeToSpendMinutes ?? 60,
     alerts: prefs?.alerts ?? true,
+    oddsAlerts: prefs?.oddsAlerts ?? true,
     existingAccounts: prefs?.existingAccounts ?? [],
     emailPreferences: {
       sportsAlerts: prefs?.sportsAlerts ?? true,

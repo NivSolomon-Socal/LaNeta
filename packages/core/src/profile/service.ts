@@ -43,6 +43,7 @@ export async function updateProfile(
     ...(input.amountToBet !== undefined && { amountToBet: input.amountToBet }),
     ...(input.timeToSpendMinutes !== undefined && { timeToSpendMinutes: input.timeToSpendMinutes }),
     ...(input.alerts !== undefined && { alerts: input.alerts }),
+    ...(input.oddsAlerts !== undefined && { oddsAlerts: input.oddsAlerts }),
     ...(email.sportsAlerts !== undefined && { sportsAlerts: email.sportsAlerts }),
     ...(email.weeklyDigest !== undefined && { weeklyDigest: email.weeklyDigest }),
     ...(email.promotions !== undefined && { promotions: email.promotions }),

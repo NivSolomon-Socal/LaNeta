@@ -12,6 +12,7 @@ import { BrandSelector } from '@/components/molecules/BrandSelector'
 import { cn } from '@/lib/utils'
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, countryOfTypedNumber, phoneErrorToSpanish, toE164 } from '@/lib/phone'
 import { CountryPhonePicker } from '@/components/molecules/CountryPhonePicker'
+import { EMAIL_ALERTS_DESCRIPTION, SPORTS_ALERTS_NEEDS_EMAIL_HINT, isSportsAlertsDisabled } from '@/lib/alert-preferences'
 import {
   ONBOARDING_STEPS, isValidBudget, missingSteps, onboardingMode, prefillFromUser, resolveStep, safeNext,
   type OnboardingStep,
@@ -92,6 +93,7 @@ function OnboardingFlow() {
   const [amountToBet, setAmountToBet] = useState('')
   const [customAmount, setCustomAmount] = useState(false)
   const [timeToSpend, setTimeToSpend] = useState('3 hours')
+  const [oddsAlerts, setOddsAlerts] = useState(true)
   const [alerts, setAlerts] = useState(true)
   const [sportsAlerts, setSportsAlerts] = useState(true)
   const [weeklyDigest, setWeeklyDigest] = useState(true)
@@ -138,6 +140,7 @@ function OnboardingFlow() {
       setCustomAmount(p.customAmount)
       setExistingAccounts(p.existingAccounts)
       setTimeToSpend(p.timeToSpend)
+      setOddsAlerts(p.oddsAlerts)
       setAlerts(p.alerts)
       setSportsAlerts(p.sportsAlerts)
       setWeeklyDigest(p.weeklyDigest)
@@ -293,6 +296,7 @@ function OnboardingFlow() {
             timeToSpendMinutes,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             coordinates,
+            oddsAlerts,
             alerts,
             existingAccounts,
             phoneNumber: phoneE164,
@@ -304,14 +308,14 @@ function OnboardingFlow() {
         const fields: Partial<Record<OnboardingStep, Record<string, unknown>>> = {
           time: { timeToSpendMinutes },
           phone: { phoneNumber: phoneE164, phoneCountry },
-          alerts: { alerts, emailPreferences },
+          alerts: { oddsAlerts, alerts, emailPreferences },
         }
         request = { method: 'PATCH', url: '/api/user/me', body: fields[stepId] ?? {} }
       } else {
         request = {
           method: 'PATCH',
           url: '/api/user/me',
-          body: { amountToBet: amount, timeToSpendMinutes, alerts, existingAccounts, phoneNumber: phoneE164, phoneCountry, emailPreferences },
+          body: { amountToBet: amount, timeToSpendMinutes, oddsAlerts, alerts, existingAccounts, phoneNumber: phoneE164, phoneCountry, emailPreferences },
         }
       }
 
@@ -804,8 +808,8 @@ function OnboardingFlow() {
                 <button
                   type="button"
                   onClick={() => {
-                    const next = !alerts
-                    setAlerts(next)
+                    const next = !oddsAlerts
+                    setOddsAlerts(next)
                     if (next) {
                       setBellShake(true)
                       setTimeout(() => setBellShake(false), 500)
@@ -813,50 +817,57 @@ function OnboardingFlow() {
                   }}
                   className={cn(
                     'w-full p-6 rounded-xl border transition-all duration-300 text-left active:scale-[0.98]',
-                    alerts
+                    oddsAlerts
                       ? 'bg-[#2DD4A0]/[0.08] border-[#2DD4A0]/30 shadow-[0_0_30px_rgba(45,212,160,0.15)]'
                       : 'bg-white/[0.03] border-white/[0.08]'
                   )}
                 >
                   <div className="flex items-center justify-between mb-4">
-                    <span>{alerts ? <CheckCircle className="w-6 h-6 text-emerald-400" /> : <BellOff className="w-6 h-6 text-zinc-500" />}</span>
+                    <span>{oddsAlerts ? <CheckCircle className="w-6 h-6 text-emerald-400" /> : <BellOff className="w-6 h-6 text-zinc-500" />}</span>
                     <div
                       className={cn(
                         'relative w-14 h-8 rounded-full transition-all duration-300',
-                        alerts ? 'bg-[#2DD4A0] shadow-[0_0_20px_rgba(45,212,160,0.4)]' : 'bg-white/10'
+                        oddsAlerts ? 'bg-[#2DD4A0] shadow-[0_0_20px_rgba(45,212,160,0.4)]' : 'bg-white/10'
                       )}
                     >
                       <span
                         className={cn(
                           'absolute top-1 left-1 w-6 h-6 rounded-full bg-white transition-transform duration-300 shadow-lg',
-                          alerts && 'translate-x-6'
+                          oddsAlerts && 'translate-x-6'
                         )}
                       />
                     </div>
                   </div>
                   <div className="text-lg font-bold text-white mb-1">
-                    {alerts ? 'Alertas activadas' : 'Alertas desactivadas'}
+                    {oddsAlerts ? 'Alertas de cuotas activadas' : 'Alertas de cuotas desactivadas'}
                   </div>
-                  <p className={cn('text-sm transition-colors', alerts ? 'text-[#2DD4A0]/70' : 'text-[#52525B]')}>
-                    {alerts
+                  <p className={cn('text-sm transition-colors', oddsAlerts ? 'text-[#2DD4A0]/70' : 'text-[#52525B]')}>
+                    {oddsAlerts
                       ? 'Recibirás notificaciones de las mejores cuotas en tiempo real'
-                      : 'No recibirás notificaciones. Puedes activarlas después.'}
+                      : 'No recibirás alertas de cuotas. Puedes activarlas después.'}
                   </p>
                 </button>
 
-                {/* Sub-toggles with stagger */}
-                {alerts && (
-                  <div className="mt-4 space-y-1">
+                {/* Email preferences (always shown; sports needs email alerts on) */}
+                <div className="mt-4 space-y-1">
                     {[
-                      { key: 'sportsAlerts', label: 'Alertas deportivas', desc: 'Actualizaciones de tus deportes favoritos', value: sportsAlerts, setter: setSportsAlerts, delay: '0ms' },
-                      { key: 'weeklyDigest', label: 'Resumen semanal', desc: 'Email con las mejores oportunidades', value: weeklyDigest, setter: setWeeklyDigest, delay: '80ms' },
-                      { key: 'promotions', label: 'Promociones', desc: 'Ofertas exclusivas y bonos', value: promotions, setter: setPromotions, delay: '160ms' },
+                      { key: 'alerts', label: 'Alertas por correo', desc: EMAIL_ALERTS_DESCRIPTION, value: alerts, setter: setAlerts, disabled: false, delay: '0ms' },
+                      { key: 'sportsAlerts', label: 'Alertas deportivas', desc: isSportsAlertsDisabled(alerts) ? SPORTS_ALERTS_NEEDS_EMAIL_HINT : 'Actualizaciones de tus deportes favoritos', value: sportsAlerts, setter: setSportsAlerts, disabled: isSportsAlertsDisabled(alerts), delay: '60ms' },
+                      { key: 'weeklyDigest', label: 'Resumen semanal', desc: 'Email con las mejores oportunidades', value: weeklyDigest, setter: setWeeklyDigest, disabled: false, delay: '120ms' },
+                      { key: 'promotions', label: 'Promociones', desc: 'Ofertas exclusivas y bonos', value: promotions, setter: setPromotions, disabled: false, delay: '180ms' },
                     ].map((pref) => (
                       <button
                         key={pref.key}
                         type="button"
+                        role="switch"
+                        aria-checked={pref.value}
+                        disabled={pref.disabled}
+                        aria-disabled={pref.disabled}
                         onClick={() => pref.setter(!pref.value)}
-                        className="w-full flex items-center justify-between py-3 px-1 text-left animate-slide-up active:scale-[0.98]"
+                        className={cn(
+                          'w-full flex items-center justify-between py-3 px-1 text-left animate-slide-up active:scale-[0.98]',
+                          pref.disabled && 'opacity-50 cursor-not-allowed active:scale-100'
+                        )}
                         style={{ animationDelay: pref.delay }}
                       >
                         <div className="flex-1">
@@ -878,8 +889,7 @@ function OnboardingFlow() {
                         </div>
                       </button>
                     ))}
-                  </div>
-                )}
+                </div>
 
                 {errors.length > 0 && (
                   <div className="mt-4 p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-xl">

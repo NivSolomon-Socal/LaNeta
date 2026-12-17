@@ -64,6 +64,7 @@ describe("completeOnboarding", () => {
       timeToSpendMinutes: 120,
       alerts: false,
       existingAccounts: ["caliente", "codere"],
+      oddsAlerts: true, // not sent → unchanged default
       sportsAlerts: true, // not sent → unchanged default
       weeklyDigest: true,
       promotions: false,
@@ -71,6 +72,14 @@ describe("completeOnboarding", () => {
 
     const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(row.onboardingCompletedAt).toBeInstanceOf(Date);
+  });
+
+  it("saves oddsAlerts separately from alerts (the email flag)", async () => {
+    const [oddsOff, emailOff] = [await newUser(), await newUser()];
+    const a = await completeOnboarding(oddsOff.id, { ...input, alerts: true, oddsAlerts: false }, db);
+    const b = await completeOnboarding(emailOff.id, { ...input, alerts: false, oddsAlerts: true }, db);
+    expect(a.status === "completed" && a.user.preferences).toMatchObject({ alerts: true, oddsAlerts: false });
+    expect(b.status === "completed" && b.user.preferences).toMatchObject({ alerts: false, oddsAlerts: true });
   });
 
   it("keeps the default time zone when none is sent", async () => {

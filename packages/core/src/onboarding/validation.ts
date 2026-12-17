@@ -25,7 +25,10 @@ const onboardingSchema = z.object(
       .nullish()
       .transform((amount) => amount ?? DEFAULT_AMOUNT_TO_BET),
     timeToSpendMinutes: timeToSpendMinutesField("required"),
+    // Email-alerts flag (hot-game emails, campaigns).
     alerts: booleanField("alerts", "required"),
+    // Odds alerts (watchlist movements). Optional: a client that doesn't send it keeps the default (on).
+    oddsAlerts: booleanField("oddsAlerts", "optional").optional(),
     // Lenient like laneta-server's onboarding: the client sends whatever the browser
     // reports, which can be unusable (e.g. "Etc/Unknown"). Such a value is dropped,
     // so the stored time zone stays as it is, instead of failing onboarding.

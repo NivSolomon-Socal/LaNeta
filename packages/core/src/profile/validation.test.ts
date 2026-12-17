@@ -18,6 +18,10 @@ describe("validateProfileUpdate", () => {
     expect(validateProfileUpdate({ alerts: false })).toEqual({ ok: true, data: { alerts: false } });
   });
 
+  it("accepts oddsAlerts on its own", () => {
+    expect(validateProfileUpdate({ oddsAlerts: false })).toEqual({ ok: true, data: { oddsAlerts: false } });
+  });
+
   it("accepts and normalizes every field", () => {
     const r = validateProfileUpdate({
       firstName: "  Lu ",
@@ -88,6 +92,7 @@ describe("validateProfileUpdate", () => {
     [{ timeToSpendMinutes: 90.5 }, "timeToSpendMinutes must be a whole number of minutes"],
     [{ timeToSpendMinutes: 1441 }, "timeToSpendMinutes must be at most 1440 (24 hours)"],
     [{ alerts: "yes" }, "alerts must be a boolean"],
+    [{ oddsAlerts: "yes" }, "oddsAlerts must be a boolean"],
     [{ emailPreferences: { weeklyDigest: 1 } }, "weeklyDigest must be a boolean"],
     [{ existingAccounts: ["fakebook"] }, expect.stringMatching(/^existingAccounts must contain valid brand names/)],
   ])("rejects %j", (body, message) => {

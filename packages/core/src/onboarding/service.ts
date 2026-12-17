@@ -42,6 +42,7 @@ export async function completeOnboarding(
       amountToBet: input.amountToBet,
       timeToSpendMinutes: input.timeToSpendMinutes,
       alerts: input.alerts,
+      ...(input.oddsAlerts !== undefined && { oddsAlerts: input.oddsAlerts }),
       ...(input.existingAccounts && { existingAccounts: [...input.existingAccounts] }),
       ...(prefs.sportsAlerts !== undefined && { sportsAlerts: prefs.sportsAlerts }),
       ...(prefs.weeklyDigest !== undefined && { weeklyDigest: prefs.weeklyDigest }),

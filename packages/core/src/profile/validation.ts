@@ -62,6 +62,7 @@ const profileObject = z.object(
     amountToBet: amountToBetField("optional").optional(),
     timeToSpendMinutes: timeToSpendMinutesField("optional").optional(),
     alerts: booleanField("alerts", "optional").optional(),
+    oddsAlerts: booleanField("oddsAlerts", "optional").optional(),
     emailPreferences: lenientEmailPreferencesField().optional(),
   },
   { error: "Request body must be a JSON object" },

@@ -66,6 +66,22 @@ export interface OddsWatchlistStats {
   durationMs: number;
 }
 
+/**
+ * Whether the user gets odds alerts at all (the socket notification): `oddsAlerts` only.
+ * A missing preferences row or value counts as on (the column defaults).
+ */
+export const oddsAlertsEnabled = (preferences: { oddsAlerts?: boolean | null } | null | undefined): boolean =>
+  preferences?.oddsAlerts !== false;
+
+/**
+ * Whether an offline user is also emailed their odds movements: `oddsAlerts` and `alerts` (the
+ * email-alerts flag). Unsubscribe (also the one-click header on the odds email) and the
+ * email-suppression jobs turn `alerts` off, so they stop odds emails but not the socket notification.
+ * A missing preferences row or value counts as on (the column defaults).
+ */
+export const oddsEmailsEnabled = (preferences: { alerts?: boolean | null; oddsAlerts?: boolean | null } | null | undefined): boolean =>
+  oddsAlertsEnabled(preferences) && preferences?.alerts !== false;
+
 const price = (selection: OddsSelection | undefined) => Number.parseFloat(selection?.dec_prc ?? "");
 
 /** Spanish wording of laneta-server's notification, e.g. "subieron de 1.80 a 2.10 (+16.7%)". */
@@ -92,7 +108,7 @@ async function inParallel<T>(tasks: (() => Promise<T>)[], limit: number): Promis
  * 2. per event (3 at a time): asks for its odds, stores a snapshot, compares with the previous one;
  * 3. per watched selection (skipping users with `oddsAlerts` off): notifies when the price moved by
  *    0.15 or more, or crossed the user's target price (the target message wins);
- * 4. emails, once per user, the movements of users who were offline;
+ * 4. emails, once per user, the movements of users who were offline and have `alerts` (email) on;
  * 5. deletes snapshots older than 24 h and watched items whose game started over 24 h ago.
  *
  * A failing event (odds fetch, snapshot) is logged and skipped; the rest are still checked.
@@ -142,7 +158,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
           const previous = previousSnapshot.selections as unknown as OddsSelection[];
 
           for (const item of watched) {
-            if (item.user.preferences?.oddsAlerts === false) continue;
+            if (!oddsAlertsEnabled(item.user.preferences)) continue;
             const currentPrice = price(current.find((s) => s.name === item.selectionName));
             const previousPrice = price(previous.find((s) => s.name === item.selectionName));
             if (!currentPrice || !previousPrice || currentPrice === previousPrice) continue;
@@ -172,7 +188,7 @@ export async function checkOddsWatchlist(deps: OddsWatchlistDeps): Promise<OddsW
               message: `Las cuotas de ${item.selectionName} en ${item.eventName} ${reason}`,
               data: movement,
             });
-            if (!websocket) {
+            if (!websocket && oddsEmailsEnabled(item.user.preferences)) {
               const entry = offline.get(item.user.clerkId) ?? { user: { id: item.user.id, email: item.user.email }, movements: [] };
               entry.movements.push(movement);
               offline.set(item.user.clerkId, entry);

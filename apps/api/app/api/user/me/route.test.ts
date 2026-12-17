@@ -359,6 +359,15 @@ describe("PATCH /api/user/me", () => {
     expect((await res.json()).user).toMatchObject({ firstName: "Lu", lastName: "Diaz", alerts: false });
   });
 
+  it("saves oddsAlerts and returns it", async () => {
+    const user = await createTestUser();
+    signInAs(user.clerkId);
+
+    const res = await PATCH(patchRequest({ oddsAlerts: false }), routeCtx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).user).toMatchObject({ oddsAlerts: false, alerts: true });
+  });
+
   it("calls Clerk before opening the transaction, so no row lock is held during the call", async () => {
     const user = await createTestUser();
     signInAs(user.clerkId);
