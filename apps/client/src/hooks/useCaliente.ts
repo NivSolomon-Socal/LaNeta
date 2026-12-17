@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import type { Event, SportType } from '@/types'
 import {
   fetchEventsForSport,
@@ -9,6 +9,7 @@ import {
   fetchOddsForEvent,
   LANETA_TO_CALIENTE,
 } from '@/services/caliente'
+import { createLatestGuard } from '@/lib/latest-request'
 import type { CalienteMarket } from '@/types/caliente'
 
 interface UseCalienteEventsResult {
@@ -32,8 +33,10 @@ export function useCalienteEvents(sport: SportType | null, includeOdds: boolean 
   const [events, setEvents] = useState<Event[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const guardRef = useRef(createLatestGuard())
 
   const fetchData = useCallback(async () => {
+    const isCurrent = guardRef.current.start()
     if (!sport) {
       setEvents([])
       setLoading(false)
@@ -47,17 +50,21 @@ export function useCalienteEvents(sport: SportType | null, includeOdds: boolean 
       const data = includeOdds
         ? await fetchEventsWithOdds(sport)
         : await fetchEventsForSport(sport)
+      if (!isCurrent()) return
       setEvents(data)
     } catch (err) {
+      if (!isCurrent()) return
       setError(err instanceof Error ? err.message : 'Failed to fetch events')
       setEvents([])
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [sport, includeOdds])
 
   useEffect(() => {
     fetchData()
+    const guard = guardRef.current
+    return () => guard.cancel()
   }, [fetchData])
 
   return { events, loading, error, refetch: fetchData }
@@ -70,24 +77,30 @@ export function useTopEvents(days: number = 7): UseCalienteEventsResult {
   const [events, setEvents] = useState<Event[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const guardRef = useRef(createLatestGuard())
 
   const fetchData = useCallback(async () => {
+    const isCurrent = guardRef.current.start()
     setLoading(true)
     setError(null)
 
     try {
       const data = await fetchTopEvents(days)
+      if (!isCurrent()) return
       setEvents(data)
     } catch (err) {
+      if (!isCurrent()) return
       setError(err instanceof Error ? err.message : 'Failed to fetch top events')
       setEvents([])
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [days])
 
   useEffect(() => {
     fetchData()
+    const guard = guardRef.current
+    return () => guard.cancel()
   }, [fetchData])
 
   return { events, loading, error, refetch: fetchData }
@@ -103,10 +116,14 @@ export function useEventOdds(
   const [markets, setMarkets] = useState<CalienteMarket[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const guardRef = useRef(createLatestGuard())
 
   const fetchData = useCallback(async () => {
+    const isCurrent = guardRef.current.start()
     if (!eventId) {
       setMarkets([])
+      setError(null)
+      setLoading(false)
       return
     }
 
@@ -115,17 +132,21 @@ export function useEventOdds(
 
     try {
       const data = await fetchOddsForEvent(eventId, mktSort)
+      if (!isCurrent()) return
       setMarkets(data || [])
     } catch (err) {
+      if (!isCurrent()) return
       setError(err instanceof Error ? err.message : 'Failed to fetch odds')
       setMarkets([])
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [eventId, mktSort])
 
   useEffect(() => {
     fetchData()
+    const guard = guardRef.current
+    return () => guard.cancel()
   }, [fetchData])
 
   return { markets, loading, error, refetch: fetchData }
@@ -175,9 +196,11 @@ export function useAllSportsEventsWithOdds(): UseCalienteEventsResult {
   const [events, setEvents] = useState<Event[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const hasLoadedRef = useRef(false)
 
   const fetchData = useCallback(async () => {
-    setLoading(true)
+    // Loading state only on the first load; background refreshes keep the cards in place
+    if (!hasLoadedRef.current) setLoading(true)
     setError(null)
 
     try {
@@ -189,6 +212,7 @@ export function useAllSportsEventsWithOdds(): UseCalienteEventsResult {
         .filter((r): r is PromiseFulfilledResult<Event[]> => r.status === 'fulfilled')
         .flatMap((r) => r.value)
       setEvents(allEvents)
+      hasLoadedRef.current = true
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch events')
       setEvents([])
