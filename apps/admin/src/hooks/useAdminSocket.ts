@@ -6,7 +6,8 @@ import { initSocket, disconnectSocket, getSocket } from "@/lib/socket";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-export function useAdminSocket() {
+/** Pass `enabled: false` until the user is a verified admin, so no socket is opened for anyone else. */
+export function useAdminSocket(enabled = true) {
   const { getToken } = useAuth();
   const { user } = useUser();
   const [isConnected, setIsConnected] = useState(false);
@@ -16,7 +17,7 @@ export function useAdminSocket() {
     let mounted = true;
 
     const connect = async () => {
-      if (!user?.id || !mounted) return;
+      if (!enabled || !user?.id || !mounted) return;
 
       const socket = initSocket(() => getToken(), user.id);
 
@@ -129,8 +130,9 @@ export function useAdminSocket() {
     return () => {
       mounted = false;
       disconnectSocket();
+      setIsConnected(false);
     };
-  }, [getToken, user?.id, queryClient]);
+  }, [enabled, getToken, user?.id, queryClient]);
 
   return { isConnected, getSocket };
 }

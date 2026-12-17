@@ -46,6 +46,7 @@ import {
   Copy,
 } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import { formatRelativeTime } from "@/lib/utils";
 import type {
   RewardTask,
@@ -116,7 +117,7 @@ function TasksTab() {
       toast.success("Task updated");
       setEditingTask(null);
     },
-    onError: () => toast.error("Failed to update task"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update task")),
   });
 
   const toggleActive = (task: RewardTask) => {
@@ -250,7 +251,7 @@ function StationsTab() {
       setShowCreate(false);
       setForm({ name: "", pointsRequired: "", prizeName: "", description: "" });
     },
-    onError: () => toast.error("Failed to create station"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to create station")),
   });
 
   const updateMutation = useMutation({
@@ -263,7 +264,7 @@ function StationsTab() {
       toast.success("Station updated");
       setEditStation(null);
     },
-    onError: () => toast.error("Failed to update station"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update station")),
   });
 
   const deleteMutation = useMutation({
@@ -789,7 +790,7 @@ function SocialClaimsTab() {
       queryClient.invalidateQueries({ queryKey: ["reward-stats"] });
       toast.success(variables.status === "verified" ? "Approved & points awarded" : "Rejected");
     },
-    onError: () => toast.error("Failed to review"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to review")),
   });
 
   if (isLoading) return <Skeleton className="h-64 w-full" />;

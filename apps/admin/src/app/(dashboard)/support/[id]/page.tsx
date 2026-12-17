@@ -19,6 +19,7 @@ import {
 import { ArrowLeft, Send, User, Shield, Clock, Mail, MessageSquare, ExternalLink, CircleDot } from "lucide-react";
 import { formatDate, formatRelativeTime } from "@/lib/utils";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import { cn } from "@/lib/utils";
 import type { SupportTicketDetail, SupportMessage } from "@/types";
 
@@ -60,7 +61,7 @@ export default function TicketDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["support-ticket", id] });
       queryClient.invalidateQueries({ queryKey: ["support-tickets"] });
     },
-    onError: () => toast.error("Failed to send reply"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to send reply")),
   });
 
   const statusMutation = useMutation({
@@ -73,7 +74,7 @@ export default function TicketDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["support-tickets"] });
       toast.success("Status updated");
     },
-    onError: () => toast.error("Failed to update status"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update status")),
   });
 
   if (isLoading) {

@@ -45,7 +45,6 @@ export default function CommandPalette() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const router = useRouter();
   const { getToken } = useAuth();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Cmd+K listener
@@ -60,23 +59,28 @@ export default function CommandPalette() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Search users on query change (debounced)
+  // Search users on query change (debounced). The cleanup drops the pending timer
+  // and marks an in-flight request stale, so an older query can't overwrite the list.
   useEffect(() => {
     if (query.length < 2) {
       setUsers([]);
       return;
     }
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(async () => {
+    let stale = false;
+    const timer = setTimeout(async () => {
       try {
         const token = await getToken();
-        if (!token) return;
+        if (!token || stale) return;
         const res = await adminApi.search(token, query);
-        setUsers(res.data.users || []);
+        if (!stale) setUsers(res.data.users || []);
       } catch {
-        setUsers([]);
+        if (!stale) setUsers([]);
       }
     }, 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [query, getToken]);
 
   // Reset state on open/close

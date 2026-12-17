@@ -18,6 +18,7 @@ import {
 import { ChevronLeft, ChevronRight, RefreshCw, UserX, Search } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import type { SegmentCounts, User, Segment } from "@/types";
 
@@ -121,7 +122,7 @@ export default function SegmentsPage() {
       return adminApi.triggerReEngagement(token!);
     },
     onSuccess: () => toast.success("Re-engagement triggered for cooling users"),
-    onError: () => toast.error("Failed to trigger re-engagement"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to trigger re-engagement")),
   });
 
   const suppressMutation = useMutation({
@@ -130,7 +131,7 @@ export default function SegmentsPage() {
       return adminApi.triggerSuppression(token!);
     },
     onSuccess: (res) => toast.success(`${res.data.suppressed || 0} dead users suppressed`),
-    onError: () => toast.error("Failed to trigger suppression"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to trigger suppression")),
   });
 
   if (isLoading) {

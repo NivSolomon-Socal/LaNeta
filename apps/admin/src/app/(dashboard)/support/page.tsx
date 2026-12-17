@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/table";
 import { Search, ChevronLeft, ChevronRight, Inbox, MessageCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import { formatRelativeTime } from "@/lib/utils";
 import type { SupportTicket } from "@/types";
 
@@ -80,7 +81,7 @@ export default function SupportPage() {
       queryClient.invalidateQueries({ queryKey: ["support-tickets"] });
       router.push(`/support/${res.data.id}`);
     },
-    onError: () => toast.error("Failed to create ticket"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to create ticket")),
   });
 
   return (

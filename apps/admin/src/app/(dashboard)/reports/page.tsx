@@ -20,6 +20,7 @@ import {
 import { FileBarChart, TrendingUp, Mail, Users, ChevronLeft, ChevronRight, Wrench } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import type { Report, ReportType } from "@/types";
 
 const REPORT_TYPES: { value: ReportType; label: string; icon: typeof FileBarChart; desc: string }[] = [
@@ -67,7 +68,7 @@ export default function ReportsPage() {
       queryClient.invalidateQueries({ queryKey: ["reports"] });
       router.push(`/reports/${res.data.id}`);
     },
-    onError: () => toast.error("Failed to generate report"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to generate report")),
   });
 
   return (

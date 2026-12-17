@@ -51,6 +51,7 @@ import {
   CornerDownRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import { formatRelativeTime } from "@/lib/utils";
 import type {
   FlaggedComment,
@@ -123,7 +124,7 @@ function FlaggedTab() {
       queryClient.invalidateQueries({ queryKey: ["flagged-comments"] });
       queryClient.invalidateQueries({ queryKey: ["comment-stats"] });
     },
-    onError: () => toast.error("Failed to update comment"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update comment")),
   });
 
   const banMutation = useMutation({
@@ -144,7 +145,7 @@ function FlaggedTab() {
       queryClient.invalidateQueries({ queryKey: ["comment-stats"] });
       queryClient.invalidateQueries({ queryKey: ["comment-bans"] });
     },
-    onError: () => toast.error("Failed to ban user"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to ban user")),
   });
 
   return (
@@ -356,7 +357,7 @@ function BannedUsersTab() {
       toast.success("User unbanned");
       queryClient.invalidateQueries({ queryKey: ["comment-stats"] });
     },
-    onError: () => toast.error("Failed to unban user"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to unban user")),
   });
 
   const [userId, setUserId] = useState("");
@@ -423,7 +424,7 @@ function BannedWordsTab() {
       setNewWord("");
       queryClient.invalidateQueries({ queryKey: ["banned-words"] });
     },
-    onError: () => toast.error("Failed to add word"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to add word")),
   });
 
   const deleteMutation = useMutation({
@@ -435,7 +436,7 @@ function BannedWordsTab() {
       toast.success("Word removed");
       queryClient.invalidateQueries({ queryKey: ["banned-words"] });
     },
-    onError: () => toast.error("Failed to remove word"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to remove word")),
   });
 
   return (
@@ -578,7 +579,7 @@ function AllCommentsTab() {
       queryClient.invalidateQueries({ queryKey: ["comment-stats"] });
       queryClient.invalidateQueries({ queryKey: ["flagged-comments"] });
     },
-    onError: () => toast.error("Failed to update comment"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update comment")),
   });
 
   const handleSearch = () => { setCursor(null); setSearch(searchInput.trim()); };
@@ -850,7 +851,7 @@ function ReportsTab() {
       queryClient.invalidateQueries({ queryKey: ["comment-stats"] });
       queryClient.invalidateQueries({ queryKey: ["flagged-comments"] });
     },
-    onError: () => toast.error("Failed to update comment"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update comment")),
   });
 
   const reasonLabels: Record<string, string> = {

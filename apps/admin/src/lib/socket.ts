@@ -1,7 +1,7 @@
 import { io, Socket } from "socket.io-client";
 
 const SOCKET_URL =
-  process.env.NEXT_PUBLIC_SOCKET_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+  process.env.NEXT_PUBLIC_SOCKET_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:4100";
 
 /** Delays before retrying a connection the worker refused (an expired token, a restart). */
 const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];

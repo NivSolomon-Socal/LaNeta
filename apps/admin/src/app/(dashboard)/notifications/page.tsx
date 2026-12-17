@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Send, Users, Wifi } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import type { OnlineUser } from "@/types";
 
 export default function NotificationsPage() {
@@ -49,7 +50,7 @@ export default function NotificationsPage() {
       setType("info");
       setConfirmOpen(false);
     },
-    onError: () => toast.error("Failed to send notification"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to send notification")),
   });
 
   return (

@@ -13,8 +13,8 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { isConnected } = useAdminSocket();
   const { status, retry } = useAdminVerify();
+  const { isConnected } = useAdminSocket(status === "verified");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   if (status === "loading") {

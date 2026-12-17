@@ -28,6 +28,7 @@ import {
 import { ArrowLeft, Shield, Ban, Copy, Check, Eye, Users } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import type { User, EmailLog, WatchlistItem, ReferredUser } from "@/types";
 
 const SEGMENT_STYLE: Record<string, string> = {
@@ -94,7 +95,7 @@ export default function UserDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["user", id] });
       toast.success("Preferences updated");
     },
-    onError: () => toast.error("Failed to update preferences"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to update preferences")),
   });
 
   const banMutation = useMutation({

@@ -31,6 +31,7 @@ import {
 import { Mail, Send, RefreshCw, ChevronLeft, ChevronRight, UserX, Copy, Check, Info } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import type { EmailStats, EmailLog } from "@/types";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -111,7 +112,7 @@ export default function EmailsPage() {
       setPromoForm({ title: "", description: "", ctaText: "", ctaUrl: "", imageUrl: "" });
       setConfirmAction(null);
     },
-    onError: () => toast.error("Failed to send promotion"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to send promotion")),
   });
 
   const broadcastMutation = useMutation({
@@ -124,7 +125,7 @@ export default function EmailsPage() {
       setBroadcastForm({ title: "", message: "", ctaText: "", ctaUrl: "" });
       setConfirmAction(null);
     },
-    onError: () => toast.error("Failed to send broadcast"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to send broadcast")),
   });
 
   const reEngagementMutation = useMutation({
@@ -133,7 +134,7 @@ export default function EmailsPage() {
       return adminApi.triggerReEngagement(token!);
     },
     onSuccess: () => { toast.success("Re-engagement triggered"); setConfirmAction(null); },
-    onError: () => toast.error("Failed to trigger re-engagement"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to trigger re-engagement")),
   });
 
   const suppressionMutation = useMutation({
@@ -145,7 +146,7 @@ export default function EmailsPage() {
       toast.success(`Suppression complete. ${res.data.suppressed || 0} users suppressed`);
       setConfirmAction(null);
     },
-    onError: () => toast.error("Failed to trigger suppression"),
+    onError: (err) => toast.error(errorMessage(err, "Failed to trigger suppression")),
   });
 
   return (

@@ -31,6 +31,7 @@ import {
   TrendingUp, TrendingDown, X, ChevronRight, ChevronDown, Plus, Search,
 } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http-errors";
 import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
@@ -403,7 +404,7 @@ export default function CustomReportBuilderPage() {
       window.URL.revokeObjectURL(url);
       toast.success(`Exported ${format.toUpperCase()}`);
     },
-    onError: () => toast.error("Export failed"),
+    onError: (err) => toast.error(errorMessage(err, "Export failed")),
   });
 
   const askQuestion = (q?: string) => {
