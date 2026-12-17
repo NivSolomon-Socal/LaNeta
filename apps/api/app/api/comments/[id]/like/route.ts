@@ -13,8 +13,8 @@ export const dynamic = "force-dynamic";
  * (laneta-server answered 500, or counted a like on a removed comment), and
  * concurrent requests can't count one user's like twice.
  *
- * After the change: comment:liked (on a like) and PostHog "comment_liked",
- * through commentEffects (wired later; no-op until then).
+ * After the change: comment:liked (on a like) and PostHog "comment_liked" / "comment_unliked"
+ * (and "comment_like_received" to the author), through commentEffects.
  */
 export const POST = withAuth(async (_req, auth, ctx) => {
   if (auth.kind !== "user") return jsonError(401, "Unauthorized - user not found");

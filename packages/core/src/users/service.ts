@@ -127,15 +127,25 @@ export async function updateUserFromClerk(
  *
  * Returns the user's id and email, or null if absent or already deleted.
  */
+/** Who was deleted: enough to name them on the user_deleted analytics event. */
+export interface DeletedUser {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: string;
+  createdAt: Date;
+}
+
 export async function deleteUserByClerkId(
   clerkId: string,
   db: PrismaClient = prisma,
-): Promise<{ id: string; email: string } | null> {
+): Promise<DeletedUser | null> {
   return db.$transaction(async (tx) => {
     const [user] = await tx.user.updateManyAndReturn({
       where: { clerkId, status: "ACTIVE" },
       data: { status: "DELETED", deletedAt: new Date(), onboardingCompleted: false },
-      select: { id: true, email: true },
+      select: { id: true, email: true, firstName: true, lastName: true, role: true, createdAt: true },
     });
     if (!user) return null;
     const userId = user.id;

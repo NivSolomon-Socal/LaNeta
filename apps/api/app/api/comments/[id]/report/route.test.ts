@@ -96,6 +96,10 @@ describe("POST /api/comments/:id/report side effects", () => {
     await report(c.id, { reason: "spam" });
     expect((await report(c.id, { reason: "spam" })).status).toBe(409);
     expect(effects.track).toHaveBeenCalledOnce();
-    expect(effects.track).toHaveBeenCalledWith(reporter.id, "comment_reported", { comment_id: c.id, reason: "spam" });
+    expect(effects.track).toHaveBeenCalledWith(
+      reporter.id,
+      "comment_reported",
+      expect.objectContaining({ comment_id: c.id, reason: "spam", details: null, comment_author_id: c.userId, content: c.content }),
+    );
   });
 });

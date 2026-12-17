@@ -1,4 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
+import { forgetUser, trackSignup } from "@laneta/analytics";
 import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
 import {
   deleteUserByClerkId,
@@ -7,6 +8,7 @@ import {
   updateUserFromClerk,
 } from "@laneta/core/users";
 import { clerkUserExists, clerkUserInputFromUser, clerkUserUpdateFromUser, currentClerkUser } from "@/lib/clerk";
+import { getAnalytics, trackWelcomeEmail } from "@/lib/analytics";
 import { jsonError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -25,10 +27,14 @@ export const dynamic = "force-dynamic";
  * The response waits for them at most SIGNUP_EMAIL_WAIT_MS; sends and welcome
  * retries still running then finish in the background.
  *
+ * PostHog: whoever creates the row sends identify + "user_signed_up" (+ alias of the
+ * landing page's anonymous id, from the `ph_did` in Clerk's unsafe metadata), and
+ * user.deleted sends "user_deleted" (or, with POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID set,
+ * deletes the person and their events in PostHog and sends an anonymous "person_deleted").
+ *
  * Not ported yet (each moves with its own feature): the testimonial email
- * (deferred; QStash replaced by Resend scheduledAt), PostHog
- * identify/capture/alias, referral processing, and the admin "user:created"
- * socket event.
+ * (deferred; QStash replaced by Resend scheduledAt), referral processing, and the
+ * admin "user:created" socket event.
  */
 export async function POST(req: Request): Promise<Response> {
   const signingSecret = process.env.CLERK_WEBHOOK_SECRET;
@@ -68,7 +74,15 @@ export async function POST(req: Request): Promise<Response> {
         const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
         console.info(`[clerk-webhook] user.created ${event.data.id} (${created ? "created" : "already existed or linked"})`);
         // Only the call that created the row sends, so /me and a retried delivery don't repeat it.
-        if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+        if (created) {
+          trackSignup(
+            getAnalytics(),
+            { ...user, signupMethod: input.signupMethod },
+            { signupMethod: input.signupMethod, createdVia: "webhook", referralCode: input.referralCode ?? null },
+            clerkUser.unsafeMetadata?.ph_did,
+          );
+        }
+        if (created) trackWelcomeEmail(user, input.signupMethod, await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS }));
         break;
       }
       case "user.updated": {
@@ -103,13 +117,21 @@ export async function POST(req: Request): Promise<Response> {
         // Whoever creates the row sends the signup emails (as user.created and /me do):
         // the late user.created will find the row and send nothing.
         if (created) {
-          await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+          trackSignup(
+            getAnalytics(),
+            { ...(synced ?? user), signupMethod: input.signupMethod },
+            { signupMethod: input.signupMethod, createdVia: "webhook", referralCode: input.referralCode ?? null },
+            clerkUser.unsafeMetadata?.ph_did,
+          );
+          trackWelcomeEmail(synced ?? user, input.signupMethod, await sendSignupEmails({ ...(synced ?? user), signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS }));
         }
         break;
       }
       case "user.deleted": {
         const deleted = event.data.id ? await deleteUserByClerkId(event.data.id) : null;
         console.info(`[clerk-webhook] user.deleted ${event.data.id} (${deleted ? "soft-deleted" : "not found or already deleted"})`);
+        // Erases the person and their events in PostHog when that is configured (see forgetUser).
+        if (deleted) await forgetUser(getAnalytics(), deleted, "user");
         break;
       }
       default:

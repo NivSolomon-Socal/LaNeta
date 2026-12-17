@@ -3,6 +3,7 @@ import { ADMIN_ROLES, adminActor, withAdminRateLimit } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { invalidateTemplateCache } from "@/lib/email-template-cache";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export const POST = withRole(
       if (result.status === "not_found") return jsonError(404, "Template not found");
       if (result.status === "not_system") return jsonError(400, "Reset only applies to system templates");
       await invalidateTemplateCache(type);
+      trackAdmin(auth, null, "admin_email_template_reset", { template: type });
       return Response.json(result.template);
     } catch (error) {
       console.error("[admin/email-templates/:type/reset] failed:", error);

@@ -8,6 +8,7 @@ import { ADMIN_ROLES, adminActor, readJson, withAdminRateLimit } from "@/lib/adm
 import { withRole } from "@/lib/auth";
 import { invalidateTemplateCache } from "@/lib/email-template-cache";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -21,12 +22,13 @@ async function routeType(ctx: Ctx): Promise<string> {
 /** GET /api/admin/email-templates/:type — admins. The EmailTemplate row. */
 export const GET = withRole(
   ADMIN_ROLES,
-  async (_req, _auth, ctx) => {
+  async (_req, auth, ctx) => {
     try {
       const type = await routeType(ctx);
       if (!isEmailTemplateType(type)) return jsonError(400, "Unknown template type");
       const template = await getEmailTemplate(type);
       if (!template) return jsonError(404, "Template not found");
+      trackAdmin(auth, null, "admin_email_template_viewed", { template: type });
       return Response.json(template);
     } catch (error) {
       console.error("[admin/email-templates/:type] get failed:", error);
@@ -47,12 +49,17 @@ export const PUT = withRole(
     try {
       const type = await routeType(ctx);
       if (!isEmailTemplateType(type)) return jsonError(400, "Unknown template type");
-      const result = await saveEmailTemplate(adminActor(req, auth), type, await readJson(req));
+      const body = await readJson(req);
+      const result = await saveEmailTemplate(adminActor(req, auth), type, body);
       if (result.status === "system_html") {
         return jsonError(400, "htmlContent cannot be set on system templates (body is code-controlled)");
       }
       if (result.status === "subject_required") return jsonError(400, "subject is required to create a template");
       await invalidateTemplateCache(type);
+      trackAdmin(auth, null, "admin_email_template_updated", {
+        template: type,
+        changed_fields: body && typeof body === "object" ? Object.keys(body) : [],
+      });
       return Response.json(result.template);
     } catch (error) {
       console.error("[admin/email-templates/:type] update failed:", error);
@@ -79,6 +86,7 @@ export const DELETE = withRole(
         return jsonError(409, "System templates cannot be deleted. Use the reset endpoint to clear overrides.");
       }
       await invalidateTemplateCache(type);
+      trackAdmin(auth, null, "admin_email_template_deleted", { template: type });
       return Response.json({ success: true });
     } catch (error) {
       console.error("[admin/email-templates/:type] delete failed:", error);

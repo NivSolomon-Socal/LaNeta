@@ -2,6 +2,7 @@ import { verifyToken } from "@clerk/backend";
 import { withAuditEvents } from "@laneta/core/admin";
 import { findAuthUserByClerkId, type AuthUser } from "@laneta/core/users";
 import type { Role } from "@laneta/db";
+import { trackBannedRequest, trackRequestOutcome } from "./analytics-requests";
 import { authorizedParties } from "./clerk";
 import { hasValidApiKey } from "./api-key";
 import { jsonError } from "./http";
@@ -69,6 +70,19 @@ async function verifyBearer(req: Request): Promise<string | null | typeof MISCON
 }
 
 
+/**
+ * The signed-in user of a public route's request, or null: no bearer token, an
+ * invalid one, the internal API key, or no active, unbanned user. Only for analytics
+ * (who viewed a public page); never use it to authorize anything.
+ */
+export async function optionalUser(req: Request): Promise<AuthUser | null> {
+  if (hasValidApiKey(req) || !req.headers.get("authorization")) return null;
+  const clerkId = await verifyBearer(req);
+  if (!clerkId || clerkId === MISCONFIGURED) return null;
+  const user = await findAuthUserByClerkId(clerkId);
+  return user && user.status === "ACTIVE" && !user.isBanned ? user : null;
+}
+
 /** `auth.kind` is "pending" only when `allowMissingUser` is set. */
 export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptions = {}): RouteHandler {
   return async (req, ctx) => {
@@ -84,8 +98,16 @@ export function withAuth(handler: AuthedHandler<AuthContext>, options: AuthOptio
     const user = await findAuthUserByClerkId(clerkId);
     // A soft-deleted row keeps its Clerk id; a still-valid token must not get back in.
     if (user && user.status !== "ACTIVE") return jsonError(401, "Unauthorized - account deleted");
-    if (user?.isBanned) return jsonError(403, "Your account has been suspended");
-    if (user) return handler(req, { kind: "user", clerkId, user }, ctx);
+    if (user?.isBanned) {
+      trackBannedRequest(req, user);
+      return jsonError(403, "Your account has been suspended");
+    }
+    if (user) {
+      const started = Date.now();
+      const response = await handler(req, { kind: "user", clerkId, user }, ctx);
+      trackRequestOutcome(req, user, response, Date.now() - started);
+      return response;
+    }
 
     if (options.allowMissingUser) return handler(req, { kind: "pending", clerkId, user: null }, ctx);
     return jsonError(401, "Unauthorized - user not found");

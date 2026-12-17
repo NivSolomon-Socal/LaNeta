@@ -1,3 +1,5 @@
+import { trackView } from "@/lib/analytics";
+import { afterView, eventIdsIn } from "@/lib/viewer";
 import { RATE_LIMITS, withRateLimit } from "@/lib/rate-limit";
 import { topEventsOptions, withSports } from "@/lib/sports";
 
@@ -15,7 +17,12 @@ export const dynamic = "force-dynamic";
 const limited = withRateLimit(async (req: Request) => {
   const read = topEventsOptions(req);
   if ("response" in read) return read.response;
-  return withSports(req, "top-events", (sports) => sports.topEvents(read.options));
+  const response = await withSports(req, "top-events", (sports) => sports.topEvents(read.options));
+  // PostHog "top_events_viewed": once per user every 10 minutes (the dashboard polls it).
+  return afterView(req, response, (user, body) => {
+    const ids = eventIdsIn(body);
+    trackView(user, "top_events_viewed", "all", { event_ids: ids, count: ids.length, days: read.options.days === undefined ? null : Number(read.options.days) });
+  });
 }, RATE_LIMITS.topEvents);
 
 export const GET = (req: Request) => limited(req, undefined);

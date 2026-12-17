@@ -1,6 +1,6 @@
 import { getSharedRedisClient, waitForRedis, type RedisClient } from "@laneta/redis";
 import { Queue, type JobsOptions } from "bullmq";
-import { DEFAULT_EMAIL_JOB_OPTIONS, EMAIL_JOB_NAME, EMAIL_QUEUE_NAME, type EmailJobData } from "./jobs";
+import { DEFAULT_EMAIL_JOB_OPTIONS, EMAIL_JOB_NAME, EMAIL_QUEUE_NAME, isBatchEmailJob, type EmailJobData } from "./jobs";
 import { processEmailJob, type ProcessEmailDeps, type ProcessEmailResult } from "./processor";
 
 // Producer side of the `email` queue, ported from laneta-server services/email/emailQueue.js.
@@ -47,6 +47,32 @@ let queue: EmailQueueLike | undefined;
 let connection: RedisClient | undefined;
 let directDeps: ProcessEmailDeps = {};
 let warnedNoRedis = false;
+let queuedListeners: ((emailLogIds: string[]) => void)[] = [];
+
+/**
+ * Calls `listener` with the EmailLog ids of every job put on the queue (after BullMQ
+ * accepted it; not for emails sent right away without Redis). For analytics
+ * (PostHog email_queued). A listener that throws is logged and never fails the enqueue.
+ * Returns a function that removes the listener.
+ */
+export function onEmailsQueued(listener: (emailLogIds: string[]) => void): () => void {
+  queuedListeners.push(listener);
+  return () => {
+    queuedListeners = queuedListeners.filter((other) => other !== listener);
+  };
+}
+
+function notifyQueued(jobs: EmailJobData[]): void {
+  if (queuedListeners.length === 0) return;
+  const ids = jobs.flatMap((data) => (isBatchEmailJob(data) ? data.batch : [data]).map((item) => item.emailLogId));
+  for (const listener of queuedListeners) {
+    try {
+      listener(ids);
+    } catch (error) {
+      console.warn("[email-queue] queued listener failed:", (error as Error).message);
+    }
+  }
+}
 
 /** A BullMQ Queue named `email` with laneta-server's default job options. */
 export function createEmailQueue(redis: RedisClient, options: { prefix?: string } = {}): Queue<EmailJobData> {
@@ -116,6 +142,7 @@ export async function enqueueEmail(data: EmailJobData, opts: JobsOptions = {}): 
   await ensureConnected();
   const job = await target.add(EMAIL_JOB_NAME, data, opts);
   console.info(`[email-queue] queued job ${job.id}`);
+  notifyQueued([data]);
   return { queued: true, jobId: job.id };
 }
 
@@ -130,6 +157,7 @@ export async function enqueueEmailBulk(jobs: { data: EmailJobData; opts?: JobsOp
   await ensureConnected();
   const added = await target.addBulk(jobs.map((job) => ({ name: job.name ?? EMAIL_JOB_NAME, data: job.data, opts: job.opts ?? {} })));
   console.info(`[email-queue] queued ${added.length} jobs`);
+  notifyQueued(jobs.map((job) => job.data));
   return added.map((job) => ({ queued: true, jobId: job.id }));
 }
 

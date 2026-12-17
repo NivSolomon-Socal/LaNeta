@@ -2,6 +2,7 @@ import { applyResendEmailEvent } from "@laneta/core/email-events";
 import { Webhook } from "svix";
 import { jsonError } from "@/lib/http";
 import { claimWebhookDelivery } from "@/lib/webhook-dedup";
+import { trackDelayedEmail, trackEmailWebhook } from "@/lib/analytics-email";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,9 @@ export const dynamic = "force-dynamic";
  *   Resend reads only the status.
  * - What the event does (statuses only move forward, first open/click kept, hard-bounce
  *   suppression fixed) is in @laneta/core/email-events.
+ *
+ * PostHog: email_delivered / email_delivery_delayed / email_opened / email_clicked (with the
+ * link) / email_bounced / email_complained under the recipient, and user_suppressed when their emails were turned off.
  *
  * Not ported yet:
  * - email.received (inbound support tickets, removed), contact.unsubscribed, campaign
@@ -76,9 +80,11 @@ export async function POST(req: Request): Promise<Response> {
         await claim.handled();
         return Response.json({ received: true, skipped: result.reason });
       case "ignored":
+        trackDelayedEmail(payload);
         console.info(`[resend-webhook] delivery ${svixId}: ${result.type} not tracked`);
         break;
       case "applied":
+        trackEmailWebhook(payload, result.emailLogId, result.suppressedUserId);
         console.info(
           `[resend-webhook] delivery ${svixId}: EmailLog ${result.emailLogId} ${result.changed ? "updated" : "unchanged (already applied)"}` +
             (result.suppressedUserId ? `; email preferences turned off for user ${result.suppressedUserId}` : ""),

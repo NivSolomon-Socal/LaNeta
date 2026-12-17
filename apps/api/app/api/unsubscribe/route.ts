@@ -1,5 +1,6 @@
 import { unsubscribeUser } from "@laneta/core/email";
 import { jsonError } from "@/lib/http";
+import { trackUnsubscribe } from "@/lib/analytics-email";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,7 @@ export async function POST(req: Request): Promise<Response> {
     if (result.status === "not_found") return jsonError(404, "User not found");
 
     console.info(`[unsubscribe] user ${result.userId} unsubscribed via link`);
+    trackUnsubscribe(result.userId);
     return Response.json({ success: true });
   } catch (error) {
     console.error(`[unsubscribe] error for uid ${uid}:`, error);

@@ -3,6 +3,8 @@ import { withRole } from "@/lib/auth";
 import { HOT_GAME_ALERTS_JOB } from "@/lib/hot-game-alert-trigger";
 import { listHotGames, parseHotGameQuery } from "@/lib/admin-hot-games";
 import { withSports } from "@/lib/sports";
+import { trackAdmin } from "@/lib/analytics";
+import { eventIdsIn } from "@/lib/viewer";
 
 export const dynamic = "force-dynamic";
 
@@ -16,11 +18,13 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withRole(
   ["admin", "superadmin"],
-  (req) => {
+  (req, auth) => {
     const query = parseHotGameQuery(new URL(req.url));
     return withSports(req, "admin-hot-games", async (sports) => {
       const [body, worker] = await Promise.all([sports.topEvents({ days: "7", odds: "false" }), readWorkerStatus()]);
-      return listHotGames(body, query, legacySchedulerStatus(worker, HOT_GAME_ALERTS_JOB));
+      const list = listHotGames(body, query, legacySchedulerStatus(worker, HOT_GAME_ALERTS_JOB));
+      trackAdmin(auth, null, "admin_hot_games_viewed", { games_count: eventIdsIn(body, 500).length });
+      return list;
     });
   },
   { allowApiKey: true },

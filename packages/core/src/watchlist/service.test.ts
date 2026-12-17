@@ -5,7 +5,9 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
   MAX_WATCHLIST_ITEMS,
   addToWatchlist,
+  countUpcomingWatchlistItems,
   deleteWatchlistItems,
+  findWatchlistItem,
   getWatchlist,
   removeFromWatchlist,
   updateTargetOdds,
@@ -163,6 +165,8 @@ describe("getWatchlist", () => {
     expect(view.items.map((i) => i.eventId)).toEqual(["evt-2", "evt-1"]);
     expect(view.finished.map((i) => i.eventId)).toEqual(["evt-3", "evt-5"]);
     expect(view.expiredIds).toHaveLength(1);
+    // The same rows, so analytics can name which selection expired.
+    expect(view.expired.map((i) => [i.id, i.eventId])).toEqual([[view.expiredIds[0], "evt-4"]]);
 
     expect(await deleteWatchlistItems(user.id, view.expiredIds, now, db)).toBe(1);
     expect((await getWatchlist(user.id, now, db)).expiredIds).toEqual([]);
@@ -213,5 +217,16 @@ describe("updateTargetOdds and removeFromWatchlist", () => {
     expect(await removeFromWatchlist(b.id, "evt-1", "Home", db)).toBe(1);
     expect(await removeFromWatchlist(b.id, "evt-1", "Home", db)).toBe(0);
     expect(await db.watchlistItem.count({ where: { userId: a.id } })).toBe(1);
+  });
+});
+
+describe("findWatchlistItem and countUpcomingWatchlistItems", () => {
+  it("read one watched selection and how many upcoming ones count toward the limit", async () => {
+    const user = await newUser();
+    await addToWatchlist(user.id, selection(1), db, now);
+    await seedStarted(user.id, 2, new Date(now.getTime() - HOUR));
+    expect(await findWatchlistItem(user.id, "evt-1", "Home", db)).toMatchObject({ eventName: "Event 1", initialOdds: 2 });
+    expect(await findWatchlistItem(user.id, "evt-9", "Home", db)).toBeNull();
+    expect(await countUpcomingWatchlistItems(user.id, now, db)).toBe(1);
   });
 });

@@ -2,6 +2,7 @@ import { withRole } from "@/lib/auth";
 import { hotGameAlertTrigger, recordHotGamesTrigger } from "@/lib/hot-game-alert-trigger";
 import { jsonError } from "@/lib/http";
 import { RATE_LIMITS, withRateLimit } from "@/lib/rate-limit";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ export const POST = withRateLimit(
         return jsonError(500, "Failed to trigger scheduler");
       }
       void recordHotGamesTrigger(req, auth.kind === "user" ? auth.user.id : null);
+      trackAdmin(auth, null, "admin_hot_games_triggered", { accepted: true });
       return Response.json({ success: true, message: "Scheduler triggered" });
     },
     { allowApiKey: true },

@@ -1,4 +1,4 @@
-import { sendHotGameAlertBurst, type HotGameAlertResult } from "../email/hot-game-alert";
+import { sendHotGameAlertBurst, type HotGameAlertDeps, type HotGameAlertResult } from "../email/hot-game-alert";
 import { selectNewHotGames, type HotGame } from "./select";
 import type { AlertedGamesStore } from "./store";
 
@@ -9,6 +9,8 @@ export interface HotGameAlertRunOptions {
   now?: Date;
   /** Default: sendHotGameAlertBurst (email to every subscribed user). */
   send?: (games: HotGame[]) => Promise<HotGameAlertResult>;
+  /** Passed to the default send: users who get no email and why (analytics). */
+  onSkipped?: HotGameAlertDeps["onSkipped"];
   /**
    * The run at worker start: only records the listed games if nothing was recorded
    * yet, never alerts (laneta-server's startup run only filled an empty list).
@@ -46,7 +48,7 @@ export interface HotGameAlertStats {
 export async function runHotGameAlerts(options: HotGameAlertRunOptions): Promise<HotGameAlertStats> {
   const { games, store } = options;
   const now = options.now ?? new Date();
-  const send = options.send ?? ((picked: HotGame[]) => sendHotGameAlertBurst(picked, { now }));
+  const send = options.send ?? ((picked: HotGame[]) => sendHotGameAlertBurst(picked, { now, onSkipped: options.onSkipped }));
   const stats: HotGameAlertStats = { listed: games.length, mode: "alerted", alerted: 0, alertedIds: [], recipients: 0, batches: 0 };
 
   const seeded = await store.isSeeded();

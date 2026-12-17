@@ -2,6 +2,7 @@ import { getSystemHealth } from "@laneta/core/admin-ops";
 import { SUPERADMIN } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { collectRedisHealth } from "@/lib/system-health";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +14,9 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withRole(
   SUPERADMIN,
-  async () => {
+  async (_req, auth) => {
     try {
+      trackAdmin(auth, null, "admin_system_health_viewed", {});
       return Response.json(await getSystemHealth(await collectRedisHealth()));
     } catch (error) {
       console.error("[admin/system/health] failed:", error);

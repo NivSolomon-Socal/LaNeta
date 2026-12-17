@@ -1,3 +1,5 @@
+import { trackView } from "@/lib/analytics";
+import { afterView, neutralEventDetails } from "@/lib/viewer";
 import { invalidParams, optionalQuery, withSports } from "@/lib/sports";
 
 export const dynamic = "force-dynamic";
@@ -11,5 +13,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ eventId:
   const { eventId } = await params;
   const invalid = invalidParams({ eventId });
   if (invalid) return invalid;
-  return withSports(req, "event-markets", (sports) => sports.eventMarkets(eventId, optionalQuery(req, "search", 100)));
+  const search = optionalQuery(req, "search", 100) ?? null;
+  const response = await withSports(req, "event-markets", (sports) => sports.eventMarkets(eventId, search ?? undefined));
+  // PostHog "event_markets_viewed": once per user and event every 10 minutes.
+  return afterView(req, response, (user, body) =>
+    trackView(user, "event_markets_viewed", eventId, { event_id: eventId, ...neutralEventDetails(body), search }),
+  );
 }

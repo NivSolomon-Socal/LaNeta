@@ -181,7 +181,14 @@ describe("deleteUserByClerkId", () => {
       },
     });
 
-    expect(await deleteUserByClerkId(data.clerkId, db)).toEqual({ id: user.id, email: user.email });
+    expect(await deleteUserByClerkId(data.clerkId, db)).toEqual({
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      role: user.role,
+      createdAt: user.createdAt,
+    });
 
     const row = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(row).toMatchObject({

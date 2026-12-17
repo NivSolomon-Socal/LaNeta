@@ -167,14 +167,16 @@ export async function createComment(
   if (await isCommentBanned(userId, db)) return { ok: false, reason: "banned" };
 
   let event: EventFields = input;
+  let parentAuthorId: string | null = null;
   if (input.parentId) {
     const parent = await db.comment.findUnique({
       where: { id: input.parentId },
-      select: { status: true, parentId: true, eventId: true, eventName: true, eventLeague: true, eventDate: true },
+      select: { status: true, parentId: true, userId: true, eventId: true, eventName: true, eventLeague: true, eventDate: true },
     });
     if (!parent || parent.status === "removed") return { ok: false, reason: "parent_not_found" };
     if (parent.parentId) return { ok: false, reason: "reply_to_reply" };
     event = parent;
+    parentAuthorId = parent.userId;
   }
 
   if (!(await checkContent(input.content, db)).passed) return { ok: false, reason: "filtered" };
@@ -207,10 +209,13 @@ export async function createComment(
   );
   fireAndForget("track comment_posted", () =>
     effects.track(userId, "comment_posted", {
+      comment_id: comment.id,
       event_id: comment.eventId,
       event_name: comment.eventName,
+      content: comment.content,
       is_reply: comment.parentId !== null,
-      content_length: comment.content.length,
+      parent_comment_id: comment.parentId,
+      parent_author_id: parentAuthorId,
     }),
   );
   return { ok: true, comment };
@@ -236,7 +241,7 @@ export async function deleteComment(
 ): Promise<DeleteCommentResult> {
   const comment = await db.comment.findUnique({
     where: { id: commentId },
-    select: { userId: true, parentId: true, eventId: true },
+    select: { userId: true, parentId: true, eventId: true, content: true, createdAt: true },
   });
   if (!comment) return { ok: false, reason: "not_found" };
   const isOwner = comment.userId === actor.id;
@@ -261,7 +266,10 @@ export async function deleteComment(
       effects.track(actor.id, "comment_deleted", {
         comment_id: commentId,
         event_id: comment.eventId,
-        deleted_by_admin: !isOwner,
+        comment_author_id: comment.userId,
+        content: comment.content,
+        created_at: comment.createdAt.toISOString(),
+        deleted_by: isOwner ? "author" : actor.role === "superadmin" ? "superadmin" : "admin",
       }),
     );
   }
@@ -287,7 +295,10 @@ export async function toggleLike(
   db: PrismaClient = prisma,
   effects: CommentEffects = noopCommentEffects,
 ): Promise<{ liked: boolean } | null> {
-  const comment = await db.comment.findUnique({ where: { id: commentId }, select: { status: true, eventId: true } });
+  const comment = await db.comment.findUnique({
+    where: { id: commentId },
+    select: { status: true, eventId: true, userId: true, content: true, likesCount: true },
+  });
   if (!comment || comment.status === "removed") return null;
 
   const result = await db
@@ -319,7 +330,15 @@ export async function toggleLike(
       fireAndForget("emit comment:liked", () => effects.emit(commentRoom(comment.eventId), "comment:liked", { commentId }));
     }
     fireAndForget("track comment_liked", () =>
-      effects.track(userId, "comment_liked", { comment_id: commentId, liked: result.liked }),
+      effects.track(userId, "comment_liked", {
+        comment_id: commentId,
+        event_id: comment.eventId,
+        liked: result.liked,
+        comment_author_id: comment.userId,
+        content: comment.content,
+        // From the count read before the change: concurrent likes can make it off by a few.
+        likes_after: Math.max(0, comment.likesCount + (result.liked ? 1 : -1)),
+      }),
     );
   }
   return { liked: result.liked };
@@ -345,7 +364,10 @@ export async function reportComment(
   db: PrismaClient = prisma,
   effects: CommentEffects = noopCommentEffects,
 ): Promise<ReportCommentResult> {
-  const comment = await db.comment.findUnique({ where: { id: commentId }, select: { status: true } });
+  const comment = await db.comment.findUnique({
+    where: { id: commentId },
+    select: { status: true, eventId: true, userId: true, content: true },
+  });
   if (!comment || comment.status === "removed") return { ok: false, reason: "not_found" };
 
   const created = await db.commentReport.createMany({
@@ -362,7 +384,14 @@ export async function reportComment(
     });
   }
   fireAndForget("track comment_reported", () =>
-    effects.track(userId, "comment_reported", { comment_id: commentId, reason: report.reason }),
+    effects.track(userId, "comment_reported", {
+      comment_id: commentId,
+      event_id: comment.eventId,
+      reason: report.reason,
+      details: report.details,
+      comment_author_id: comment.userId,
+      content: comment.content,
+    }),
   );
   return { ok: true };
 }

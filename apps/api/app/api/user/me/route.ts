@@ -1,7 +1,9 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { SIGNUP_EMAIL_WAIT_MS, sendSignupEmails } from "@laneta/core/email";
-import { clerkNameUpdate, updateProfile, validateProfileUpdate } from "@laneta/core/profile";
-import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk } from "@laneta/core/users";
+import { clerkNameUpdate, updateProfile, validateProfileUpdate, type ProfileUpdate } from "@laneta/core/profile";
+import { identifyUser, trackSignup, type Change } from "@laneta/analytics";
+import { EmailInUseError, formatUserResponse, linkOrCreateUserFromClerk, type AuthUser } from "@laneta/core/users";
+import { getAnalytics, trackLoginOnce, trackWelcomeEmail } from "@/lib/analytics";
 import { withAuth } from "@/lib/auth";
 import { ClerkDeadlineError, clerkClient, clerkUserExists, clerkUserInputFromUser, withClerkRetry } from "@/lib/clerk";
 import { jsonError, readJson, validationError } from "@/lib/http";
@@ -50,7 +52,8 @@ function clerkRejection(error: unknown): string {
 }
 
 /**
- * GET /api/user/me — the signed-in user's profile.
+ * GET /api/user/me — the signed-in user's profile (and the PostHog "user_logged_in" event,
+ * once per session).
  * If the user.created webhook hasn't reached us yet, creates the user from
  * Clerk's data (or links an existing row with the same email). When it creates
  * the user, it sends the signup emails (welcome + team notification) instead of
@@ -65,11 +68,15 @@ export const GET = withAuth(
   async (_req, auth) => {
     if (auth.kind === "internal") return jsonError(400, "Not available for internal API key requests");
     // Response shape { success, user } matches laneta-server, which the frontends read.
-    // Not ported yet: PostHog "user_logged_in" (once per session, Redis-deduped) moves with analytics.
-    if (auth.kind === "user") return Response.json({ success: true, user: formatUserResponse(auth.user) });
+    if (auth.kind === "user") {
+      // PostHog "user_logged_in", once per Clerk session (Redis-deduped); never delays the response.
+      trackLoginOnce(_req, auth.user);
+      return Response.json({ success: true, user: formatUserResponse(auth.user) });
+    }
 
     try {
-      const input = clerkUserInputFromUser(await withClerkRetry(() => clerkClient().users.getUser(auth.clerkId)));
+      const clerkUser = await withClerkRetry(() => clerkClient().users.getUser(auth.clerkId));
+      const input = clerkUserInputFromUser(clerkUser);
       if (!input) return jsonError(400, "No verified email found for user");
 
       const { user, created } = await linkOrCreateUserFromClerk(input, { clerkUserExists });
@@ -77,7 +84,18 @@ export const GET = withAuth(
       // withAuth checked the ban before this row was linked to the Clerk id, so check it again.
       if (user.isBanned) return jsonError(403, "Your account has been suspended");
       // Not ported yet: the testimonial email (deferred, see @laneta/core/email).
-      if (created) await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS });
+      const analytics = getAnalytics();
+      if (created) {
+        trackSignup(
+          analytics,
+          { ...user, signupMethod: input.signupMethod },
+          { signupMethod: input.signupMethod, createdVia: "me_fallback", referralCode: input.referralCode ?? null },
+          clerkUser.unsafeMetadata?.ph_did,
+        );
+      } else {
+        analytics.trackUser(user, "account_linked_existing", { previous_clerk_id: null, new_clerk_id: auth.clerkId });
+      }
+      if (created) trackWelcomeEmail(user, input.signupMethod, await sendSignupEmails({ ...user, signupMethod: input.signupMethod }, {}, { waitMs: SIGNUP_EMAIL_WAIT_MS }));
       return Response.json({ success: true, user: formatUserResponse(user) });
     } catch (error) {
       if (error instanceof EmailInUseError) {
@@ -122,7 +140,8 @@ export const GET = withAuth(
  * which counted per IP), on top of the general per-IP limit in proxy.ts. Counted after
  * auth, so people sharing an IP don't use up each other's limit.
  *
- * Not ported yet: PostHog "user_profile_updated" (moves with analytics).
+ * PostHog: "user_profile_updated" (each changed field, old and new value), "weekly_digest_toggled",
+ * "promotions_toggled", and "user_profile_update_failed" with the reason.
  */
 export const PATCH = withAuth(
   async (req, auth) => {
@@ -131,18 +150,29 @@ export const PATCH = withAuth(
 
     const { blocked, headers } = await checkRateLimit(req, RATE_LIMITS.sensitive, `user:${auth.user.id}`);
     if (blocked) return blocked;
-    return withHeaders(await updateMe(req, auth.user.id, auth.clerkId), headers);
+    return withHeaders(await updateMe(req, auth.user, auth.clerkId), headers);
   },
   { allowMissingUser: true },
 );
 
 /** The PATCH /me update itself, once auth and the rate limit have passed. */
-async function updateMe(req: Request, userId: string, clerkId: string): Promise<Response> {
+async function updateMe(req: Request, before: AuthUser, clerkId: string): Promise<Response> {
+  const userId = before.id;
+  const analytics = getAnalytics();
   const parsed = await readJson(req);
-  if (!parsed.ok) return jsonError(400, "Request body must be JSON");
+  if (!parsed.ok) {
+    analytics.trackUser(before, "user_profile_update_failed", { reason: "invalid_json", fields: [] });
+    return jsonError(400, "Request body must be JSON");
+  }
 
   const validation = validateProfileUpdate(parsed.body);
-  if (!validation.ok) return validationError(validation.details);
+  if (!validation.ok) {
+    analytics.trackUser(before, "user_profile_update_failed", {
+      reason: `validation: ${validation.details.join("; ")}`,
+      fields: sentFields(parsed.body),
+    });
+    return validationError(validation.details);
+  }
 
   const nameUpdate = clerkNameUpdate(validation.data);
 
@@ -157,9 +187,14 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
       }
     }
     const user = await updateProfile(userId, validation.data);
+    trackProfileChanges(before, validation.data);
     return Response.json({ success: true, user: formatUserResponse(user) });
   } catch (error) {
     if (error instanceof ClerkUpdateError) {
+      analytics.trackUser(before, "user_profile_update_failed", {
+        reason: `clerk_${error.outcome}`,
+        fields: sentFields(parsed.body),
+      });
       if (error.outcome === "rejected") {
         console.warn(`[user/me] Clerk rejected the name for ${clerkId}; nothing saved:`, error.cause);
         return jsonError(400, clerkRejection(error.cause));
@@ -184,4 +219,59 @@ async function updateMe(req: Request, userId: string, clerkId: string): Promise<
     }
     return jsonError(500, "Failed to update user");
   }
+}
+
+/** The top-level field names a request body sent (for failed updates). */
+function sentFields(body: unknown): string[] {
+  return body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * The PostHog events for a saved profile update: user_profile_updated with each field
+ * that really changed (old and new value), plus weekly_digest_toggled and
+ * promotions_toggled when those switches moved. The person profile is refreshed too.
+ */
+function trackProfileChanges(before: AuthUser, data: ProfileUpdate): void {
+  const prefs = before.preferences;
+  const email = data.emailPreferences ?? {};
+  const pairs: [string, unknown, unknown][] = [
+    ["first_name", before.firstName, data.firstName],
+    ["last_name", before.lastName, data.lastName],
+    ["phone", before.phoneNumber, data.phoneNumber],
+    ["time_zone", before.timeZone, data.timeZone],
+    ["language", prefs?.language, data.language],
+    ["existing_accounts", prefs?.existingAccounts, data.existingAccounts],
+    ["amount_to_bet", prefs?.amountToBet, data.amountToBet],
+    ["time_to_spend_minutes", prefs?.timeToSpendMinutes, data.timeToSpendMinutes],
+    ["alerts", prefs?.alerts, data.alerts],
+    ...Object.entries(email).map(
+      ([key, value]) => [key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), prefs?.[key as keyof typeof prefs], value] as [string, unknown, unknown],
+    ),
+  ];
+  const changes: Record<string, Change<unknown>> = {};
+  for (const [field, from, to] of pairs) {
+    if (to !== undefined && !same(from, to)) changes[field] = { from: from ?? null, to };
+  }
+  const analytics = getAnalytics();
+  analytics.trackUser(before, "user_profile_updated", { changed_fields: Object.keys(changes), changes });
+  if (email.weeklyDigest !== undefined && !same(prefs?.weeklyDigest, email.weeklyDigest)) {
+    analytics.trackUser(before, "weekly_digest_toggled", { from: prefs?.weeklyDigest ?? null, to: email.weeklyDigest });
+  }
+  if (email.promotions !== undefined && !same(prefs?.promotions, email.promotions)) {
+    analytics.trackUser(before, "promotions_toggled", { from: prefs?.promotions ?? null, to: email.promotions });
+  }
+  identifyUser(analytics, {
+    ...before,
+    firstName: data.firstName ?? before.firstName,
+    lastName: data.lastName ?? before.lastName,
+    timeZone: data.timeZone ?? before.timeZone,
+    preferences: {
+      language: data.language ?? prefs?.language,
+      alerts: data.alerts ?? prefs?.alerts,
+      weeklyDigest: email.weeklyDigest ?? prefs?.weeklyDigest,
+      promotions: email.promotions ?? prefs?.promotions,
+    },
+  });
 }

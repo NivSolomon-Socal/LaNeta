@@ -7,6 +7,7 @@ import {
   type ModerationOutcome,
 } from "@laneta/core/comments";
 import type { PrismaClient } from "@laneta/db";
+import { trackModerationFlag } from "../analytics";
 import type { QueueConsumer } from "./queues";
 
 /**
@@ -20,7 +21,12 @@ export function moderationConsumer(
 ): QueueConsumer<CommentModerationJobData, ModerationOutcome> {
   return {
     queue: COMMENT_MODERATION_QUEUE,
-    process: (job) => moderateComment(job.data.commentId, deps),
+    process: async (job) => {
+      const outcome = await moderateComment(job.data.commentId, deps);
+      // PostHog comment_flagged_by_ai, under the comment's author.
+      if (outcome === "flagged") trackModerationFlag(job.data.commentId, deps.db);
+      return outcome;
+    },
     concurrency: COMMENT_MODERATION_CONCURRENCY,
   };
 }

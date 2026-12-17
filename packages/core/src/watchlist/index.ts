@@ -12,6 +12,8 @@ export {
   addToWatchlist,
   updateTargetOdds,
   removeFromWatchlist,
+  findWatchlistItem,
+  countUpcomingWatchlistItems,
   type WatchlistView,
   type AddToWatchlistResult,
 } from "./service";

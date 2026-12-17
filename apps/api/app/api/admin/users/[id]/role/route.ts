@@ -2,6 +2,7 @@ import { changeUserRole } from "@laneta/core/admin";
 import { adminActor, readJson, routeId, SUPERADMIN, withAdminRateLimit } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { findPerson, trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,9 @@ export const PATCH = withRole(
   withAdminRateLimit(async (req, auth, ctx) => {
     try {
       const body = (await readJson(req)) as { role?: unknown } | null;
-      const result = await changeUserRole(adminActor(req, auth), await routeId(ctx), body?.role);
+      const targetId = await routeId(ctx);
+      const before = await findPerson(targetId);
+      const result = await changeUserRole(adminActor(req, auth), targetId, body?.role);
       switch (result.status) {
         case "invalid_role":
           return jsonError(400, "Invalid role. Must be: user, admin, superadmin");
@@ -26,6 +29,8 @@ export const PATCH = withRole(
         case "last_superadmin":
           return jsonError(400, "Cannot demote the last superadmin");
         case "updated":
+          // PostHog "admin_user_role_changed": old and new role.
+          trackAdmin(auth, before, "admin_user_role_changed", { role_from: before?.role ?? "unknown", role_to: String(body?.role) });
           return Response.json(result.user);
       }
     } catch (error) {

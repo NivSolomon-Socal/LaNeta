@@ -1,11 +1,18 @@
 import { prisma } from "@laneta/db";
 import { closeSharedRedisClient, createRedisClient, getSharedRedisClient } from "@laneta/redis";
-import { closeEmailQueue } from "@laneta/core/email-queue";
+import { closeEmailQueue, onEmailsQueued } from "@laneta/core/email-queue";
 import { clerkTokenVerifier } from "./auth";
 import { createCronRunner, createQueueConsumers, cronJobs, queueConsumers, redisLock } from "./jobs";
 import { createWorkerServer } from "./server";
 import { createStatusPublisher } from "./status-publisher";
 import { MANUAL_JOBS, startTriggerListener } from "./trigger-listener";
+import { getAnalytics, setAnalyticsSource } from "@laneta/analytics";
+import { trackEmailsQueued } from "./analytics";
+
+// Every PostHog event from this process says server_app: "worker".
+setAnalyticsSource("worker");
+// PostHog email_queued for every email this worker puts on the queue (odds and hot-game emails).
+onEmailsQueued((ids) => trackEmailsQueued(ids));
 
 const redisUrl = process.env.REDIS_URL?.trim();
 if (!redisUrl) throw new Error("REDIS_URL is not set");
@@ -84,6 +91,7 @@ async function shutdown(signal: string) {
   triggerSubscriber.disconnect();
   redis.disconnect();
   await closeSharedRedisClient();
+  await getAnalytics().shutdown(); // sends the PostHog events still queued
   await prisma.$disconnect();
   process.exit(0);
 }

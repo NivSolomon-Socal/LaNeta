@@ -16,6 +16,7 @@ What exists **in the code** of this repo. The copy on `main` describes `main`; t
 | `apps/api` | `GET /api/health`, `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`, `POST /api/user/alerts/toggle`, `GET /api/user/subscription`, `POST /api/unsubscribe`, comments (`/api/events/:eventId/comments`, `/api/comments/*`, 7 routes), `GET/POST /api/watchlist`, `PATCH/DELETE /api/watchlist/:eventId/:selectionName`, `POST /api/webhooks/clerk`, `POST /api/webhooks/resend`, `/api/sports/*`, `GET /api/top-events`, `POST /api/top-events/populate`, `GET /api/admin/hot-games`, `POST /api/admin/hot-games/trigger` (501 until a worker registers the trigger; not wired yet); wrappers `withAuth`, `withRole`, `withApiKey`, `withRateLimit`; CORS (`ALLOWED_ORIGINS`) and general rate limit on `/api/*` (`proxy.ts`), `/api/admin/*` (users, stats, audit log, search, email, email templates, engagement segments, comment moderation, watchlist, notifications, system health, hot games) | rewards, support, other admin routes, other webhooks; `withErrors` |
 | `packages/db` | Prisma schema (32 models, 25 enums), 34 migrations, subscription and banned-word seeds, test-DB setup | — |
 | `packages/core` | `users`, `onboarding`, `profile`, `email` (signup emails, unsubscribe), `email-events` (Resend delivery events), `email-queue` (BullMQ email queue), `hot-games` (hot-game alerts), `comments`, `odds-watchlist` (odds-movement check and email, from `sports` #10), `realtime` (publish live events, presence reads), `watchlist`, `admin`, `email-templates`, `comments-admin`, `admin-ops` | everything else |
+| `packages/analytics` | `@laneta/analytics`: PostHog client (`posthog-node` 6.9, no-op without a key); every event names its user (`trackUser`, `trackAdmin`); about 120 typed events sent from `apps/api` and `apps/worker`; person profile and deletion | frontend `posthog-js` (`apps/client`), Telegram bot, Genius, rewards and campaign events (they come with those branches) |
 | `packages/redis` | Redis client, cache, rate limiter (Redis and in-memory) | — |
 | `packages/sports` | Provider contract, vendor registry, La Neta sports-service provider, odds-feed provider and the top-events pipeline | scheduler cron and hot-game alert wiring (`apps/worker`) |
 | `apps/worker` | Socket.io server (Redis adapter, Clerk-verified), presence, `/health`; cron runner (node-cron, Redis lock) and BullMQ consumer runner; the `email` and `comment-moderation` queue consumers; the `hot-game-alerts`, `odds-watchlist` and `digest` (weekly suppression) cron jobs; job status published to Redis and manual runs requested by the admin API | the other jobs themselves (schedulers) |
@@ -179,7 +180,7 @@ All use `withRole(["admin","superadmin"], …, { allowApiKey: true })` (system h
 Deferred: campaigns and saved segments (with their delivery) to `campaign` (#71).
 
 
-Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, PostHog events (`user_logged_in`, `onboarding_completed`, `user_profile_updated`, `alerts_toggled`, `affiliate_tracking_saved`), the organic affiliate click fallback, referral processing, the `user:created` admin socket event, watchlist PostHog events (`watchlist_item_added`, `watchlist_item_removed`, `watchlist_target_odds_updated`), the odds watchlist scheduler and its emails (moves to `apps/worker`). Comments: the moderation queue and the `comment:*` socket events are wired (worker #34); `awardPoints` (rewards writer) and the PostHog comment events are no-ops in `apps/api/lib/comment-effects.ts` until those are wired; admin comment moderation is not ported.
+Deferred to later features: the testimonial email (24h after signup; will use Resend `scheduledAt`, QStash is not used), campaign counters and admin socket events on email events, the organic affiliate click fallback, referral processing, the `user:created` admin socket event, the odds watchlist scheduler and its emails (moves to `apps/worker`). Comments: the moderation queue and the `comment:*` socket events are wired (worker #34); `awardPoints` (rewards writer) is a no-op in `apps/api/lib/comment-effects.ts` until it is wired; the PostHog comment events are wired (`analytics`); admin comment moderation is not ported.
 
 ## apps/worker
 
@@ -233,6 +234,25 @@ Business logic shared by apps; depends on `@laneta/db`, `zod` 4, `libphonenumber
 ### @laneta/types
 
 Shared by the API, the worker and the browsers: `ServerEventPayloads` / `ServerToClientEvents` (the 24 events the server sends), `ClientToServerEvents`, and `rooms` (the one place room names are spelled). Only `rooms` exists at runtime.
+
+### @laneta/analytics
+
+`posthog-node` **6.9.0**; no dependency on Next.js, Prisma, core or redis. Every event names its person: the full list is `docs/posthog/event-catalog.md`. Exports from `.`:
+- `getAnalytics()`: process-wide client from `POSTHOG_API_KEY` / `POSTHOG_HOST` (default `https://eu.i.posthog.com`); without a key every call does nothing. `setAnalyticsSource("worker")` sets `server_app` for the process. `createAnalytics(client, source)` wraps any client (tests). Every method returns at once and swallows errors: analytics never fails a request or a job.
+- `trackUser(user, event, props)`: under `user.id`, with the common properties (`user_id`, `user_email`, `user_full_name`, `user_role`, `user_subscription`, `user_signup_method`, `days_since_signup`, `onboarding_completed`, `market`, `platform: "server"`, `server_app`). `trackAdmin(admin | null, target, event, props)`: adds `target_user_id` / `target_user_email`; the internal API key is `distinct_id` `internal-api-key`. `trackSystem`: `person_deleted` only, no person. There is no untyped `track`.
+- `EventMap` / `AdminEventMap` / `SystemEventMap` (`events.ts`): about 120 events with their property types, every one sent; laneta-server's names kept where they existed. `SystemEventMap`: `person_deleted`, `odds_feed_failed`, `top_events_empty`.
+- `identifyUser` (person profile `$set`), `trackSignup` (identify, `$set_once` first-touch values, `user_signed_up`, alias of a UUID landing-page id), `forgetUser` / `deletePostHogPerson` (person and events deleted with `POSTHOG_PERSONAL_API_KEY` + `POSTHOG_PROJECT_ID`, then `person_deleted`; otherwise `user_deleted`), `claimOnce` / `onceEvery` (Redis `SET NX EX`; view events once per user and item every 10 minutes), `capText` (500) / `excerpt` (100).
+
+In `apps/api`:
+- `lib/analytics.ts`: `trackLoginOnce` (`user_logged_in` once per Clerk session, key `posthog:logged_in:<sid>` 1 h, plus a profile refresh), `trackView`, `trackAdmin(auth, target, …)`, `findPerson`, `queryFilters`, `trackWelcomeEmail`.
+- `lib/viewer.ts`: `afterView` finds the signed-in viewer of a public route (`optionalUser` in `lib/auth.ts`, analytics only) after the response is built; `eventIdsIn`, `feedEventDetails`, `neutralEventDetails` read the event from sports answers.
+- `lib/analytics-requests.ts`, called by `withAuth` for signed-in users: `validation_failed` (400), `rate_limited` (429), `api_error` (other ≥ 400), `slow_request` (> 3 s), `auth_rejected_banned`.
+- `lib/comment-effects.ts` `trackCommentEvent`: the comments service's facts → events with actor and author, plus `comment_like_received` / `comment_reply_received` to the author. `lib/analytics-email.ts`: Resend webhook (incl. `email_delivery_delayed`, looked up by Resend id) and unsubscribe events under the recipient. The admin preferences route sends `user_unsuppressed` when alerts go back on.
+- `instrumentation.ts`: best-effort flush on SIGTERM/SIGINT; events are sent every second (`flushInterval: 1000`). Exceptions go to Sentry, not PostHog.
+
+In `apps/worker` (`src/analytics.ts`): odds-watchlist `alert_sent` / `alert_skipped` / `watchlist_target_odds_reached` / `email_skipped`; the email consumer's `email_sent` / `email_send_failed` (read back from EmailLog), `hot_games_sent`; `email_queued` for every queued email (`onEmailsQueued` in `@laneta/core/email-queue`, registered at start); hot-game `email_skipped` (`onSkipped` of `runHotGameAlerts`); system events `odds_feed_failed` and `top_events_empty`; moderation `comment_flagged_by_ai`; suppression `became_inactive` (before/after read around each step). Flushed at shutdown.
+
+Differences from laneta-server: every event carries the user's email and name (user's decision, 2026-12-15); `alerts_toggled` has `alerts_enabled_from` / `_to`; `user_profile_updated` has `changes.<field>.{from,to}`; `comment_deleted` has `deleted_by`; `user_signed_up` is also sent when `GET /me` or `user.updated` creates the row.
 
 ### @laneta/redis
 
@@ -310,9 +330,10 @@ Every query by email must filter on `status`.
 | Clerk | In use | Token verification, users API, `user.*` webhooks |
 | Resend | In use (`@laneta/core/email`, `@laneta/core/email-queue`, `/api/webhooks/resend`) | Welcome email and new-signup notification; queued emails from the worker (single and batch API); delivery events update `EmailLog` |
 | QStash | **Not used** | laneta-server used it only to delay the testimonial email; Resend `scheduledAt` replaces it |
+| PostHog (EU cloud, laneta-server's project) | In use, server side (`@laneta/analytics`) | Product events from `apps/api` and `apps/worker`, each naming its user (exceptions go to Sentry); browser SDK comes with `apps/client` |
 | La Neta sports service | In use | `/api/sports/*` and `/api/top-events`, through `@laneta/sports` |
 | Odds feed (direct), model API for hot-game ranking | Optional, for vendors in `SPORTS_FEED_VENDORS` | `@laneta/sports` odds-feed provider; ranking with `PERPLEXITY_API_KEY` when set |
-| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, PostHog, Telegram, Sentry | Not yet | — |
+| Sportsbooks (direct), Tremendous, Genius, Chatbase, OpenAI, Perplexity, Telegram, Sentry | Not yet | — |
 
 ## Environment variables
 
@@ -338,6 +359,8 @@ Every query by email must filter on `status`.
 | `EMAIL_LOGO_URL`, `FOUNDER_PHOTO_URL` | api, worker (logo) | Optional images in emails |
 | `RESEND_WEBHOOK_SECRET` | api | Svix signature of `/api/webhooks/resend` |
 | `REDIS_URL` | api, redis, worker (required), core (realtime publish; without it emits do nothing) | Redis for rate limits, the cache (incl. sports answers), webhook dedup and realtime; optional for the API |
+| `POSTHOG_API_KEY`, `POSTHOG_HOST` | api, worker | PostHog; same project as laneta-server. Optional: without the key nothing is sent |
+| `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_APP_HOST` | api | Optional: deleting a user deletes their PostHog person and events. `POSTHOG_APP_HOST` defaults to `https://eu.posthog.com` |
 | `RATE_LIMIT_ENABLED` | api | `false` turns rate limits off |
 | `PORT` | worker | Port, default 4100 |
 | `CORS_ORIGINS` | worker | Allowed browser origins, comma-separated; empty allows any outside production, and the worker refuses to start without it when `NODE_ENV=production` |
@@ -360,7 +383,7 @@ Built on their branches, not in `main` yet. Each branch's own copy of this file 
 | #64 | `revert-rewards-points-core` | Rewards again: points writer, stations, referrals, social tasks, Genius postbacks, 11 player + 14 admin routes |
 | #69 | `telegram-bot` | `apps/telegram-bot`, the Telegram bot |
 | #71 | `campaign` | Campaigns, saved segments and their delivery (stacked on #68) |
-| #72 | `analytics` | `@laneta/analytics`: PostHog events from `apps/api` |
+| #72 | `analytics` | `@laneta/analytics`: PostHog events from `apps/api` and `apps/worker`, each naming its user |
 | #73 | `segments` | Cached excluded users for burst sends (draft, stacked on #68) |
 | #74 | `email-queue-rate` | Email queue rate from `EMAIL_RATE_PER_SEC`, 429 pause from `retry-after` |
 

@@ -2,6 +2,7 @@ import { auditLogCsv, csvFilename, listAuditLog, wantsCsv } from "@laneta/core/a
 import { ADMIN_ROLES, csvResponse } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { queryFilters, trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +12,11 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withRole(
   ADMIN_ROLES,
-  async (req) => {
+  async (req, auth) => {
     try {
       const params = new URL(req.url).searchParams;
       const result = await listAuditLog(params);
+      trackAdmin(auth, null, "admin_audit_log_viewed", { filters: queryFilters(req), format: (wantsCsv(params) ? "csv" : "json") });
       if (wantsCsv(params)) return csvResponse(auditLogCsv(result.logs), csvFilename("audit-log"));
       return Response.json(result);
     } catch (error) {

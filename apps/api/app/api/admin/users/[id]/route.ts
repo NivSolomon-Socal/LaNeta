@@ -4,16 +4,20 @@ import { ADMIN_ROLES, adminActor, routeId, SUPERADMIN, withAdminRateLimit } from
 import { withRole } from "@/lib/auth";
 import { clerkClient, withClerkRetry } from "@/lib/clerk";
 import { jsonError } from "@/lib/http";
+import { forgetUser } from "@laneta/analytics";
+import { findPerson, getAnalytics, trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
 /** GET /api/admin/users/:id — admins. 404 for unknown or deleted users. */
 export const GET = withRole(
   ADMIN_ROLES,
-  async (_req, _auth, ctx) => {
+  async (_req, auth, ctx) => {
     try {
       const user = await getUserDetail(await routeId(ctx));
-      return user ? Response.json(user) : jsonError(404, "User not found");
+      if (!user) return jsonError(404, "User not found");
+      trackAdmin(auth, { id: user.id, email: user.email }, "admin_user_viewed", {});
+      return Response.json(user);
     } catch (error) {
       console.error("[admin/users/:id] detail failed:", error);
       return jsonError(500, "Failed to get user detail");
@@ -47,7 +51,12 @@ export const DELETE = withRole(
           return jsonError(502, "Failed to delete user from auth provider");
         }
       }
+      const target = await findPerson(check.target.id);
       await softDeleteUser(actor, check.target);
+      // PostHog: "admin_user_deleted" under the admin, and the deleted user's own record
+      // (erased from PostHog with their events when person deletion is configured).
+      trackAdmin(auth, check.target, "admin_user_deleted", {});
+      if (target) void forgetUser(getAnalytics(), target, "admin");
       return Response.json({ success: true });
     } catch (error) {
       console.error("[admin/users/:id] delete failed:", error);

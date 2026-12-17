@@ -2,6 +2,7 @@ import { broadcastNotification } from "@laneta/core/admin-ops";
 import { ADMIN_ROLES, adminActor, readJson, withAdminRateLimit } from "@/lib/admin";
 import { withRole } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
+import { trackAdmin } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -22,10 +23,13 @@ export const POST = withRole(
         // laneta-server's body has no `success` here.
         return Response.json({ error: "Missing required fields: title, message" }, { status: 400 });
       }
-      const result = await broadcastNotification(adminActor(req, auth), {
+      const type = typeof body.type === "string" ? body.type : undefined;
+      const result = await broadcastNotification(adminActor(req, auth), { title, message, type });
+      trackAdmin(auth, null, "admin_broadcast_sent", {
         title,
-        message,
-        type: typeof body.type === "string" ? body.type : undefined,
+        body: message,
+        type: type ?? null,
+        recipients_count: result.recipientCount ?? null,
       });
       return Response.json({ success: true, ...result });
     } catch (error) {
