@@ -7,7 +7,7 @@
 | **PR** | #79 |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `aa90ba5` odds-alerts-fixes: alerts is the email-alerts flag, not a master switch |
+| **Last logged commit** | `ba87593` odds-alerts-fixes: onboarding saves oddsAlerts and alerts separately |
 | **Tests** | client 46, core 712 (5 skipped), api 516, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
@@ -54,6 +54,7 @@ The profile's "Alertas de cuotas" switch wrote `alerts` in laneta-client-main, w
 - **Why:** The onboarding step promised odds notifications but saved only `alerts` (now the email flag), and still hid sports, digest and promotions behind it while sending their defaults. **Asked by:** the user ("do the full fix and push").
 - **Changed:** `POST /api/user/onboarding` accepts optional `oddsAlerts` (`validateOnboarding`, `completeOnboarding`; not sent → default kept). Client onboarding: the big switch saves `oddsAlerts` with the odds copy; "Alertas por correo" (`alerts`), sports (greyed with the hint while email is off), digest and promotions always shown; all three save paths (POST, single-step and full PATCH) send `oddsAlerts`; `prefillFromUser` carries it.
 - **Files:** `packages/core/src/onboarding/validation.ts`, `service.ts`, their tests; `apps/client/src/app/onboarding/page.tsx`, `apps/client/src/lib/onboarding.ts`, `.../onboarding.test.ts`; `docs/architecture/current-architecture.md`
+- **Commits:** `ba87593` odds-alerts-fixes: onboarding saves oddsAlerts and alerts separately
 - **Tests:** core 720 (5 skipped), api 532, client 86; `tsc --noEmit` for core and client, `pnpm lint` green (2026-12-17).
 
 ### 2026-12-17: alerts is the email-alerts flag, not a master switch (review of #79)
@@ -104,6 +105,7 @@ Commits, oldest first (`git log --no-merges client..HEAD`):
 - `06cc157` 2026-12-16 Merge branch 'client' into odds-alerts-fixes
 - `4cec578` 2026-12-16 odds-alerts-fixes: architecture - client merged in, nothing architectural
 - `aa90ba5` 2026-12-17 odds-alerts-fixes: alerts is the email-alerts flag, not a master switch
+- `ba87593` 2026-12-17 odds-alerts-fixes: onboarding saves oddsAlerts and alerts separately
 
 ## Verification
 
