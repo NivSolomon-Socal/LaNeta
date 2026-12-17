@@ -54,6 +54,12 @@ One module for who brought a visitor: the player's invite code `ref` (rewards) a
 
 ## Changelog
 
+### 2026-12-17: `client` merged in (build-log index conflict)
+- **Why:** `client` moved on (#76, #77 and #87 merged into it) and PR #78 conflicted with it in the build-log index. **Asked by:** the user, who approved merging `client` into this branch.
+- **Changed:** nothing in the code. The only conflict was `docs/build-log/README.md`, where both sides added rows; all rows are kept and this step's row was renumbered after `client`'s.
+- **Commits:** `e05fceb` Merge client into this branch.
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client` after the merge.
+
 ### 2026-12-17: one attribution system: the proxy saves `ref`, `var1`, `var2`, `area`; server routes send them
 - **Why:** after #77 merged, two systems handled link values (`capture-params.ts` here, `tracking-params.ts` from #77), with different storage and with capture in the browser, where values could be lost before the page's script ran and the referral new-account check could be skipped. **Asked by:** the user (the "ideal solution" plan, "do it in #78 in a new commit"); decisions: first click wins for affiliates, affiliate cookies kept after sign-up.
 - **Changed:** before → after: capture in the browser (`QueryParamCapture`, `CaptureRefCode`, `useQueryParams`) into localStorage + cookies → the proxy saves all four as cookies, also from `redirect_url`; `ref` in `localStorage["ref"]` → cookie `laneta_ref`; the browser sent the values to `/api/user/tracking` and `/api/rewards/apply-referral` → the client's routes read the cookies (browser bodies ignored); the new-account check for a referral in the browser → in the apply-referral route, with Clerk's `currentUser()`; `ref` cleared by the route's response. Old localStorage values are migrated once. `CaptureRefCode.tsx`, `capture-params.ts`, `tracking-params.ts` and their tests removed.
