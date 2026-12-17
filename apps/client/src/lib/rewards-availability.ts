@@ -16,7 +16,8 @@ export const REWARDS_RETRY_MS = 30_000
  * unavailable; anything else → null, no decision yet. That covers 401/403 (signed out or
  * token not ready) and temporary failures (429, 5xx, a network error passed as `undefined`):
  * the status stays "checking" so no placeholder 0-point rewards are shown, and
- * `isTemporaryFailure` tells the caller to probe again.
+ * `isTemporaryFailure` tells the caller to probe again. Other 4xx answers (400, 405 …) are
+ * not retried: probing again would get the same answer.
  */
 export function rewardsStatusFromResponse(status: number | undefined): RewardsStatus | null {
   if (status !== undefined && status >= 200 && status < 300) return 'available'
@@ -26,5 +27,5 @@ export function rewardsStatusFromResponse(status: number | undefined): RewardsSt
 
 /** True when the probe failed in a way that is worth retrying (rate limit, server or network error). */
 export function isTemporaryFailure(status: number | undefined): boolean {
-  return status === undefined || status === 429 || status >= 500 || (status >= 400 && status !== 401 && status !== 403 && status !== 404)
+  return status === undefined || status === 429 || status >= 500
 }

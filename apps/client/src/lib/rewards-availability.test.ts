@@ -25,4 +25,11 @@ describe('rewardsStatusFromResponse', () => {
     expect(isTemporaryFailure(403)).toBe(false)
     expect(isTemporaryFailure(404)).toBe(false)
   })
+
+  it('other 4xx answers decide nothing and are not retried', () => {
+    for (const s of [400, 405, 410, 422]) {
+      expect(rewardsStatusFromResponse(s)).toBeNull()
+      expect(isTemporaryFailure(s)).toBe(false)
+    }
+  })
 })
