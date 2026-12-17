@@ -7,8 +7,8 @@
 | **PR** | #77 → `client` |
 | **Dates** | started 2026-12-16 |
 | **Last updated** | 2026-12-17 |
-| **Last logged commit** | `07035db` realtime-fixes: build log and architecture - affiliate params on the app root, 1-year cookies |
-| **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17) → 94 after merging `client` → 112 (2026-12-17); other workspaces untouched, not run |
+| **Last logged commit** | `5f139c0` realtime-fixes: sign-in/up pages keep the first affiliate area |
+| **Tests** | client 44 → 50 (2026-12-16) → 54 (2026-12-17) → 94 after merging `client` → 112 → 123 (2026-12-17); core 713 and api 532 pass (2026-12-17, first-click change) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -55,9 +55,26 @@ Two gaps found in the client review, each checked in the code before the fix:
 - The legacy key is deleted, not migrated to the first user who signs in, because there is no way to know whose notifications it holds (2026-12-16).
 - A failed token fetch sends the connection without a token instead of cancelling it (2026-12-16); the refusal is retried by `retryRefusedConnections` (2026-12-17). The first version said socket.io retries it, which was wrong.
 - Refused connections are retried without limit, with the delay capped at 30s, because a signed-in user should always get live updates back; sign-out ends the retries (2026-12-17).
+- Affiliate attribution is first click wins, in the browser and on the server, and `var1` + `var2` are one set: the server already called itself first-touch, and the click id on outbound Caliente links before sign-up is then the one saved on the account. Last click would be a change to `resolveTracking` only (2026-12-17, approved by the user).
+- `area` follows the same rule (fills only while empty, never from a second partner's link), so it can't be paired with another partner; `referredBy` keeps a referral code saved at sign-up (2026-12-17).
+- `CaptureRefCode.tsx` changed here although #78 also edits it: leaving it would overwrite `area` on sign-in/up. Expected conflict, noted on #78 (2026-12-17, approved by the user).
 - The provider and `connect()` have no unit test: no React test setup exists in the client; the two helpers are tested (2026-12-16).
 
 ## Changelog
+
+### 2026-12-17: first affiliate click wins, partner kept as one set
+- **Why:** before sign-up a second affiliate link overwrote the stored values, so the later partner got the credit; a partial link (e.g. only `var1`) mixed two partners (one partner's network with another's click id). The server also filled each field on its own, so an account with one value could be completed from another partner. **Asked by:** the user ("check if this case can happen", then "go ahead" with first click wins, then option 1 for `CaptureRefCode`).
+- **Changed:** before: last link wins in the browser, each value replaced on its own; server fills each empty field. After:
+  - `resolveTracking` (`src/lib/tracking-params.ts`): a stored partner (`var1`/`var2`) is kept and the link ignored; with no partner stored, the link's `var1` and `var2` are taken together; `area` fills only while empty.
+  - Browser: `captureTracking` reads the stored set (partner from localStorage when it has one, else from the cookies, never half from each), applies the rule and writes the result to both stores, so cookies the proxy set for a later link are corrected. Used by `useQueryParams` and `CaptureRefCode` (which overwrote `area` on sign-in/up; found in the browser check).
+  - Proxy: reads the request's cookies and writes only what the rule adds.
+  - API: `saveTracking` writes `clickId` and `network` together, only while the user has neither; `referredBy` fills only then and only while empty. `PATCH /api/user/tracking` answers "Tracking already set" when either is set (laneta-server: only when both were).
+- **Commits:**
+  - `1af72fc` realtime-fixes: first affiliate click wins, partner kept as one set
+  - `5f139c0` realtime-fixes: sign-in/up pages keep the first affiliate area
+- **Files:** `apps/client/src/lib/tracking-params.ts` (+ test), `apps/client/src/hooks/useQueryParams.ts`, `apps/client/src/proxy.ts`, `apps/client/src/components/atoms/CaptureRefCode.tsx`, `packages/core/src/profile/service.ts` (+ test), `apps/api/app/api/user/tracking/route.ts` (+ test)
+- **Tests:** client 112 → 123 (`resolveTracking` 7, proxy with existing cookies 2, browser store 6 rewritten); core: the test that asserted per-field filling rewritten, one added (an account with only a network isn't completed); api: "already set" with only `clickId`. Full suites: core 713, api 532, client 123.
+- **Checked:** `tsc --noEmit` in all three. Chrome against the local client and API: link X then link Y → browser and cookies keep X, sign-in sends X, the account is saved with X (`area` included, after the `CaptureRefCode` fix; before it, `area` came from Y); X then `?var1=Y` → nothing mixed; partner X only in localStorage (visitor from before cookies) then link Y → X kept and the cookies corrected; a single link still saves as before. 7/7, temp Clerk users deleted.
 
 ### 2026-12-17: notifications and reconnect checked in the browser (no code change)
 - **Why:** the two manual checks left before merging #77. **Asked by:** the user ("help me test the notification checks too", "can you check it by yourself?").
@@ -72,7 +89,7 @@ Two gaps found in the client review, each checked in the code before the fix:
 - **Files:** `apps/client/src/lib/tracking-params.ts` (+ test), `apps/client/src/app/page.tsx` (+ test), `apps/client/src/proxy.ts`, `apps/client/src/hooks/{useQueryParams,useTrackingParams}.ts`, `apps/client/src/contexts/UserContext.tsx`
 - **Tests:** client 94 → 112 (`tracking-params.test.ts` 15: redirect target, 1-year `Set-Cookie` on a real `NextResponse` for a root request, no cookie without params, cookie read/write, localStorage-then-cookie, blocked localStorage; `app/page.test.ts` 3).
 - **Checked:** `tsc --noEmit`, `pnpm test` in `apps/client`. Not checked in a browser: the proxy's `clerkMiddleware` wrapper itself isn't unit tested (the cookie helper it calls is, on a real `NextResponse`).
-- **Not changed:** `CaptureRefCode.tsx` (also edited on `rewards-fixes` #78).
+- **Not changed:** `CaptureRefCode.tsx` (also edited on `rewards-fixes` #78). Changed later the same day, see the first-click entry.
 - **Browser check (2026-12-17, no code change):** Chrome against the local client and API with Clerk dev: the root link lands on `/sign-in` with the params, 3 cookies expiring in 365 days, values in `localStorage`; no params → plain `/sign-in`, no cookies. A new sign-up (email + code `424242`) and a sign-in of an existing Clerk user without a database row both sent `PATCH /api/user/tracking` (200) and the row got `network = caliente`, `clickId = abc123`, `referredBy = REF9`. Test users deleted from Clerk afterwards.
 
 ### 2026-12-17: latest `client` merged in (after #76)
@@ -113,7 +130,7 @@ Two gaps found in the client review, each checked in the code before the fix:
 | `apps/client/src/lib/notification-storage.ts` | per-user key, load, save, legacy key removal |
 | `apps/client/src/lib/socket-auth.ts` | `buildSocketAuth`, `retryRefusedConnections` |
 | `apps/client/src/contexts/SocketContext.tsx` | owner-tagged notification state, load/save effects, function-form `auth` |
-| `apps/client/src/lib/tracking-params.ts` | tracked params, 1-year cookie, root redirect target, localStorage-then-cookie reads |
+| `apps/client/src/lib/tracking-params.ts` | tracked params, 1-year cookie, root redirect target, `resolveTracking` (first click wins, partner as one set), browser store read/write |
 | `apps/client/src/app/page.tsx`, `apps/client/src/proxy.ts` | root redirect keeps the params; proxy saves them as cookies |
 
 Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
@@ -123,13 +140,18 @@ Commits (oldest first): `cf97108`, `61849cb` (2026-12-16).
 - `1ffc162` 2026-12-17 Merge client into realtime-fixes (after #76)
 - `bf81d1a` 2026-12-17 realtime-fixes: keep affiliate params on links to the app root, 1-year cookies
 - `07035db` 2026-12-17 realtime-fixes: build log and architecture - affiliate params on the app root, 1-year cookies
+- `1af72fc` 2026-12-17 realtime-fixes: first affiliate click wins, partner kept as one set
+- `5f139c0` 2026-12-17 realtime-fixes: sign-in/up pages keep the first affiliate area
 
 
 ## Verification
 
-Client: tsc clean, 112 tests pass (2026-12-17, after the affiliate fix). Affiliate fix checked in Chrome with Clerk, sign-up and sign-in; notifications per user and reconnect after a 70s drop checked in Chrome (2026-12-17, see Changelog). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
+Client 123, core 713, api 532 tests pass and tsc is clean (2026-12-17, after the first-click change; browser check 7/7). Affiliate fix checked in Chrome with Clerk, sign-up and sign-in; notifications per user and reconnect after a 70s drop checked in Chrome (2026-12-17, see Changelog). Reconnect paths checked against a real socket.io server and client (2026-12-17, see Changelog).
 
 ## Open issues & follow-ups
+
+- #78 (`rewards-fixes`) adds `captureParams`, which writes `area` from the URL in `CaptureRefCode` and `QueryParamCapture`. Merging it as is would bring back the `area` overwrite: whichever of #77/#78 merges second keeps #78's `ref` handling and drops its `area` write (comment on #78).
+- A signed-out visitor who follows an affiliate link to a page behind sign-in still loses the params (Clerk's redirect runs first and puts them inside `redirect_url`).
 
 - Sign-out hides the list; the user's own stored list stays in `localStorage` under their key (readable in dev tools on that browser), by design.
 - Notifications saved by older builds under the shared key are lost (deleted on first load).
