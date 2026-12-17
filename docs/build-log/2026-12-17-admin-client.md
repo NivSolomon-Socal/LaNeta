@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | 🔵 branch only (local, not pushed) |
+| **Status** | 🟡 PR open |
 | **Branch** | `admin-client` |
-| **PR** | none |
+| **PR** | [#85](https://github.com/NivSolomon-Socal/LaNeta/pull/85) → `client` |
 | **Dates** | started 2026-12-17 |
 | **Last updated** | 2026-12-17 |
 | **Last logged commit** | `4c6cc55` admin-client: architecture - nav opens disabled features, API messages in toasts, socket after access check |
@@ -100,7 +100,7 @@ An axios request interceptor throws `FeatureDisabledError` for a URL that belong
 
 ## Changelog
 
-### 2026-12-17: review fixes, open navigation, PR into `client`
+### 2026-12-17: review fixes, open navigation, PR #85 into `client`
 - **Why:** a code review of the branch found one bug and four small issues; the user then asked to open the disabled pages from the menu, make every menu entry look the same, and mention Chatbase on the support page. **Asked by:** the user.
 - **Changed:**
   - Command palette: the search could show results of an older query (the debounce timer and in-flight request were never cancelled). Fixed.

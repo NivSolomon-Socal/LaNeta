@@ -1,0 +1,161 @@
+# Onboarding fixes: required fields enforced in the client and the API, steps in the URL
+
+| | |
+|---|---|
+| **Status** | 🔵 branch only |
+| **Branch** | `onboarding-fixes` |
+| **PR** | none (no PR until `client` merges) |
+| **Dates** | started 2026-12-16 |
+| **Last updated** | 2026-12-16 |
+| **Last logged commit** | `99d99c4` onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps |
+| **Tests** | api 526, core 712 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Depends on** | `client` (`apps/client` exists only there) |
+| **Stacked on** | `client` (#75) |
+
+## Why
+
+The phone number became required in onboarding, but the column is new: all 263 production users have none, and all of them have `onboardingCompleted = true` (read-only check of the Railway database, 2026-12-16). The client redirected only on `onboardingCompleted`, so they would never be asked for it. A local test user with no phone number (`onboardingCompleted = true`) landed on the dashboard with no prompt.
+
+The plan is in `docs/onboarding-required-fields-plan.md`.
+
+## What we verified (2026-12-16)
+
+- `GET /api/user/me` fills unanswered preferences with defaults, so the client can't tell "never answered" from "answered 100". The server has to say what's missing.
+- `POST /api/user/onboarding` refuses onboarded users (400 "Onboarding already completed"). `PATCH /api/user/me` already accepts every onboarding field and creates a missing preferences row.
+- New users get a preferences row (with defaults) at signup, so "no preferences row" means "missing" only after onboarding.
+- Ways around onboarding found in the code:
+  - the client guard rendered the page when `/me` failed (`user` null)
+  - pages rendered before Clerk loaded
+  - no API route checked onboarding (laneta-server didn't either)
+- The client's `/api/*` pass-through routes keep the API's status and body.
+
+## Goals
+
+1. A signed-in player missing any required field (`time`, `phone`, `alerts`) can't use player features, in the client or through the API.
+2. Exactly one field missing → that step only, then back to the page they were opening.
+3. Two or more missing → the full flow from the start, prefilled with earlier answers.
+4. Every onboarding step has its own URL; Back and reload keep the step.
+
+## Non-goals
+
+- Phone verification by SMS; the number stays unverified and not unique.
+- Socket.io connections (receive-only) and the Telegram bot.
+- Changing `onboardingCompleted` for existing users.
+
+## Anti-goals
+
+- An onboarded user's earlier answers must never be overwritten by defaults.
+- Admin routes must never require a player's onboarding.
+- `next` must never send the user to another site.
+
+## Design
+
+### Data and `/me` (`@laneta/core/users`)
+
+`missingOnboardingFields(user)` returns the missing required steps, in onboarding order:
+- **Onboarding not completed:** `["time", "phone", "alerts"]`.
+- **Completed:** `phone` when `phoneNumber` is empty, and `time` + `alerts` when there is no `UserPreferences` row.
+
+`GET /api/user/me` returns it as `missingFields`. No schema change.
+
+### API (`apps/api/lib/auth.ts`)
+
+`withAuth` checks every signed-in user with a row. Missing fields → **403** `{ success: false, error: "Onboarding incomplete", missingFields }`, after the ban check.
+
+Not checked:
+- routes with `allowIncomplete: true`: `GET`/`PATCH /api/user/me`, `POST /api/user/onboarding`, `PATCH /api/user/tracking`
+- `withRole` (admin routes)
+- internal API key requests
+- `pending` users (no row yet)
+
+Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `subscription`.
+
+### Client
+
+- **Steps** (`src/lib/onboarding.ts`): `/onboarding?step=budget|accounts|time|phone|alerts`. The phone number is its own step, before alerts.
+  - `resolveStep` maps an unknown value to the first step, and keeps the user from skipping past an invalid amount or phone number.
+  - Next, Back and the step bar `router.push` the URL, keeping `next` and `gtm_signup`.
+- **Modes** (`onboardingMode`):
+
+  | Mode | Who | Flow | Saved with |
+  |---|---|---|---|
+  | `new` | not onboarded | full flow | `POST /api/user/onboarding` |
+  | `full` | onboarded, 2+ fields missing | full flow, prefilled (`prefillFromUser`) | `PATCH /api/user/me` |
+  | `single` | onboarded, 1 field missing | that step only ("GUARDAR", no progress bar) | `PATCH /api/user/me`, then `next` or `/dashboard` |
+  | `done` | nothing missing | "LISTO" screen | — |
+
+- **Redirect** (`onboardingRedirect`, used in `UserContext`):
+  - `new` and `full` go to `?step=budget`.
+  - `single` goes to `?step=<step>&next=<current url>`. `safeNext` accepts only same-site paths and never `/onboarding` itself.
+  - Never redirected: `/sign-in`, `/sign-up`, `/onboarding`, `/privacy-policy`, `/terms-of-use`, `/unsubscribe`.
+- **Failing closed** (`UserContext`):
+  - A signed-in user on a protected page sees nothing while `/me` loads or a redirect is due.
+  - If `/me` fails, they see "No pudimos cargar tu cuenta / Reintentar".
+  - While signed in, `window.fetch` is wrapped: a 403 "Onboarding incomplete" from any call redirects to the right step.
+- **Fallback:** without `missingFields` (an API not yet deployed), the client assumes all required fields are missing before onboarding, and only `phone` after it.
+
+## Calls made by Claude
+
+- Check on by default in `withAuth`, with an `allowIncomplete` opt-out, instead of an opt-in flag, so a new player route is protected unless it says otherwise (2026-12-16).
+- `subscription` and comment delete are blocked for incomplete users too (2026-12-16).
+- Pages still render before Clerk loads, so the landing page stays server-rendered. The API's 403 covers that moment, instead of hiding every page until Clerk is ready (2026-12-16).
+- `window.fetch` wrapper for the 403, instead of changing every call site (2026-12-16).
+- The full-flow `PATCH /me` doesn't send `timeZone` or `coordinates`, so the user's stored time zone is kept (2026-12-16).
+
+## Changelog
+
+### 2026-12-16: first version
+
+- **Why:** migrated users have no phone number and were never asked for it, and the client was the only enforcement. **Asked by:** the user (URL steps, single-step redirect for one missing field, prefilled restart for several, English step names, phone before alerts, stacked on `client`).
+- **Changed:**
+  - `/me` adds `missingFields`.
+  - Incomplete users get 403 "Onboarding incomplete" on player routes.
+  - Onboarding has 5 URL steps, a single-step mode and prefill.
+  - The client fails closed and redirects on the 403.
+- **Commits:**
+  - `9b24edd` onboarding-fixes: required onboarding fields enforced, steps in the URL
+  - `99d99c4` onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps
+- **Files:**
+  - `packages/core/src/users/missing-fields.ts` (new)
+  - `apps/api/lib/auth.ts` (check, `allowIncomplete`)
+  - `apps/api/test/helpers.ts` (`createTestUser` makes complete users by default)
+  - `apps/client/src/lib/onboarding.ts` (new)
+  - `apps/client/src/contexts/UserContext.tsx`
+  - `apps/client/src/app/onboarding/page.tsx`
+- **Tests:**
+  - core 706 → 712 (`missing-fields.test.ts`)
+  - api 515 → 526 (onboarding requirement in `auth.test.ts`, `me` and `watchlist` route tests)
+  - client 44 → 66 (`onboarding.test.ts`: redirect table, step parsing, `next`, prefill)
+- **Checked:**
+  - `pnpm lint`, `pnpm test`, `pnpm build`: all pass.
+  - Live local API with the test user (onboarded, no phone; temporary Clerk session, revoked after): `GET /me` → `missingFields: ["phone"]`; `GET /api/watchlist`, `POST /api/comments` and the client's `/api/user/subscription` → 403 "Onboarding incomplete".
+
+## Implementation
+
+| Path | Role |
+|---|---|
+| `packages/core/src/users/missing-fields.ts` | `missingOnboardingFields`, `isOnboardingComplete`, `REQUIRED_ONBOARDING_STEPS` |
+| `packages/core/src/users/format.ts` | `missingFields` in the `/me` response |
+| `apps/api/lib/auth.ts` | 403 "Onboarding incomplete" in `withAuth`; `allowIncomplete`; `withRole` exempt |
+| `apps/api/app/api/user/{me,onboarding,tracking}/route.ts` | `allowIncomplete: true` |
+| `apps/client/src/lib/onboarding.ts` | Steps, modes, `onboardingRedirect`, `resolveStep`, `safeNext`, prefill, 403 body check |
+| `apps/client/src/contexts/UserContext.tsx` | Redirect rule, fail-closed guard and retry screen, fetch wrapper for the 403 |
+| `apps/client/src/app/onboarding/page.tsx` | URL steps, phone step, single-step mode, prefill, `PATCH /me` save |
+
+Commits (oldest first):
+- `9b24edd` 2026-12-16 onboarding-fixes: required onboarding fields enforced, steps in the URL
+- `7e1647c` 2026-12-16 onboarding-fixes: build log - first version
+- `99d99c4` 2026-12-16 onboarding-fixes: architecture - onboarding requirement in withAuth, missingFields, URL steps
+
+## Verification
+
+All workspaces type-check, test and build (2026-12-16): api 526, core 712, client 66, sports 269, worker 116, redis 40, db 2.
+
+## Open issues & follow-ups
+
+- Browser check of the flows not done yet:
+  - the test user lands on `?step=phone`, saves, returns to the dashboard
+  - a new signup goes through the 5 steps, with Back and reload
+  - an onboarded user without a preferences row gets the prefilled restart
+- No PR until `client` merges into `main`. Then merge `main` in (with approval), `/verify`, `/pr-check`, and ask before opening the PR.
+- Deploy order: API and client together. A client deployed alone uses its fallback (phone only); an API deployed alone returns 403 that the old client doesn't handle.
