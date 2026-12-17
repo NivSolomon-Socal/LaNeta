@@ -52,6 +52,14 @@ Four gaps of the client gap list (4, 6, 15, 24) in the rewards screens: the refe
 
 ## Changelog
 
+### 2026-12-17: `client` merged in after `realtime-fixes` (#77)
+- **Why:** #77 merged into `client` with its own affiliate-param capture (`src/lib/tracking-params.ts`: first click wins, var1 + var2 kept as one set, 1-year cookies set by the proxy), which conflicted with this branch's capture of the same params in `capture-params.ts`. **Asked by:** the user ("update the branches checked out from client after #77 and resolve conflicts").
+- **Changed:** before → after: `var1`/`var2`/`area` are saved only by `captureTracking` (first click wins) instead of being overwritten by every link; `captureParams` → `captureRef`, which saves only `ref` (returns whether there was one). `landingParams` still feeds both, so params in Clerk's `redirect_url` reach the first-click rule too. `/` redirects to `/sign-in` keeping `ref` plus the affiliate params and dropping the rest (`pathWithParams` with a key list), matching #77's test that unrelated params are dropped. Rewards proxy imports both `apiProxyHeaders` and `proxyBody`. Build log: realtime-fixes takes row 39, this branch 40.
+- **Commits:** merge `61fa07f` (Merge client into rewards-fixes (after #77)).
+- **Files:** `apps/client/src/app/page.tsx`, `.../page.test.ts`, `src/lib/capture-params.ts`, `.../capture-params.test.ts`, `src/components/atoms/QueryParamCapture.tsx`, `src/components/atoms/CaptureRefCode.tsx`, `src/hooks/useQueryParams.ts`, `docs/architecture/current-architecture.md`, `docs/build-log/README.md`
+- **Tests:** client 161 passing (`captureRef` replaces `captureParams`; the separate tracking-params test moved to #77's `tracking-params.test.ts`; new: root redirect keeps `ref` with the affiliate params, `pathWithParams` key list).
+- **Checked:** `tsc --noEmit` and `vitest run` in `apps/client`. Not re-checked in a browser.
+
 ### 2026-12-17: `ref`, `var1`, `var2`, `area` kept through the sign-in redirect
 - **Why:** checked in headless Chrome against `next dev`: `?ref=` was lost on `/` (server redirect to `/sign-in` without the query string) and on every page that needs sign-in (a signed-out visit lands on `/sign-in?redirect_url=<that URL>`; the capture read only top-level params, and new users then go to `/onboarding`, never back to the link). `var1`/`var2` were lost the same way. **Asked by:** the user ("fix the ref; var1/var2 should be included").
 - **Changed:** before → after: `/` keeps its query string on the redirect (`pathWithParams`); the root capture, `CaptureRefCode` and `useQueryParams` read params inside `redirect_url` too (`landingParams`; any host, since behind a proxy Clerk may build it with an internal host; a top-level param wins); `CaptureRefCode` saves `var1`/`var2` as well.
