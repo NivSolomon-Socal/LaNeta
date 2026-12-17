@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useCallback } from 'react';
-
-const TRACKED_PARAMS = ['var1', 'var2', 'area'] as const;
+import { TRACKED_PARAMS, getStoredTrackingParam, storeTrackingParam } from '@/lib/tracking-params';
 
 /**
- * Captures var1 & var2 from URL query params on mount, persists them in localStorage,
+ * Captures var1, var2 & area from URL query params on mount, persists them in localStorage
+ * and a 1-year cookie (src/lib/tracking-params.ts),
  * and provides appendQueryParams to append stored values to any URL.
  */
 export function useQueryParams() {
@@ -14,7 +14,7 @@ export function useQueryParams() {
   // On mount: read from localStorage, then check current URL for new values
   useEffect(() => {
     for (const key of TRACKED_PARAMS) {
-      const stored = localStorage.getItem(key);
+      const stored = getStoredTrackingParam(key);
       if (stored) {
         storedParams.current[key] = stored;
       }
@@ -25,7 +25,7 @@ export function useQueryParams() {
     for (const key of TRACKED_PARAMS) {
       const value = urlParams.get(key);
       if (value) {
-        localStorage.setItem(key, value);
+        storeTrackingParam(key, value);
         storedParams.current[key] = value;
       }
     }
@@ -42,7 +42,7 @@ export function useQueryParams() {
     const params = new URLSearchParams();
 
     for (const key of TRACKED_PARAMS) {
-      const value = storedParams.current[key] || localStorage.getItem(key);
+      const value = storedParams.current[key] || getStoredTrackingParam(key);
       if (value) {
         params.set(key, value);
       }
