@@ -6,9 +6,9 @@
 | **Branch** | `onboarding-fixes` |
 | **PR** | [#76](https://github.com/NivSolomon-Socal/LaNeta/pull/76) → `client` |
 | **Dates** | started 2026-12-16 |
-| **Last updated** | 2026-12-16 |
-| **Last logged commit** | `698926f` onboarding-fixes: architecture - client merged in, nothing architectural |
-| **Tests** | api 526, core 712 (5 skipped), client 66, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-16) |
+| **Last updated** | 2026-12-17 |
+| **Last logged commit** | `b5ed334` onboarding-fixes: architecture - per-player rate limit through the client, /me retries, public pages |
+| **Tests** | api 531, core 712 (5 skipped), client 84, sports 269, worker 116 (32 skipped), redis 40, db 2 (2026-12-17) |
 | **Depends on** | `client` (`apps/client` exists only there) |
 | **Stacked on** | `client` (#75) |
 
@@ -89,9 +89,13 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
   - `single` goes to `?step=<step>&next=<current url>`. `safeNext` accepts only same-site paths and never `/onboarding` itself.
   - Never redirected: `/sign-in`, `/sign-up`, `/onboarding`, `/privacy-policy`, `/terms-of-use`, `/unsubscribe`.
 - **Failing closed** (`UserContext`):
-  - A signed-in user on a protected page sees nothing while `/me` loads or a redirect is due.
-  - If `/me` fails, they see "No pudimos cargar tu cuenta / Reintentar" (inline styles: Tailwind doesn't scan `src/contexts`).
+  - A signed-in user on a protected page sees nothing while `/me` first loads or a redirect is due.
+  - `/me` is fetched on sign-in and on `refetch()`, not on every navigation; the redirect runs from the loaded user on each page change.
+  - Passing failures (429, 5xx, network) are retried 3 times (1/2/4 s, or `Retry-After` up to 10 s, with jitter; `src/lib/user-retry.ts`). A failed refetch keeps a user already loaded.
+  - If `/me` still fails, they see "No pudimos cargar tu cuenta / Reintentar" (inline styles: Tailwind doesn't scan `src/contexts`).
   - While signed in, `window.fetch` is wrapped: a 403 "Onboarding incomplete" from any call redirects to the right step.
+- **Public pages** (`src/lib/public-routes.ts`, used by Clerk's middleware in `src/proxy.ts`): `/unsubscribe`, `/privacy-policy` and `/terms-of-use` open without signing in, like `/` and sign-in/up.
+- **Per-player rate limit:** the client's `/api/*` server routes call the API from the client's server, so the API saw one address for every player. They now send the player's IP (`X-Client-IP`, from `X-Real-IP`) with `CLIENT_PROXY_SECRET` (`X-Client-Proxy-Key`; `src/lib/api-proxy.ts`). The API's `clientIp` uses `X-Client-IP` only with a valid key. A separate secret from `INTERNAL_API_KEY`, which skips the rate limit and passes as internal on `allowApiKey` routes.
 - **Fallback:** without `missingFields` (an API not yet deployed), the client assumes all required fields are missing before onboarding, and only `phone` after it.
 
 ## Calls made by Claude
@@ -103,6 +107,42 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 - The full-flow `PATCH /me` doesn't send `timeZone` or `coordinates`, so the user's stored time zone is kept (2026-12-16).
 
 ## Changelog
+
+### 2026-12-17: one failed `/me` locked players out; one rate limit for all players; unsubscribe behind sign-in
+- **Why:** findings on #76. **Asked by:** the user (plan approved, "implement it on onboarding-fixes").
+  - The client's server routes call the API from one address, so all players shared the general limit (100 a minute). A 429 or 500 on `/me` replaced every protected page with the retry screen, and `/me` was fetched again on every navigation.
+  - Clerk's middleware in the client didn't list `/unsubscribe`, `/privacy-policy` or `/terms-of-use` as public, so the email footer link sent signed-out readers to sign-in.
+- **Changed:**
+  - API: `clientIp` counts `X-Client-IP` when `X-Client-Proxy-Key` matches `CLIENT_PROXY_SECRET`.
+  - Client: all 12 server routes that call the API send `apiProxyHeaders(request)`.
+  - `UserContext`: `/me` retries, user kept on a failed refetch, no `/me` per navigation, redirect from the loaded user.
+  - Public routes moved to `src/lib/public-routes.ts`, with the three pages added.
+  - `CLIENT_PROXY_SECRET` in both `.env.example` files.
+- **Commits:**
+  - `60a25f4` onboarding-fixes: per-player rate limit, /me retries, public unsubscribe
+  - `b5ed334` onboarding-fixes: architecture - per-player rate limit through the client, /me retries, public pages
+- **Files:**
+  - `apps/api/lib/rate-limit.ts`
+  - `apps/client/src/lib/api-proxy.ts` (new)
+  - `apps/client/src/lib/user-retry.ts` (new)
+  - `apps/client/src/lib/public-routes.ts` (new)
+  - `apps/client/src/contexts/UserContext.tsx`
+  - `apps/client/src/proxy.ts`
+  - `apps/client/src/app/api/**`: 12 routes
+- **Tests:**
+  - api 526 → 531 (`rate-limit.test.ts`: forwarded IP with a valid, wrong or missing key, unset secret, junk value, separate counts per player)
+  - client 66 → 84 (`api-proxy.test.ts`, `user-retry.test.ts`, `public-routes.test.ts`)
+- **Checked:**
+  - `pnpm lint`, `pnpm test`, `pnpm build`: all pass.
+  - Headless Chrome (Playwright, outside the repo) on this branch's API (:4002) and client (:3002), with `CLIENT_PROXY_SECRET` set on both. Signed in as `no-phone+clerk_test@example.com` with a Clerk sign-in token. **17/17 checks passed:**
+    - Signed out: `/unsubscribe` stays open and posts (shows the API's answer); `/privacy-policy` and `/terms-of-use` stay open; `/dashboard` still goes to sign-in.
+    - `/me` answering 503 twice: retried, and the dashboard loads without the retry screen (3 calls).
+    - `/me` answering 429 with `Retry-After: 60`: retry screen after ~1 s; Reintentar recovers.
+    - 3 client-side navigations: 0 `/me` requests.
+    - Signed in: `/unsubscribe` isn't redirected.
+    - Through the client's `/api/user/subscription`, as players with different IPs: player A's 100 requests pass and the 101st gets 429; player B isn't limited.
+    - Phone cleared temporarily (restored afterwards): `/dashboard` and `/watchlist` → `/onboarding?step=phone&next=<page>`.
+- **Deploy:** set `CLIENT_PROXY_SECRET` to the same value on the API and the client. Until both have it, the API counts as before.
 
 ### 2026-12-16: latest `client` merged in
 - **Why:** bring the branch up to date with its base, so it has `client`'s nested-button fix (WatchButton beside the selection button instead of inside it: hydration error on the event page) and the Google Translate guard. **Asked by:** the user ("update all of the branches that checked out from client").
@@ -177,7 +217,11 @@ Checked: comments (post, delete, like, report), watchlist, `alerts/toggle`, `sub
 | `apps/api/lib/auth.ts` | 403 "Onboarding incomplete" in `withAuth`; `allowIncomplete`; `withRole` exempt |
 | `apps/api/app/api/user/{me,onboarding,tracking}/route.ts` | `allowIncomplete: true` |
 | `apps/client/src/lib/onboarding.ts` | Steps, modes, `onboardingRedirect`, `resolveStep`, `safeNext`, prefill, 403 body check |
-| `apps/client/src/contexts/UserContext.tsx` | Redirect rule, fail-closed guard and retry screen, fetch wrapper for the 403 |
+| `apps/client/src/contexts/UserContext.tsx` | Redirect rule, fail-closed guard and retry screen, `/me` retries, fetch wrapper for the 403 |
+| `apps/client/src/lib/user-retry.ts` | When `/me` is retried and how long to wait |
+| `apps/client/src/lib/public-routes.ts` | Routes open without sign-in (Clerk middleware) |
+| `apps/client/src/lib/api-proxy.ts` | `X-Client-IP` + `X-Client-Proxy-Key` for the client's calls to the API |
+| `apps/api/lib/rate-limit.ts` | `clientIp` trusts `X-Client-IP` only with `CLIENT_PROXY_SECRET` |
 | `apps/client/src/app/onboarding/page.tsx` | URL steps, phone step, single-step mode, prefill, `PATCH /me` save |
 
 Commits (oldest first):
@@ -190,12 +234,15 @@ Commits (oldest first):
 - `6facdc3` 2026-12-16 onboarding-fixes: architecture - checked after the display fixes
 - `fb92ed6` 2026-12-16 Merge branch 'client' into onboarding-fixes
 - `698926f` 2026-12-16 onboarding-fixes: architecture - client merged in, nothing architectural
+- `60a25f4` 2026-12-17 onboarding-fixes: per-player rate limit, /me retries, public unsubscribe
+- `b5ed334` 2026-12-17 onboarding-fixes: architecture - per-player rate limit through the client, /me retries, public pages
 
 ## Verification
 
-All workspaces type-check, test and build (2026-12-16): api 526, core 712, client 66, sports 269, worker 116, redis 40, db 2. Browser check of every flow on the local stack: 33/33 (see the Changelog entry of the same day).
+All workspaces type-check, test and build (2026-12-17): api 531, core 712, client 84, sports 269, worker 116, redis 40, db 2. Browser checks on the local stack: 33/33 (2026-12-16) and 17/17 for the rate-limit, `/me` and public-page fixes (2026-12-17); see the Changelog.
 
 ## Open issues & follow-ups
 
 - PR #76 targets `client`. Merging it is a branch merge and needs the user's approval. If it isn't merged before #75, then after #75 merges: merge `main` in (with approval), `/verify`, `/pr-check`, and retarget #76 to `main`.
+- Deploy: `CLIENT_PROXY_SECRET` on the API and the client (same value).
 - Deploy order: API and client together. A client deployed alone uses its fallback (phone only); an API deployed alone returns 403 that the old client doesn't handle.
