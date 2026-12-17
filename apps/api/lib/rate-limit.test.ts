@@ -46,6 +46,44 @@ describe("clientIp", () => {
     expect(clientIp(new Request("http://x"))).toBe("unknown");
     expect(clientIp(ipRequest({ "x-forwarded-for": "junk" }))).toBe("unknown");
   });
+
+  describe("from apps/client's server (X-Client-IP)", () => {
+    const fromClient = (headers: Record<string, string>) =>
+      ipRequest({ "x-real-ip": "10.0.0.5", "x-client-proxy-key": "proxy-secret", ...headers });
+
+    beforeEach(() => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("CLIENT_PROXY_SECRET", "proxy-secret");
+    });
+
+    it("uses the player's IP when the proxy key is valid", () => {
+      expect(clientIp(fromClient({ "x-client-ip": "198.51.100.9" }))).toBe("198.51.100.9");
+      expect(clientIp(fromClient({ "x-client-ip": "2001:db8:1:2::abcd" }))).toBe("2001:db8:1:2::/64");
+    });
+
+    it("ignores X-Client-IP with a wrong or missing key", () => {
+      expect(clientIp(fromClient({ "x-client-ip": "198.51.100.9", "x-client-proxy-key": "wrong" }))).toBe("10.0.0.5");
+      expect(clientIp(ipRequest({ "x-real-ip": "10.0.0.5", "x-client-ip": "198.51.100.9" }))).toBe("10.0.0.5");
+    });
+
+    it("ignores X-Client-IP when CLIENT_PROXY_SECRET isn't set", () => {
+      vi.stubEnv("CLIENT_PROXY_SECRET", "");
+      expect(clientIp(ipRequest({ "x-real-ip": "10.0.0.5", "x-client-ip": "198.51.100.9", "x-client-proxy-key": "" }))).toBe("10.0.0.5");
+    });
+
+    it("falls back to X-Real-IP when X-Client-IP isn't a valid IP", () => {
+      expect(clientIp(fromClient({ "x-client-ip": "junk" }))).toBe("10.0.0.5");
+      expect(clientIp(fromClient({}))).toBe("10.0.0.5");
+    });
+
+    it("counts players behind the client's server separately", async () => {
+      for (let i = 0; i < 100; i++) {
+        expect((await checkRateLimit(fromClient({ "x-client-ip": "198.51.100.1" }), RATE_LIMITS.general)).blocked).toBeNull();
+      }
+      expect((await checkRateLimit(fromClient({ "x-client-ip": "198.51.100.1" }), RATE_LIMITS.general)).blocked?.status).toBe(429);
+      expect((await checkRateLimit(fromClient({ "x-client-ip": "198.51.100.2" }), RATE_LIMITS.general)).blocked).toBeNull();
+    });
+  });
 });
 
 describe("normalizeIp", () => {

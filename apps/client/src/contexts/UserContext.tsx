@@ -5,6 +5,7 @@ import { useAuth } from '@clerk/nextjs'
 import { useRouter, usePathname } from 'next/navigation'
 import posthog from 'posthog-js'
 import { isNeverRedirectPath, isOnboardingIncompleteBody, onboardingRedirect } from '@/lib/onboarding'
+import { isTransientFailure, meRetryDelayMs } from '@/lib/user-retry'
 
 export interface User {
   id: string
@@ -68,7 +69,15 @@ export function UserProvider({ children }: UserProviderProps) {
   const router = useRouter()
   const pathname = usePathname()
 
+  // fetchUser doesn't depend on the path, so /me isn't fetched again on every navigation:
+  // that spent the rate limit and, on any failure, hid the page.
+  const userRef = useRef<User | null>(null)
+  userRef.current = user
+  /** Bumped by each fetchUser; a superseded one (e.g. signed out meanwhile) drops its result. */
+  const fetchIdRef = useRef(0)
+
   const fetchUser = useCallback(async () => {
+    const fetchId = ++fetchIdRef.current
 
     if (!isSignedIn) {
       if (typeof window !== 'undefined' && posthog.__loaded) {
@@ -79,15 +88,38 @@ export function UserProvider({ children }: UserProviderProps) {
       return
     }
 
+    let token: string | null = null
     try {
       setLoading(true)
       setError(null)
 
-      const token = await getToken()
-      const response = await fetch('/api/user/me', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-      const data = await response.json()
+      // Passing failures (429, 5xx, network) are retried with backoff before giving up.
+      let response: Response | undefined
+      let data: any
+      for (let attempt = 0; ; attempt++) {
+        response = undefined
+        data = undefined
+        try {
+          token = await getToken()
+          response = await fetch('/api/user/me', {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          })
+          data = await response.json()
+        } catch {
+          // Network error or a non-JSON body (e.g. a gateway error page): retried as transient.
+        }
+        if (fetchId !== fetchIdRef.current) return
+        const status = response && data !== undefined ? response.status : undefined
+        if (status !== undefined && !isTransientFailure(status)) break
+        const delay = meRetryDelayMs(attempt, status, response?.headers.get('Retry-After'))
+        if (delay === null) break
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        if (fetchId !== fetchIdRef.current) return
+      }
+
+      if (!response || data === undefined) {
+        throw new Error('Failed to fetch user')
+      }
 
       if (response.status === 403 && data.error === 'Your account has been suspended') {
         setIsBanned(true)
@@ -136,25 +168,22 @@ export function UserProvider({ children }: UserProviderProps) {
         // A referral code saved at signup (localStorage 'ref') is applied by
         // RewardsAvailabilityProvider, once the rewards API is available.
 
-        // Onboarding not done, or a required field missing (e.g. the phone number):
-        // to the start of onboarding, or straight to the one missing step.
-        const target = onboardingRedirect(data.user, pathname ?? '/', currentUrl(pathname ?? '/'))
-        if (target) {
-          setIsRedirecting(true)
-          router.replace(target)
-          return
-        }
+        // Onboarding not done or a required field missing: the redirect effect below
+        // sends the player on once the user is set.
       } else {
         setError(data.error || 'Failed to fetch user')
-        setUser(null)
+        // Still failing after the retries: a player already loaded keeps their session
+        // (the next refetch can recover). An answer that won't change (401, 404, 409) clears it.
+        if (!userRef.current || !isTransientFailure(response.status)) setUser(null)
       }
     } catch (err) {
       setError('Failed to fetch user')
-      setUser(null)
+      // Network down even after the retries: keep a player already loaded.
+      if (!userRef.current) setUser(null)
     } finally {
-      setLoading(false)
+      if (fetchId === fetchIdRef.current) setLoading(false)
     }
-  }, [isSignedIn, pathname, router, getToken])
+  }, [isSignedIn, getToken])
 
   useEffect(() => {
     if (isLoaded) {
@@ -166,6 +195,19 @@ export function UserProvider({ children }: UserProviderProps) {
   useEffect(() => {
     setIsRedirecting(false)
   }, [pathname])
+
+  // Onboarding not done, or a required field missing (e.g. the phone number): to the start
+  // of onboarding, or straight to the one missing step. Runs when the user loads and on
+  // every navigation, from the user already loaded (/me isn't fetched per page).
+  useEffect(() => {
+    if (!user || loading) return
+    const path = pathname ?? '/'
+    const target = onboardingRedirect(user, path, currentUrl(path))
+    if (target) {
+      setIsRedirecting(true)
+      router.replace(target)
+    }
+  }, [pathname, user, loading, router])
 
   const refetch = useCallback(async () => {
     await fetchUser()
@@ -238,7 +280,8 @@ export function UserProvider({ children }: UserProviderProps) {
   // Before Clerk has loaded (isSignedIn undefined) pages render, so the landing page is
   // still server-rendered; any API call they make meanwhile gets the API's 403 above.
   if (isSignedIn && !neverRedirect) {
-    if (loading || (user && onboardingRedirect(user, pathname ?? '/'))) return null
+    // A refetch with a user already loaded (e.g. after saving the profile) keeps the page.
+    if ((loading && !user) || (user && onboardingRedirect(user, pathname ?? '/'))) return null
     if (!user) {
       // Inline styles: Tailwind doesn't scan src/contexts, so its classes here would be missing.
       return (

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { apiProxyHeaders } from '@/lib/api-proxy'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,7 @@ export async function GET(request: NextRequest) {
     const url = `${CALIENTE_API_URL}/api/top-events${queryString ? `?${queryString}` : ''}`
 
     const response = await fetch(url, {
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...apiProxyHeaders(request) },
       cache: 'no-store',
     })
 
