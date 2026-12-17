@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { FeatureLink } from "@/components/feature";
 import { useAuth } from "@clerk/nextjs";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminApi } from "@/lib/api";
@@ -39,9 +39,9 @@ export default function TemplatesPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Link href="/campaigns">
-          <Button variant="ghost" size="sm"><ChevronLeft className="h-4 w-4" /> Back</Button>
-        </Link>
+        <FeatureLink feature="campaigns" href="/campaigns" tooltipSide="bottom">
+          <Button variant="ghost" size="sm" tabIndex={-1}><ChevronLeft className="h-4 w-4" /> Back</Button>
+        </FeatureLink>
         <h1 className="text-2xl font-bold flex items-center gap-2"><FileText className="h-6 w-6" /> System templates</h1>
       </div>
       <p className="text-sm text-muted-foreground">

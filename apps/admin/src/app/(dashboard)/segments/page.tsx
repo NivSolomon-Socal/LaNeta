@@ -8,6 +8,7 @@ import { adminApi } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FeatureButton } from "@/components/feature";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -191,13 +192,13 @@ export default function SegmentsPage() {
             <div>
               <p className="text-sm font-medium mb-1">Re-engage Cooling Users</p>
               <p className="text-xs text-muted-foreground mb-2">Send re-engagement emails to users who received but did not open recent emails</p>
-              <Button variant="outline" size="sm" onClick={() => reEngageMutation.mutate()} disabled={reEngageMutation.isPending}>
+              <FeatureButton feature="emailSends" variant="outline" size="sm" onClick={() => reEngageMutation.mutate()} disabled={reEngageMutation.isPending}>
                 <RefreshCw className="h-4 w-4 mr-2" /> {reEngageMutation.isPending ? "Running..." : "Trigger Re-engagement"}
-              </Button>
+              </FeatureButton>
             </div>
             <div>
               <p className="text-sm font-medium mb-1">Suppress Dead Users</p>
-              <p className="text-xs text-muted-foreground mb-2">Disable alerts for dead users and those with 5+ consecutive unopened emails</p>
+              <p className="text-xs text-muted-foreground mb-2">Disable alerts for dead users (users with 5+ consecutive unopened emails are suppressed by the weekly job)</p>
               <Button variant="outline" size="sm" className="text-destructive" onClick={() => suppressMutation.mutate()} disabled={suppressMutation.isPending}>
                 <UserX className="h-4 w-4 mr-2" /> {suppressMutation.isPending ? "Running..." : "Trigger Suppression"}
               </Button>

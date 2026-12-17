@@ -21,6 +21,7 @@ import {
   Headset,
   MessageCircle,
   Gift,
+  FileText,
   Wifi,
   WifiOff,
   X,
@@ -31,6 +32,7 @@ const navigation: { name: string; href: string; icon: typeof LayoutDashboard; fe
   { name: "Users", href: "/users", icon: Users, feature: "users" },
   { name: "Emails", href: "/emails", icon: Mail, feature: "emailLogs" },
   { name: "Campaigns", href: "/campaigns", icon: Send, feature: "campaigns" },
+  { name: "Email Templates", href: "/campaigns/templates", icon: FileText, feature: "emailTemplates" },
   { name: "Segments", href: "/segments", icon: PieChart, feature: "segments" },
   { name: "Hot Games", href: "/hot-games", icon: Flame, feature: "hotGames" },
   { name: "Notifications", href: "/notifications", icon: Bell, feature: "notifications" },
@@ -50,6 +52,11 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  // The longest matching link is the active one (/campaigns/templates is Email Templates, not Campaigns).
+  const activeHref = navigation
+    .map((item) => item.href)
+    .filter((href) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`)))
+    .sort((a, b) => b.length - a.length)[0];
   const { getToken } = useAuth();
 
   const { data: supportCount } = useQuery({
@@ -86,9 +93,7 @@ function SidebarContent({
       <nav className="flex-1 space-y-1 px-3 py-4">
         {navigation.map((item) => {
           const Icon = item.icon;
-          const isActive =
-            pathname === item.href ||
-            (item.href !== "/" && pathname.startsWith(item.href));
+          const isActive = item.href === activeHref;
 
           return (
             <FeatureLink
